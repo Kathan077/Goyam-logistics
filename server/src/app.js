@@ -49,9 +49,11 @@ app.use('/uploads', express.static(uploadsRootDir));
 
 // 6. Global API Rate Limiter
 app.use('/api/v1', apiLimiter);
+app.use('/api', apiLimiter);
 
-// 7. Mount Central API Routes
+// 7. Mount Central API Routes (Supports /api/v1, /api, and direct root endpoints like /auth/login)
 app.use('/api/v1', apiRouter);
+app.use('/api', apiRouter);
 
 // Root Welcome Route
 app.get('/', (req, res) => {
@@ -62,6 +64,9 @@ app.get('/', (req, res) => {
     documentation: '/api/v1/health',
   });
 });
+
+// Direct root route compatibility fallback for API endpoints
+app.use('/', apiRouter);
 
 // 8. 404 Route Not Found Handler
 app.use((req, res, next) => {

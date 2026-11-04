@@ -1,6 +1,19 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const getNormalizedBaseUrl = () => {
+  let url = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1').trim();
+  url = url.replace(/\/+$/, '');
+  if (!url.endsWith('/api/v1')) {
+    if (url.endsWith('/api')) {
+      url = `${url}/v1`;
+    } else {
+      url = `${url}/api/v1`;
+    }
+  }
+  return url;
+};
+
+const API_BASE_URL = getNormalizedBaseUrl();
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
