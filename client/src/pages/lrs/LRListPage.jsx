@@ -771,7 +771,11 @@ export const LRListPage = () => {
                                 <span className="lr-pro-label">Fulfillment</span>
                                 {lr.pod_document_url ? (
                                   <a
-                                    href={lr.pod_document_url}
+                                    href={
+                                      lr.pod_document_url.startsWith('http')
+                                        ? lr.pod_document_url
+                                        : `${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1').replace(/\/api\/v1\/?$/, '')}${lr.pod_document_url}`
+                                    }
                                     target="_blank"
                                     rel="noreferrer"
                                     className="pod-verified-link font-mono"
