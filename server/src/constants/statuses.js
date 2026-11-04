@@ -1,0 +1,156 @@
+/**
+ * Booking Lifecycle Statuses based on SRS section 3.5
+ */
+export const BOOKING_STATUS = Object.freeze({
+  DRAFT: 'Draft',
+  CONFIRMED: 'Confirmed',
+  IN_PROGRESS: 'In Progress',
+  COMPLETED: 'Completed',
+  CANCELLED: 'Cancelled',
+});
+
+export const ALL_BOOKING_STATUSES = Object.freeze(Object.values(BOOKING_STATUS));
+
+/**
+ * Lorry Receipt (LR) Lifecycle Statuses based on SRS section 4.6
+ */
+export const LR_STATUS = Object.freeze({
+  CREATED: 'Created',
+  LOADED: 'Loaded',
+  IN_TRANSIT: 'In Transit',
+  DELIVERED: 'Delivered',
+  CLOSED: 'Closed',
+  CANCELLED: 'Cancelled',
+});
+
+export const ALL_LR_STATUSES = Object.freeze(Object.values(LR_STATUS));
+
+/**
+ * Container Sizes based on SRS section 3.3 and section 5
+ * Note: 40 ft HC is normalized and entered as 40 ft
+ */
+export const CONTAINER_SIZES = Object.freeze({
+  SIZE_20: '20 ft',
+  SIZE_40: '40 ft',
+});
+
+export const ALL_CONTAINER_SIZES = Object.freeze(Object.values(CONTAINER_SIZES));
+
+/**
+ * Truck Sizes based on SRS section 5.1
+ */
+export const TRUCK_SIZES = Object.freeze({
+  SIZE_20: '20 ft',
+  SIZE_40: '40 ft',
+});
+
+export const ALL_TRUCK_SIZES = Object.freeze(Object.values(TRUCK_SIZES));
+
+/**
+ * Container Types based on SRS section 3.3
+ */
+export const CONTAINER_TYPES = Object.freeze({
+  DRY: 'Dry',
+  REEFER: 'Reefer',
+  OPEN_TOP: 'Open Top',
+  FLAT_RACK: 'Flat Rack',
+});
+
+export const ALL_CONTAINER_TYPES = Object.freeze(Object.values(CONTAINER_TYPES));
+
+/**
+ * Vehicle Ownership Types based on SRS section 4.5 & section 7
+ */
+export const VEHICLE_TYPES = Object.freeze({
+  OWN: 'Own',
+  MARKET: 'Market',
+});
+
+export const ALL_VEHICLE_TYPES = Object.freeze(Object.values(VEHICLE_TYPES));
+
+/**
+ * Location Master Types based on SRS section 7
+ */
+export const LOCATION_TYPES = Object.freeze({
+  YARD: 'yard',
+  FACTORY: 'factory',
+  PORT: 'port',
+  ICD: 'ICD',
+  CFS: 'CFS',
+});
+
+export const ALL_LOCATION_TYPES = Object.freeze(Object.values(LOCATION_TYPES));
+
+/**
+ * Expense Head Master Status
+ */
+export const EXPENSE_HEAD_STATUS = Object.freeze({
+  ACTIVE: 'active',
+  INACTIVE: 'inactive',
+});
+
+/**
+ * Valid LR Status Transitions Matrix
+ */
+export const VALID_LR_TRANSITIONS = Object.freeze({
+  [LR_STATUS.CREATED]: [LR_STATUS.LOADED, LR_STATUS.IN_TRANSIT, LR_STATUS.CANCELLED],
+  [LR_STATUS.LOADED]: [LR_STATUS.IN_TRANSIT, LR_STATUS.CANCELLED],
+  [LR_STATUS.IN_TRANSIT]: [LR_STATUS.DELIVERED, LR_STATUS.CANCELLED],
+  [LR_STATUS.DELIVERED]: [LR_STATUS.CLOSED],
+  [LR_STATUS.CLOSED]: [],    // Closed LR cannot transition unless unlocked by Admin
+  [LR_STATUS.CANCELLED]: [], // Cancelled is a terminal state
+});
+
+/**
+ * Valid Booking Status Transitions Matrix
+ */
+export const VALID_BOOKING_TRANSITIONS = Object.freeze({
+  [BOOKING_STATUS.DRAFT]: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.CANCELLED],
+  [BOOKING_STATUS.CONFIRMED]: [BOOKING_STATUS.IN_PROGRESS, BOOKING_STATUS.CANCELLED],
+  [BOOKING_STATUS.IN_PROGRESS]: [BOOKING_STATUS.COMPLETED, BOOKING_STATUS.CANCELLED],
+  [BOOKING_STATUS.COMPLETED]: [],   // Terminal state
+  [BOOKING_STATUS.CANCELLED]: [],   // Terminal state (Admin only)
+});
+
+/**
+ * Helpers for transition validations
+ */
+export const isValidLRTransition = (currentStatus, nextStatus) => {
+  const allowed = VALID_LR_TRANSITIONS[currentStatus];
+  return allowed ? allowed.includes(nextStatus) : false;
+};
+
+export const isValidBookingTransition = (currentStatus, nextStatus) => {
+  const allowed = VALID_BOOKING_TRANSITIONS[currentStatus];
+  return allowed ? allowed.includes(nextStatus) : false;
+};
+
+/**
+ * Helper to check if an LR is Delivered or Closed (used for container retention purge safeguards)
+ */
+export const isLRDeliveredOrClosed = (status) => {
+  return status === LR_STATUS.DELIVERED || status === LR_STATUS.CLOSED;
+};
+
+export default {
+  BOOKING_STATUS,
+  ALL_BOOKING_STATUSES,
+  LR_STATUS,
+  ALL_LR_STATUSES,
+  CONTAINER_SIZES,
+  ALL_CONTAINER_SIZES,
+  TRUCK_SIZES,
+  ALL_TRUCK_SIZES,
+  CONTAINER_TYPES,
+  ALL_CONTAINER_TYPES,
+  VEHICLE_TYPES,
+  ALL_VEHICLE_TYPES,
+  LOCATION_TYPES,
+  ALL_LOCATION_TYPES,
+  EXPENSE_HEAD_STATUS,
+  VALID_LR_TRANSITIONS,
+  VALID_BOOKING_TRANSITIONS,
+  isValidLRTransition,
+  isValidBookingTransition,
+  isLRDeliveredOrClosed,
+};

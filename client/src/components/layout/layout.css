@@ -1,0 +1,88 @@
+@import './sidebar.css';
+@import './header.css';
+
+/* ==========================================================================
+   GOYAM LOGISTICS — FULL-BLEED ENTERPRISE LAYOUT SYSTEM (WORKSPACE & SHELL)
+   ========================================================================== */
+
+/* Fullscreen Shell — Executive Dusky Slate & Warm Twilight Canvas */
+.app-shell {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  background: linear-gradient(135deg, #DCE2E9 0%, #D1DAE4 28%, #DFDCD7 65%, #CBD5E1 100%);
+  background-attachment: fixed;
+  position: relative;
+  overflow-x: hidden;
+  font-family: var(--font-body, 'Inter', sans-serif);
+}
+
+/* Atmospheric Dusky Ambient Glow Orbs */
+.app-shell-ambient {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.ambient-shell-orb-1 {
+  position: absolute;
+  top: -120px;
+  right: 10%;
+  width: 580px;
+  height: 580px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(234, 88, 12, 0.08) 0%, rgba(234, 88, 12, 0) 70%);
+  filter: blur(80px);
+}
+
+.ambient-shell-orb-2 {
+  position: absolute;
+  top: 160px;
+  left: 260px;
+  width: 650px;
+  height: 650px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.08) 0%, rgba(99, 102, 241, 0) 70%);
+  filter: blur(90px);
+}
+
+/* ── MAIN WORKSPACE AREA ── */
+.app-main-workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 100vh;
+  margin-left: 260px;
+  width: calc(100% - 260px);
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  transition: margin-left 0.24s cubic-bezier(0.2, 0, 0, 1), width 0.24s cubic-bezier(0.2, 0, 0, 1);
+  box-sizing: border-box;
+}
+
+.app-main-workspace.is-collapsed {
+  margin-left: 76px;
+  width: calc(100% - 76px);
+}
+
+/* ── CONTENT BODY (FULL WIDTH CLEAN WORKSPACE) ── */
+.app-content-body {
+  flex: 1;
+  padding: 16px 16px 36px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* ── RESPONSIVE WORKSPACE DESIGN ── */
+@media (max-width: 1024px) {
+  .app-main-workspace,
+  .app-main-workspace.is-collapsed {
+    margin-left: 0 !important;
+    width: 100% !important;
+  }
+  .app-content-body {
+    padding: 16px 16px 32px;
+  }
+}

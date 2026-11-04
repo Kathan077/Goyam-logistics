@@ -1,0 +1,56 @@
+[
+  {
+    "name": "JNPT Nhava Sheva Terminal",
+    "type": "port",
+    "city": "Navi Mumbai",
+    "state": "Maharashtra",
+    "address": "Jawaharlal Nehru Port, Uran, Navi Mumbai",
+    "pincode": "400707",
+    "isActive": true
+  },
+  {
+    "name": "Kalamboli Empty Yard",
+    "type": "yard",
+    "city": "Navi Mumbai",
+    "state": "Maharashtra",
+    "address": "Steel Market Area, Kalamboli, Navi Mumbai",
+    "pincode": "410218",
+    "isActive": true
+  },
+  {
+    "name": "Panvel CFS",
+    "type": "CFS",
+    "city": "Panvel",
+    "state": "Maharashtra",
+    "address": "Near NH 4B, Panvel, Raigad",
+    "pincode": "410206",
+    "isActive": true
+  },
+  {
+    "name": "Hazira Manufacturing Complex",
+    "type": "factory",
+    "city": "Surat",
+    "state": "Gujarat",
+    "address": "Hazira Industrial Area, Surat",
+    "pincode": "394510",
+    "isActive": true
+  },
+  {
+    "name": "Chakan Auto Factory",
+    "type": "factory",
+    "city": "Pune",
+    "state": "Maharashtra",
+    "address": "Chakan MIDC Phase II, Pune",
+    "pincode": "410501",
+    "isActive": true
+  },
+  {
+    "name": "Tughlakabad ICD",
+    "type": "ICD",
+    "city": "New Delhi",
+    "state": "Delhi",
+    "address": "Inland Container Depot, Tughlakabad, New Delhi",
+    "pincode": "110044",
+    "isActive": true
+  }
+]

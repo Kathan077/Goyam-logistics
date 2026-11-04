@@ -1,0 +1,106 @@
+import reportService from '../services/report.service.js';
+import { ApiResponse } from '../utils/apiResponse.js';
+
+export const getBookingRegisterReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getBookingRegisterReport(req.query);
+    return ApiResponse.success(res, data, 'Booking register report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getLRRegisterReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getLRRegisterReport(req.query);
+    return ApiResponse.success(res, data, 'LR movement register report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getVehicleUtilizationReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getVehicleUtilizationReport(req.query);
+    return ApiResponse.success(res, data, 'Vehicle utilization report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getDriverPerformanceReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getDriverPerformanceReport(req.query);
+    return ApiResponse.success(res, data, 'Driver performance report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getCustomerRevenueReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getCustomerRevenueReport(req.query);
+    return ApiResponse.success(res, data, 'Customer revenue & volume report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getShippingLineVolumeReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getShippingLineVolumeReport(req.query);
+    return ApiResponse.success(res, data, 'Shipping line container volume report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getTripPnLReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getTripPnLReport(req.query);
+    return ApiResponse.success(res, data, 'Trip P&L report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getApproachingCutoffsReport = async (req, res, next) => {
+  try {
+    const hours = parseInt(req.query.hours, 10) || 48;
+    const data = await reportService.getApproachingCutoffsReport(hours);
+    return ApiResponse.success(res, data, 'Approaching cut-offs report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getPendingPODReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getPendingPODReport();
+    return ApiResponse.success(res, data, 'Pending POD report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getContainerRetentionReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getContainerRetentionReport();
+    return ApiResponse.success(res, data, 'Container retention & purge report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export default {
+  getBookingRegisterReport,
+  getLRRegisterReport,
+  getVehicleUtilizationReport,
+  getDriverPerformanceReport,
+  getCustomerRevenueReport,
+  getShippingLineVolumeReport,
+  getTripPnLReport,
+  getApproachingCutoffsReport,
+  getPendingPODReport,
+  getContainerRetentionReport,
+};

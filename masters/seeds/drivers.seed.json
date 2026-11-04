@@ -1,0 +1,29 @@
+[
+  {
+    "name": "Ramesh Kumar Yadav",
+    "mobile": "9876543210",
+    "licence_number": "MH1420110012345",
+    "licence_expiry": "2028-10-15T00:00:00.000Z",
+    "address": "Sector 3, Kalamboli, Navi Mumbai, Maharashtra",
+    "emergency_contact": "9876543211",
+    "isActive": true
+  },
+  {
+    "name": "Surendra Singh Chauhan",
+    "mobile": "9819223344",
+    "licence_number": "RJ1420150054321",
+    "licence_expiry": "2027-12-20T00:00:00.000Z",
+    "address": "Plot 12, Transport Nagar, Panvel, Maharashtra",
+    "emergency_contact": "9819223345",
+    "isActive": true
+  },
+  {
+    "name": "Praveen Patil",
+    "mobile": "9822445566",
+    "licence_number": "MH1220180098765",
+    "licence_expiry": "2029-04-10T00:00:00.000Z",
+    "address": "MIDC Bhosari, Pune, Maharashtra",
+    "emergency_contact": "9822445567",
+    "isActive": true
+  }
+]

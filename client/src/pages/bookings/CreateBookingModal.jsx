@@ -1,0 +1,1057 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  X,
+  Package,
+  Plus,
+  Trash2,
+  Calendar,
+  Clock,
+  MapPin,
+  Building2,
+  Ship,
+  FileText,
+  AlertCircle,
+  CheckCircle2,
+  Boxes,
+  Truck,
+  User,
+  Layers,
+  ChevronDown,
+  ArrowRight,
+  ShieldCheck,
+  CreditCard,
+  Hash,
+  Send,
+  ExternalLink
+} from 'lucide-react';
+import bookingService from '../../services/booking.service';
+import customerService from '../../services/customer.service';
+import { useAuth } from '../../context/AuthContext';
+import CustomerFormModal from '../masters/CustomerFormModal';
+import './booking.css';
+
+export const CreateBookingModal = ({
+  isOpen,
+  onClose,
+  onBookingCreated,
+  editingBooking = null,
+}) => {
+  const navigate = useNavigate();
+  const { activeCompany, user } = useAuth();
+
+  const [loading, setLoading] = useState(false);
+  const [dropdownsLoading, setDropdownsLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [refWarning, setRefWarning] = useState(null);
+
+  // Dropdown options
+  const [customers, setCustomers] = useState([]);
+  const [shippingLines, setShippingLines] = useState([]);
+  const [locations, setLocations] = useState([]);
+
+  // Customer Quick Add Modal
+  const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
+
+  // Default financial year (e.g. 26-27)
+  const defaultFinYear = useMemo(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const startYr = month >= 4 ? year : year - 1;
+    const endYr = startYr + 1;
+    return `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
+  }, []);
+
+  // Form State — Pure Booking Fields
+  const [formData, setFormData] = useState({
+    financial_year: defaultFinYear,
+    entry_no: '',
+    book_type: 'Container Export',
+    booking_no: '',
+    booking_date: new Date().toISOString().split('T')[0],
+    mail_received_datetime: new Date().toISOString().slice(0, 16),
+
+    // Shipping Line & Vessel
+    shipping_line: '',
+    shipping_line_booking_ref_no: '',
+    vessel_name: '',
+    voyage_no: '',
+    cutoff_datetime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
+    sailing_date: '',
+    port: 'Mundra Port',
+    pod: '',
+
+    // Parties & Billing
+    customer: '',
+    consignor: '',
+    consignee: '',
+    billing_party_name: '',
+    company_account: 'Main Operating A/c',
+
+    // Cargo & Transit Route
+    commodity: '',
+    particulars: '',
+    be_invoice_no: '',
+    declared_value: '',
+    estimated_weight_per_container: '',
+    pickup_location: 'Mundra Port CFS',
+    loading_location: 'Sanand Industrial GIDC',
+    destination: 'Mundra Terminal 2',
+
+    // Container Lines
+    total_order_qty: 1,
+    container_size: '20 ft',
+    container_type: 'Dry',
+    container_lines: [
+      { container_size: '20 ft', container_type: 'Dry', quantity: 1 }
+    ],
+
+    // Lifecycle & Governance
+    status: 'Draft',
+    remarks: ''
+  });
+
+  // Calculate container totals
+  const totalContainersCount = useMemo(() => {
+    if (!Array.isArray(formData.container_lines)) return 1;
+    return formData.container_lines.reduce((sum, line) => sum + (parseInt(line.quantity, 10) || 0), 0);
+  }, [formData.container_lines]);
+
+  // Keep total_order_qty in sync
+  useEffect(() => {
+    setFormData(prev => ({ ...prev, total_order_qty: totalContainersCount || 1 }));
+  }, [totalContainersCount]);
+
+  // Lock background page scroll when modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [isOpen]);
+
+  // Load dropdowns
+  useEffect(() => {
+    if (!isOpen) return;
+    const loadDropdownData = async () => {
+      try {
+        setDropdownsLoading(true);
+        const data = await bookingService.getMasterDropdowns({
+          company: activeCompany?._id,
+        });
+        setCustomers(data.customers || []);
+        setShippingLines(data.shippingLines || []);
+        setLocations(data.locations || []);
+      } catch (err) {
+        console.error('Failed to load masters dropdowns:', err);
+      } finally {
+        setDropdownsLoading(false);
+      }
+    };
+    loadDropdownData();
+  }, [isOpen, activeCompany]);
+
+  // Populate form on edit
+  useEffect(() => {
+    if (!isOpen) return;
+    if (editingBooking) {
+      const b = editingBooking;
+      setFormData({
+        financial_year: b.financial_year || defaultFinYear,
+        entry_no: b.entry_no || '',
+        book_type: b.book_type || 'Container Export',
+        booking_no: b.booking_no || '',
+        booking_date: b.booking_date ? new Date(b.booking_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+        mail_received_datetime: b.mail_received_datetime ? new Date(b.mail_received_datetime).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16),
+        shipping_line: b.shipping_line?._id || b.shipping_line || '',
+        shipping_line_booking_ref_no: b.shipping_line_booking_ref_no || '',
+        vessel_name: b.vessel_name || '',
+        voyage_no: b.voyage_no || '',
+        cutoff_datetime: b.cutoff_datetime ? new Date(b.cutoff_datetime).toISOString().slice(0, 16) : '',
+        sailing_date: b.sailing_date ? new Date(b.sailing_date).toISOString().split('T')[0] : '',
+        port: b.port || 'Mundra Port',
+        pod: b.pod || '',
+        customer: b.customer?._id || b.customer || '',
+        consignor: b.consignor || '',
+        consignee: b.consignee || '',
+        billing_party_name: b.billing_party_name || b.consignor || '',
+        company_account: b.company_account || 'Main Operating A/c',
+        commodity: b.commodity || b.particulars || '',
+        particulars: b.particulars || b.commodity || '',
+        be_invoice_no: b.be_invoice_no || '',
+        declared_value: b.declared_value || '',
+        estimated_weight_per_container: b.estimated_weight_per_container || '',
+        pickup_location: b.pickup_location || 'Mundra Port CFS',
+        loading_location: b.loading_location || 'Sanand Industrial GIDC',
+        destination: b.destination || 'Mundra Terminal 2',
+        total_order_qty: b.container_lines?.reduce((s, l) => s + (Number(l.quantity) || 0), 0) || 1,
+        container_size: b.container_size || '20 ft',
+        container_type: b.container_type || 'Dry',
+        container_lines: Array.isArray(b.container_lines) && b.container_lines.length > 0
+          ? b.container_lines.map(l => ({
+              container_size: l.container_size || '20 ft',
+              container_type: l.container_type || 'Dry',
+              quantity: l.quantity || 1
+            }))
+          : [{ container_size: '20 ft', container_type: 'Dry', quantity: 1 }],
+        status: b.status || 'Draft',
+        remarks: b.remarks || ''
+      });
+    } else {
+      setFormData({
+        financial_year: defaultFinYear,
+        entry_no: '',
+        book_type: 'Container Export',
+        booking_no: '',
+        booking_date: new Date().toISOString().split('T')[0],
+        mail_received_datetime: new Date().toISOString().slice(0, 16),
+        shipping_line: '',
+        shipping_line_booking_ref_no: '',
+        vessel_name: '',
+        voyage_no: '',
+        cutoff_datetime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
+        sailing_date: '',
+        port: 'Mundra Port',
+        pod: '',
+        customer: '',
+        consignor: '',
+        consignee: '',
+        billing_party_name: '',
+        company_account: 'Main Operating A/c',
+        commodity: '',
+        particulars: '',
+        be_invoice_no: '',
+        declared_value: '',
+        estimated_weight_per_container: '',
+        pickup_location: 'Mundra Port CFS',
+        loading_location: 'Sanand Industrial GIDC',
+        destination: 'Mundra Terminal 2',
+        total_order_qty: 1,
+        container_size: '20 ft',
+        container_type: 'Dry',
+        container_lines: [
+          { container_size: '20 ft', container_type: 'Dry', quantity: 1 }
+        ],
+        status: 'Draft',
+        remarks: ''
+      });
+    }
+  }, [isOpen, editingBooking, defaultFinYear]);
+
+  // Handle Customer Selection
+  const handleCustomerChange = (e) => {
+    const val = e.target.value;
+    if (val === '__NEW__') {
+      setIsCustomerModalOpen(true);
+      return;
+    }
+    const cust = customers.find(c => c._id === val);
+    setFormData(prev => ({
+      ...prev,
+      customer: val,
+      consignor: prev.consignor || cust?.name || '',
+      billing_party_name: prev.billing_party_name || cust?.name || ''
+    }));
+  };
+
+  // Add container line
+  const handleAddContainerLine = () => {
+    setFormData(prev => ({
+      ...prev,
+      container_lines: [
+        ...prev.container_lines,
+        { container_size: '20 ft', container_type: 'Dry', quantity: 1 }
+      ]
+    }));
+  };
+
+  // Remove container line
+  const handleRemoveContainerLine = (index) => {
+    if (formData.container_lines.length <= 1) return;
+    setFormData(prev => ({
+      ...prev,
+      container_lines: prev.container_lines.filter((_, idx) => idx !== index)
+    }));
+  };
+
+  // Update container line
+  const handleLineChange = (index, field, value) => {
+    setFormData(prev => {
+      const updated = [...prev.container_lines];
+      updated[index] = { ...updated[index], [field]: value };
+      return { ...prev, container_lines: updated };
+    });
+  };
+
+  // Check Duplicate Shipping Line Reference Number
+  useEffect(() => {
+    const lineId = formData.shipping_line;
+    const refNo = formData.shipping_line_booking_ref_no?.trim();
+    if (!lineId || !refNo || refNo.length < 3) {
+      setRefWarning(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await bookingService.checkDuplicateRef({
+          shipping_line: lineId,
+          ref_no: refNo,
+          exclude_id: editingBooking?._id
+        });
+        if (res?.data?.isDuplicate) {
+          setRefWarning(`Ref #${refNo} already exists in Booking #${res.data.existingBooking?.booking_no || ''}`);
+        } else {
+          setRefWarning(null);
+        }
+      } catch {
+        setRefWarning(null);
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [formData.shipping_line, formData.shipping_line_booking_ref_no, editingBooking]);
+
+  // Form Submit
+  const handleSubmit = async (e, andCreateLR = false) => {
+    if (e) e.preventDefault();
+    setError(null);
+
+    if (!formData.customer) {
+      setError('Please select a Customer for this booking.');
+      return;
+    }
+    if (!formData.shipping_line) {
+      setError('Please select a Shipping Line.');
+      return;
+    }
+    if (!formData.shipping_line_booking_ref_no?.trim()) {
+      setError('Shipping Line Booking Ref No / SO No is required.');
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const payload = {
+        ...formData,
+        particulars: formData.particulars || formData.commodity || '',
+        commodity: formData.commodity || formData.particulars || 'General Cargo',
+        billing_party_name: formData.billing_party_name || formData.consignor || '',
+        declared_value: parseFloat(formData.declared_value) || 0,
+        estimated_weight_per_container: parseFloat(formData.estimated_weight_per_container) || null,
+        total_order_qty: totalContainersCount,
+        container_lines: Array.isArray(formData.container_lines) && formData.container_lines.length > 0
+          ? formData.container_lines.map(l => ({
+              container_size: l.container_size || '20 ft',
+              container_type: l.container_type || 'Dry',
+              quantity: parseInt(l.quantity, 10) || 1
+            }))
+          : [{ container_size: '20 ft', container_type: 'Dry', quantity: 1 }],
+        ...(activeCompany?._id ? { company: activeCompany._id } : {})
+      };
+
+      let res;
+      if (editingBooking?._id) {
+        res = await bookingService.updateBooking(editingBooking._id, payload);
+      } else {
+        res = await bookingService.createBooking(payload);
+      }
+
+      const createdObj = res?.data || res;
+      const targetB = createdObj?.booking ? createdObj.booking : createdObj;
+
+      if (onBookingCreated) {
+        onBookingCreated(targetB, andCreateLR);
+      }
+      onClose();
+    } catch (err) {
+      console.error('Error saving booking:', err);
+      setError(err?.response?.data?.message || err.message || 'Failed to save booking order.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Keyboard shortcut: F2 to Quick Save
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (!isOpen) return;
+      if (e.key === 'F2') {
+        e.preventDefault();
+        handleSubmit(null, false);
+      } else if (e.key === 'Escape' && !isCustomerModalOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, formData, isCustomerModalOpen]);
+
+  if (!isOpen) return null;
+
+  return (
+    <>
+      <div className="booking-modal-overlay" onClick={onClose}>
+        <div
+          className="enterprise-pro-modal"
+          onClick={e => e.stopPropagation()}
+        >
+          {/* Top Multi-Tone Brand Accent Strip */}
+          <div className="pro-modal-accent-strip" />
+
+          {/* ── TOP CONSOLE HEADER BAR (PRO LEVEL) ── */}
+          <div className="pro-modal-header">
+            <div className="pro-header-left">
+              <div className="pro-header-icon-box">
+                <Package size={17} />
+              </div>
+              <div className="pro-header-meta">
+                <div className="pro-header-title-row">
+                  <h2 className="pro-header-title">
+                    {editingBooking
+                      ? `Edit Booking — ${editingBooking.booking_no}`
+                      : 'New Booking Order'}
+                  </h2>
+                  <span className="pro-badge-finyear font-mono">
+                    FY: {formData.financial_year || defaultFinYear}
+                  </span>
+                  <span className="pro-badge-carrier">
+                    {activeCompany?.name || 'Goyam Logistics'}
+                  </span>
+                  <span className={`pro-badge-status status-${(formData.status || 'Draft').toLowerCase().replace(/\s+/g, '-')}`}>
+                    <span className="status-live-dot" />
+                    <span>{formData.status}</span>
+                  </span>
+                </div>
+                <p className="pro-header-sub">
+                  <span>Customer Order &amp; Container Nomination</span>
+                  <span className="sub-dot">&bull;</span>
+                  <span>Press <kbd className="console-kbd">F2</kbd> to Quick Save</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="pro-header-right">
+              <button
+                type="button"
+                className="pro-close-btn"
+                onClick={onClose}
+                aria-label="Close"
+                title="Close (Esc)"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          {/* ── ERROR & WARNING NOTIFICATIONS ── */}
+          {error && (
+            <div className="form-error-banner" style={{ margin: '8px 16px 0', padding: '6px 12px', fontSize: '0.78rem' }}>
+              <AlertCircle size={15} />
+              <span>{error}</span>
+            </div>
+          )}
+          {refWarning && (
+            <div
+              style={{
+                background: '#FEF3C7',
+                border: '1.5px solid #F59E0B',
+                color: '#92400E',
+                padding: '6px 14px',
+                borderRadius: '6px',
+                margin: '6px 16px 0',
+                fontWeight: 700,
+                fontSize: '0.76rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px'
+              }}
+            >
+              <AlertCircle size={14} color="#D97706" />
+              <span>{refWarning}</span>
+            </div>
+          )}
+
+          {/* ── MODAL FORM BODY: COMPACT 2-COLUMN PRO GRID (ZERO SCROLL) ── */}
+          <form onSubmit={e => handleSubmit(e, false)} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+            <div className="pro-body-scroll">
+
+              {/* ═══ 1. COMPACT TOP STRIP: DOCUMENT & META (6 COLUMNS) ═══ */}
+              <div className="pro-section-card sec-amber">
+                <div className="pro-section-title">
+                  <div className="title-left">
+                    <span className="section-pill-badge sec-amber">
+                      <FileText size={11} />
+                      <span>01</span>
+                    </span>
+                    <span className="title-text">Document Reference &amp; Order Dates</span>
+                  </div>
+                </div>
+
+                <div className="console-grid-6">
+                  <div className="pro-field-group">
+                    <label className="pro-label">Fin. Year</label>
+                    <input
+                      type="text"
+                      className="pro-input font-mono font-bold"
+                      value={formData.financial_year}
+                      onChange={e => setFormData({ ...formData, financial_year: e.target.value })}
+                      placeholder="26-27"
+                    />
+                  </div>
+
+                  <div className="pro-field-group">
+                    <label className="pro-label">Book Type</label>
+                    <select
+                      className="pro-select font-bold"
+                      value={formData.book_type}
+                      onChange={e => setFormData({ ...formData, book_type: e.target.value })}
+                    >
+                      <option value="Container Export">Container Export</option>
+                      <option value="Container Import">Container Import</option>
+                      <option value="Domestic Cargo">Domestic Cargo</option>
+                      <option value="Empty Repositioning">Empty Repositioning</option>
+                    </select>
+                  </div>
+
+                  <div className="pro-field-group">
+                    <label className="pro-label">Entry No</label>
+                    <input
+                      type="text"
+                      className="pro-input font-mono"
+                      value={formData.entry_no}
+                      onChange={e => setFormData({ ...formData, entry_no: e.target.value })}
+                      placeholder="B/26-27/01562"
+                    />
+                  </div>
+
+                  <div className="pro-field-group">
+                    <label className="pro-label">Booking Date <span className="req">*</span></label>
+                    <input
+                      type="date"
+                      className="pro-input font-bold"
+                      value={formData.booking_date}
+                      onChange={e => setFormData({ ...formData, booking_date: e.target.value })}
+                      required
+                    />
+                  </div>
+
+                  <div className="pro-field-group span-2">
+                    <label className="pro-label">Mail Received Date &amp; Time</label>
+                    <input
+                      type="datetime-local"
+                      className="pro-input font-mono"
+                      value={formData.mail_received_datetime}
+                      onChange={e => setFormData({ ...formData, mail_received_datetime: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* ═══ ROW 1: 2-COLUMN SPLIT (SHIPPING LINE & PARTIES SIDE-BY-SIDE) ═══ */}
+              <div className="pro-2col-layout">
+                {/* Left Column: Shipping Line Carrier & Voyage */}
+                <div className="pro-section-card sec-blue">
+                  <div className="pro-section-title">
+                    <div className="title-left">
+                      <span className="section-pill-badge sec-blue">
+                        <Ship size={11} />
+                        <span>02</span>
+                      </span>
+                      <span className="title-text">Shipping Line, Vessel &amp; Cutoff</span>
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Shipping Line <span className="req">*</span></label>
+                      <select
+                        className="pro-select font-bold"
+                        value={formData.shipping_line}
+                        onChange={e => setFormData({ ...formData, shipping_line: e.target.value })}
+                        required
+                      >
+                        <option value="">-- Select Line --</option>
+                        {shippingLines.map(s => (
+                          <option key={s._id} value={s._id}>{s.name} ({s.code || 'SL'})</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Line Booking Ref / SO # <span className="req">*</span></label>
+                      <input
+                        type="text"
+                        className="pro-input font-mono font-bold text-uppercase"
+                        value={formData.shipping_line_booking_ref_no}
+                        onChange={e => setFormData({ ...formData, shipping_line_booking_ref_no: e.target.value.toUpperCase() })}
+                        placeholder="MSK-249210"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Vessel Name</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.vessel_name}
+                        onChange={e => setFormData({ ...formData, vessel_name: e.target.value })}
+                        placeholder="MSC Clorinda"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Voyage No</label>
+                      <input
+                        type="text"
+                        className="pro-input font-mono"
+                        value={formData.voyage_no}
+                        onChange={e => setFormData({ ...formData, voyage_no: e.target.value })}
+                        placeholder="V.2410W"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Port / Terminal Hub</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.port}
+                        onChange={e => setFormData({ ...formData, port: e.target.value })}
+                        placeholder="Mundra Port"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">POD (Discharge Port)</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.pod}
+                        onChange={e => setFormData({ ...formData, pod: e.target.value })}
+                        placeholder="Jebel Ali"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Gate-In Cut-off Date &amp; Time</label>
+                      <input
+                        type="datetime-local"
+                        className="pro-input font-mono"
+                        value={formData.cutoff_datetime}
+                        onChange={e => setFormData({ ...formData, cutoff_datetime: e.target.value })}
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Expected Sailing Date</label>
+                      <input
+                        type="date"
+                        className="pro-input"
+                        value={formData.sailing_date}
+                        onChange={e => setFormData({ ...formData, sailing_date: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Commercial Parties & Invoicing */}
+                <div className="pro-section-card sec-purple">
+                  <div className="pro-section-title">
+                    <div className="title-left">
+                      <span className="section-pill-badge sec-purple">
+                        <Building2 size={11} />
+                        <span>03</span>
+                      </span>
+                      <span className="title-text">Commercial Parties &amp; Billing</span>
+                    </div>
+                  </div>
+
+                  <div className="pro-field-group">
+                    <div className="customer-field-header">
+                      <label className="pro-label mb-0">Customer / Account <span className="req">*</span></label>
+                      <button
+                        type="button"
+                        className="btn-customer-new-badge"
+                        onClick={() => setIsCustomerModalOpen(true)}
+                        title="Add New Customer"
+                      >
+                        <Plus size={11} />
+                        <span>New</span>
+                      </button>
+                    </div>
+                    <select
+                      className="pro-select font-bold"
+                      value={formData.customer}
+                      onChange={handleCustomerChange}
+                      required
+                    >
+                      <option value="">-- Select Customer --</option>
+                      <option value="__NEW__">➕ Add New Customer...</option>
+                      {customers.map(c => (
+                        <option key={c._id} value={c._id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Consignor (Shipper) <span className="req">*</span></label>
+                      <input
+                        type="text"
+                        className="pro-input font-bold"
+                        value={formData.consignor}
+                        onChange={e => setFormData({ ...formData, consignor: e.target.value })}
+                        placeholder="Shipper Firm Name"
+                        required
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Consignee (Receiver)</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.consignee}
+                        onChange={e => setFormData({ ...formData, consignee: e.target.value })}
+                        placeholder="Consignee Importer Unit"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Bill Party (Invoice To)</label>
+                      <input
+                        type="text"
+                        className="pro-input font-bold"
+                        value={formData.billing_party_name}
+                        onChange={e => setFormData({ ...formData, billing_party_name: e.target.value })}
+                        placeholder="Corporate Billing Account"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Company A/c (Ledger)</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.company_account}
+                        onChange={e => setFormData({ ...formData, company_account: e.target.value })}
+                        placeholder="Main Operating A/c"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">BE / Invoice No</label>
+                      <input
+                        type="text"
+                        className="pro-input font-mono"
+                        value={formData.be_invoice_no}
+                        onChange={e => setFormData({ ...formData, be_invoice_no: e.target.value.toUpperCase() })}
+                        placeholder="BE/9912401"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Declared Value (₹)</label>
+                      <input
+                        type="number"
+                        className="pro-input font-mono"
+                        value={formData.declared_value}
+                        onChange={e => setFormData({ ...formData, declared_value: e.target.value })}
+                        placeholder="1500000"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* ═══ ROW 2: 2-COLUMN SPLIT (CARGO/ROUTE & CONTAINERS SIDE-BY-SIDE) ═══ */}
+              <div className="pro-2col-layout">
+                {/* Left Column: Cargo & Transit Route */}
+                <div className="pro-section-card sec-emerald">
+                  <div className="pro-section-title">
+                    <div className="title-left">
+                      <span className="section-pill-badge sec-emerald">
+                        <MapPin size={11} />
+                        <span>04</span>
+                      </span>
+                      <span className="title-text">Cargo &amp; Transit Route</span>
+                    </div>
+                  </div>
+
+                  <div className="pro-field-group">
+                    <label className="pro-label">Commodity / Particulars <span className="req">*</span></label>
+                    <input
+                      type="text"
+                      className="pro-input font-bold"
+                      value={formData.commodity || formData.particulars}
+                      onChange={e => setFormData({ ...formData, commodity: e.target.value, particulars: e.target.value })}
+                      placeholder="e.g. Heavy Machineries & Industrial Spares"
+                      required
+                    />
+                  </div>
+
+                  <div className="console-grid-3 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">From (CFS/Yard)</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.pickup_location}
+                        onChange={e => setFormData({ ...formData, pickup_location: e.target.value })}
+                        placeholder="Mundra Port CFS"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Plant Loading</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.loading_location}
+                        onChange={e => setFormData({ ...formData, loading_location: e.target.value })}
+                        placeholder="Sanand GIDC"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Destination</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.destination}
+                        onChange={e => setFormData({ ...formData, destination: e.target.value })}
+                        placeholder="Terminal 2"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="console-grid-2 mt-1">
+                    <div className="pro-field-group">
+                      <label className="pro-label">Est. Weight / Box (MT)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        className="pro-input font-mono"
+                        value={formData.estimated_weight_per_container}
+                        onChange={e => setFormData({ ...formData, estimated_weight_per_container: e.target.value })}
+                        placeholder="21.50"
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">Special Remarks</label>
+                      <input
+                        type="text"
+                        className="pro-input"
+                        value={formData.remarks}
+                        onChange={e => setFormData({ ...formData, remarks: e.target.value })}
+                        placeholder="Special handling instructions..."
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Column: Container Requirements Breakdown */}
+                <div className="pro-section-card sec-indigo">
+                  <div className="pro-section-title">
+                    <div className="title-left">
+                      <span className="section-pill-badge sec-indigo">
+                        <Boxes size={11} />
+                        <span>05</span>
+                      </span>
+                      <span className="title-text">Containers Order ({totalContainersCount} Boxes)</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn-add-container-size"
+                      onClick={handleAddContainerLine}
+                      title="Add Container Size"
+                    >
+                      <Plus size={12} />
+                      <span>Add Size</span>
+                    </button>
+                  </div>
+
+                  <div className="pro-containers-table-wrap">
+                    <table className="pro-containers-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: '36%' }}>Size</th>
+                          <th style={{ width: '36%' }}>Type</th>
+                          <th style={{ width: '18%' }} className="text-center">Qty</th>
+                          <th style={{ width: '10%' }} className="text-center">Del</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {formData.container_lines.map((line, idx) => (
+                          <tr key={idx}>
+                            <td>
+                              <select
+                                className="table-input font-bold"
+                                value={line.container_size}
+                                onChange={e => handleLineChange(idx, 'container_size', e.target.value)}
+                              >
+                                <option value="20 ft">20 FT Standard</option>
+                                <option value="40 ft">40 FT Standard</option>
+                                <option value="40 ft HC">40 FT High Cube</option>
+                              </select>
+                            </td>
+                            <td>
+                              <select
+                                className="table-input"
+                                value={line.container_type}
+                                onChange={e => handleLineChange(idx, 'container_type', e.target.value)}
+                              >
+                                <option value="Dry">Dry</option>
+                                <option value="Reefer">Reefer</option>
+                                <option value="Open Top">Open Top</option>
+                                <option value="Flat Rack">Flat Rack</option>
+                              </select>
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="1"
+                                max="100"
+                                className="table-input font-mono font-bold text-center"
+                                value={line.quantity}
+                                onChange={e => handleLineChange(idx, 'quantity', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                              />
+                            </td>
+                            <td className="text-center">
+                              {formData.container_lines.length > 1 && (
+                                <button
+                                  type="button"
+                                  className="btn-table-del"
+                                  onClick={() => handleRemoveContainerLine(idx)}
+                                  title="Remove Line"
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="pro-containers-summary-bar">
+                    <div className="summary-left">
+                      <Boxes size={13} className="summary-icon" />
+                      <span className="summary-title">Total Booked Quantity:</span>
+                    </div>
+                    <span className="summary-badge font-mono">
+                      {totalContainersCount} Containers
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
+            {/* ── MODAL FOOTER DOCK (PRO LEVEL & SEPARATED BUTTONS) ── */}
+            <div className="pro-modal-footer">
+              <div className="pro-stage-selector-wrap">
+                <span className="stage-selector-label">Stage:</span>
+                <div className="status-radio-pill-group">
+                  <button
+                    type="button"
+                    className={`status-radio-pill ${formData.status === 'Draft' ? 'active' : ''}`}
+                    onClick={() => setFormData({ ...formData, status: 'Draft' })}
+                    title="Mark as Draft Stage (Open for modifications)"
+                  >
+                    <span className="stage-icon">📝</span>
+                    <span>Draft</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`status-radio-pill confirmed ${formData.status === 'Confirmed' ? 'active' : ''}`}
+                    onClick={() => setFormData({ ...formData, status: 'Confirmed' })}
+                    title="Mark as Confirmed (Ready for LR Dispatches)"
+                  >
+                    <span className="stage-icon">🔒</span>
+                    <span>Confirmed</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="pro-footer-actions">
+                <button
+                  type="button"
+                  className="btn-pro-cancel"
+                  onClick={onClose}
+                  disabled={loading}
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="submit"
+                  className="btn-pro-save"
+                  disabled={loading}
+                  title="Save Booking Order (F2)"
+                >
+                  <CheckCircle2 size={17} strokeWidth={2.4} />
+                  <span>{loading ? 'Saving...' : editingBooking ? 'Update Booking' : 'Save Booking'}</span>
+                </button>
+
+                {!editingBooking && (
+                  <button
+                    type="button"
+                    className="btn-pro-dispatch"
+                    onClick={e => handleSubmit(e, true)}
+                    disabled={loading}
+                    title="Save this booking and immediately open the LR Dispatch Console for the first truck"
+                  >
+                    <Truck size={17} strokeWidth={2.4} />
+                    <span>Save &amp; Dispatch First LR</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      {/* ── CUSTOMER CREATION MODAL ── */}
+      {isCustomerModalOpen && (
+        <CustomerFormModal
+          isOpen={isCustomerModalOpen}
+          onClose={() => setIsCustomerModalOpen(false)}
+          onCustomerSaved={(newCustomer) => {
+            setCustomers(prev => [newCustomer, ...prev]);
+            setFormData(prev => ({
+              ...prev,
+              customer: newCustomer._id,
+              consignor: prev.consignor || newCustomer.name,
+              billing_party_name: prev.billing_party_name || newCustomer.name
+            }));
+            setIsCustomerModalOpen(false);
+          }}
+        />
+      )}
+    </>
+  );
+};
+
+export default CreateBookingModal;

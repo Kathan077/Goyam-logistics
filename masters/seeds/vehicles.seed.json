@@ -1,0 +1,46 @@
+[
+  {
+    "vehicle_number": "MH46CL1001",
+    "truck_size": "20 ft",
+    "type": "Own",
+    "transporter_name": "",
+    "fitness_expiry": "2027-06-30T00:00:00.000Z",
+    "insurance_expiry": "2027-05-15T00:00:00.000Z",
+    "permit_expiry": "2028-01-10T00:00:00.000Z",
+    "puc_expiry": "2026-12-31T00:00:00.000Z",
+    "isActive": true
+  },
+  {
+    "vehicle_number": "MH46CL1002",
+    "truck_size": "40 ft",
+    "type": "Own",
+    "transporter_name": "",
+    "fitness_expiry": "2027-08-15T00:00:00.000Z",
+    "insurance_expiry": "2027-07-20T00:00:00.000Z",
+    "permit_expiry": "2028-03-25T00:00:00.000Z",
+    "puc_expiry": "2027-01-15T00:00:00.000Z",
+    "isActive": true
+  },
+  {
+    "vehicle_number": "MH04EY2020",
+    "truck_size": "40 ft",
+    "type": "Market",
+    "transporter_name": "Jai Hind Roadways",
+    "fitness_expiry": "2027-04-10T00:00:00.000Z",
+    "insurance_expiry": "2027-03-01T00:00:00.000Z",
+    "permit_expiry": "2027-11-20T00:00:00.000Z",
+    "puc_expiry": "2026-11-30T00:00:00.000Z",
+    "isActive": true
+  },
+  {
+    "vehicle_number": "DL1AA3344",
+    "truck_size": "20 ft",
+    "type": "Market",
+    "transporter_name": "North Express Cargo",
+    "fitness_expiry": "2027-09-05T00:00:00.000Z",
+    "insurance_expiry": "2027-08-12T00:00:00.000Z",
+    "permit_expiry": "2028-02-15T00:00:00.000Z",
+    "puc_expiry": "2027-02-28T00:00:00.000Z",
+    "isActive": true
+  }
+]

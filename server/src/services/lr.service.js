@@ -1,0 +1,731 @@
+import mongoose from 'mongoose';
+import { LR } from '../models/LR.model.js';
+import { Booking } from '../models/Booking.model.js';
+import { DistanceMaster } from '../models/DistanceMaster.model.js';
+import { CustomerMaster } from '../models/CustomerMaster.model.js';
+import { ShippingLineMaster } from '../models/ShippingLineMaster.model.js';
+import { VehicleMaster } from '../models/VehicleMaster.model.js';
+import { DriverMaster } from '../models/DriverMaster.model.js';
+import {
+  LR_STATUS,
+  BOOKING_STATUS,
+  isValidLRTransition,
+} from '../constants/statuses.js';
+import { ROLES } from '../constants/roles.js';
+import { ERROR_CODES } from '../constants/errorCodes.js';
+import { ApiError } from '../utils/customError.js';
+import { getNextLRNumber } from './numberSequence.service.js';
+import {
+  assertTruckCapacity,
+  assertNoDuplicateContainersOnLR,
+} from './capacityCheck.service.js';
+import { validateIsoContainer } from '../utils/isoContainerValidator.js';
+import {
+  validateContainersAvailability,
+  registerContainersForLR,
+  releaseContainersForLR,
+  recalculateRetentionForLR,
+} from './containerRegister.service.js';
+import { syncBookingContainerAssignments } from './booking.service.js';
+import { logAuditEvent } from '../middlewares/auditLogger.middleware.js';
+
+/**
+ * Create a new Lorry Receipt (LR)
+ * Rule (SRS Module 2 & Sections 4, 5, 6):
+ * - Validates linked booking state (must be Confirmed or In Progress)
+ * - Truck physical capacity check (20ft truck = 1x 20ft; 40ft truck = 1x 40ft OR 2x 20ft)
+ * - Container uniqueness check on same LR
+ * - Container ISO 6346 validation
+ * - Checks availability in active ContainerRegister (30-60 days retention window)
+ * - Auto-populates distance from DistanceMaster if available
+ * - Atomically generates sequential LR number: LR-YYYY-XXXXX
+ * - Automatically recalculates Booking assigned counters and status
+ *
+ * @param {object} lrData
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>} Created LR
+ */
+export const createLR = async (lrData, userId) => {
+  // 1. Verify linked booking exists and is eligible for LR creation
+  const booking = await Booking.findById(lrData.booking)
+    .populate('customer', 'name code')
+    .populate('shipping_line', 'name code');
+
+  if (!booking) {
+    throw new ApiError(404, 'Linked booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  if (booking.status === BOOKING_STATUS.DRAFT) {
+    throw new ApiError(
+      400,
+      'Cannot create an LR against a Draft booking. Please confirm the booking first.',
+      ERROR_CODES.INVALID_BOOKING_STATUS_TRANSITION
+    );
+  }
+
+  if (booking.status === BOOKING_STATUS.CANCELLED) {
+    throw new ApiError(
+      400,
+      'Cannot create an LR against a Cancelled booking.',
+      ERROR_CODES.INVALID_BOOKING_STATUS_TRANSITION
+    );
+  }
+
+  // 2. Validate Truck Capacity (SRS Section 5)
+  assertTruckCapacity(lrData.truck_size, lrData.containers);
+
+  // 3. Ensure no duplicate containers on this exact LR (SRS Section 6.4 Safeguard 6)
+  assertNoDuplicateContainersOnLR(lrData.containers);
+
+  // 4. Validate ISO 6346 format and check digit for each container
+  for (const c of lrData.containers) {
+    const isoResult = validateIsoContainer(c.container_no);
+    if (!isoResult.isValid) {
+      throw new ApiError(
+        400,
+        `Container '${c.container_no}' is not a valid ISO 6346 container: ${isoResult.error}`,
+        ERROR_CODES.INVALID_ISO_CONTAINER
+      );
+    }
+  }
+
+  // 5. Check container availability in active ContainerRegister (SRS Section 6)
+  const containerNumbers = lrData.containers.map((c) => c.container_no);
+  const availability = await validateContainersAvailability(containerNumbers);
+
+  if (!availability.isAvailable) {
+    throw new ApiError(
+      409,
+      `Container(s) already active in register: ${availability.conflictingContainers.join(', ')}. Cannot allocate to a new trip until retention window expires.`,
+      ERROR_CODES.CONTAINER_ALREADY_IN_USE
+    );
+  }
+
+  // 6. Auto-fetch distance from DistanceMaster if not provided or 0
+  let calculatedDistance = Number(lrData.total_distance_km) || 0;
+  let standardToll = 0;
+
+  if (calculatedDistance === 0 && lrData.from_location && lrData.to_location) {
+    const standardDistanceDoc = await DistanceMaster.findDistanceBetween(
+      lrData.from_location,
+      lrData.to_location
+    );
+    if (standardDistanceDoc) {
+      calculatedDistance = standardDistanceDoc.distance_km;
+      standardToll = standardDistanceDoc.toll_charges || 0;
+    }
+  }
+
+  // 7. Generate unique LR number: LR-YYYY-XXXXX
+  const lr_no = await getNextLRNumber();
+
+  // 8. Construct LR entity
+  const initialStatus = lrData.status || LR_STATUS.CREATED;
+  const isDepartureSet = Boolean(lrData.departure_date);
+
+  // If status is In Transit on creation, departure date is mandatory
+  if (initialStatus === LR_STATUS.IN_TRANSIT && !isDepartureSet) {
+    throw new ApiError(
+      400,
+      'Departure date is mandatory for In Transit status.',
+      ERROR_CODES.DEPARTURE_DATE_REQUIRED
+    );
+  }
+
+  const newLR = new LR({
+    ...lrData,
+    lr_no,
+    company: lrData.company || booking.company,
+    booking: booking._id,
+    booking_no: booking.booking_no,
+    customer: booking.customer._id || booking.customer,
+    customer_name: booking.customer.name || 'Unknown Customer',
+    shipping_line: booking.shipping_line._id || booking.shipping_line,
+    shipping_line_name: booking.shipping_line.name || 'Unknown Shipping Line',
+    consignor: lrData.consignor?.trim() || booking.consignor?.trim() || booking.customer?.name || 'Shipper',
+    consignee: lrData.consignee?.trim() || booking.consignee?.trim() || booking.customer?.name || 'Consignee',
+    total_distance_km: calculatedDistance,
+    toll_expense: lrData.toll_expense !== undefined ? lrData.toll_expense : standardToll,
+    status: initialStatus,
+    is_locked: initialStatus === LR_STATUS.CLOSED,
+    status_history: [
+      {
+        status: initialStatus,
+        changed_at: new Date(),
+        changed_by: userId,
+        notes: 'LR Created',
+      },
+    ],
+    created_by: userId,
+    updated_by: userId,
+  });
+
+  const savedLR = await newLR.save();
+
+  // 9. Register containers into active ContainerRegister
+  await registerContainersForLR({
+    lrId: savedLR._id,
+    lrNo: savedLR.lr_no,
+    bookingId: booking._id,
+    bookingNo: booking.booking_no,
+    containers: savedLR.containers,
+    plannedDate: savedLR.planned_date,
+    departureDate: savedLR.departure_date,
+    user: userId,
+  });
+
+  // 10. Synchronize Booking assigned containers counter & status
+  await syncBookingContainerAssignments(booking._id);
+
+  // Return populated record
+  return await LR.findById(savedLR._id)
+    .populate('booking')
+    .populate('vehicle')
+    .populate('driver')
+    .populate('created_by', 'name email role');
+};
+
+/**
+ * Update an existing LR
+ * Rule (SRS Section 4.5 & 8):
+ * - If locked (Closed) and user is not Admin: forbidden
+ * - If containers or truck size modified, re-evaluates capacity and active register
+ * - If trip dates changed, re-calculates retention window
+ * - Financials automatically recalculate P&L on save
+ *
+ * @param {string|mongoose.Types.ObjectId} lrId
+ * @param {object} updateData
+ * @param {string} userRole
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>} Updated LR
+ */
+export const updateLR = async (lrId, updateData, userRole, userId) => {
+  const lr = await LR.findById(lrId);
+  if (!lr) {
+    throw new ApiError(404, 'LR not found.', ERROR_CODES.LR_NOT_FOUND);
+  }
+
+  if (lr.status === LR_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Cancelled LRs cannot be updated.', ERROR_CODES.LR_CLOSED_LOCKED);
+  }
+
+  if (lr.is_locked && userRole !== ROLES.ADMIN) {
+    throw new ApiError(
+      403,
+      'LR is locked because it is Closed. Only Admin can update a closed LR.',
+      ERROR_CODES.LR_CLOSED_LOCKED
+    );
+  }
+
+  // 1. Container or Truck Size Modification Check
+  const effectiveTruckSize = updateData.truck_size || lr.truck_size;
+  const effectiveContainers = updateData.containers || lr.containers;
+
+  if (updateData.containers || updateData.truck_size) {
+    assertTruckCapacity(effectiveTruckSize, effectiveContainers);
+    assertNoDuplicateContainersOnLR(effectiveContainers);
+
+    for (const c of effectiveContainers) {
+      const isoResult = validateIsoContainer(c.container_no);
+      if (!isoResult.isValid) {
+        throw new ApiError(
+          400,
+          `Container '${c.container_no}' is not a valid ISO 6346 container: ${isoResult.error}`,
+          ERROR_CODES.INVALID_ISO_CONTAINER
+        );
+      }
+    }
+
+    // Check availability in ContainerRegister excluding this LR
+    const newNumbers = effectiveContainers.map((c) => c.container_no);
+    const availability = await validateContainersAvailability(newNumbers, lr._id);
+
+    if (!availability.isAvailable) {
+      throw new ApiError(
+        409,
+        `Container(s) already in use: ${availability.conflictingContainers.join(', ')}`,
+        ERROR_CODES.CONTAINER_ALREADY_IN_USE
+      );
+    }
+
+    // Refresh register entries if containers changed
+    if (updateData.containers) {
+      await releaseContainersForLR(lr._id, userId, 'Container lines updated on LR');
+      await registerContainersForLR({
+        lrId: lr._id,
+        lrNo: lr.lr_no,
+        bookingId: lr.booking,
+        bookingNo: lr.booking_no,
+        containers: updateData.containers,
+        plannedDate: updateData.planned_date || lr.planned_date,
+        departureDate: updateData.departure_date !== undefined ? updateData.departure_date : lr.departure_date,
+        user: userId,
+      });
+      lr.containers = updateData.containers;
+      delete updateData.containers;
+    }
+  }
+
+  // 2. Retention Recalculation if dates changed
+  const dateChanged =
+    (updateData.planned_date && new Date(updateData.planned_date).getTime() !== new Date(lr.planned_date).getTime()) ||
+    (updateData.departure_date &&
+      (!lr.departure_date || new Date(updateData.departure_date).getTime() !== new Date(lr.departure_date).getTime()));
+
+  if (dateChanged) {
+    const planned = updateData.planned_date || lr.planned_date;
+    const departure = updateData.departure_date !== undefined ? updateData.departure_date : lr.departure_date;
+    await recalculateRetentionForLR(lr._id, { plannedDate: planned, departureDate: departure }, userId);
+  }
+
+  // 3. Direct field assignments
+  const directFields = [
+    'vehicle_type',
+    'vehicle',
+    'vehicle_number',
+    'truck_size',
+    'transporter_name',
+    'driver',
+    'driver_name',
+    'driver_mobile',
+    'driver_licence_number',
+    'driver_licence_expiry',
+    'planned_date',
+    'departure_date',
+    'delivery_date',
+    'from_location',
+    'via_stops',
+    'to_location',
+    'total_distance_km',
+    'freight_amount',
+    'truck_freight',
+    'kick_off_money',
+    'driver_advance',
+    'fuel_expense',
+    'diesel_amount',
+    'diesel_ltr',
+    'diesel_rate',
+    'fuel_pump',
+    'diesel_slip_no',
+    'balance_freight',
+    'toll_expense',
+    'maintenance_expense',
+    'loading_unloading_expense',
+    'hire_charge',
+    'other_expenses',
+    'detention_charge',
+    'extra_charge',
+    'loading_charge',
+    'handling_charge',
+    'washing_charge',
+    'weighment_charge',
+    'repair_charge',
+    'kb_amount',
+    'voucher_slips',
+    'charges_breakdown',
+    'billing_party_name',
+    'company_account',
+    'financial_year',
+    'book_type',
+    'entry_no',
+    'sailing_date',
+    'particulars',
+    'be_invoice_no',
+    'declared_value',
+    'container_status',
+    'actual_weight',
+    'chargeable_weight',
+    'pallets_count',
+    'consignor',
+    'consignee',
+    'remarks',
+  ];
+
+  for (const field of directFields) {
+    if (updateData[field] !== undefined) {
+      lr[field] = updateData[field];
+    }
+  }
+
+  lr.updated_by = userId;
+  await lr.save();
+
+  // 4. Synchronize Booking container counter
+  await syncBookingContainerAssignments(lr.booking);
+
+  return await LR.findById(lr._id)
+    .populate('booking')
+    .populate('vehicle')
+    .populate('driver')
+    .populate('updated_by', 'name email role');
+};
+
+/**
+ * Update LR Lifecycle Status
+ * Rule (SRS Section 4.6 & 8):
+ * - Validates allowed status transitions via VALID_LR_TRANSITIONS matrix
+ * - In Transit status enforces departure_date
+ * - Delivered records delivery_date
+ * - Closed sets is_locked = true
+ * - Cancelled releases containers from ContainerRegister immediately
+ *
+ * @param {string|mongoose.Types.ObjectId} lrId
+ * @param {string} nextStatus
+ * @param {object} statusPayload { departure_date, delivery_date, cancellation_reason, notes }
+ * @param {string} userRole
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>}
+ */
+export const updateLRStatus = async (lrId, nextStatus, statusPayload = {}, userRole, userId) => {
+  const lr = await LR.findById(lrId);
+  if (!lr) {
+    throw new ApiError(404, 'LR not found.', ERROR_CODES.LR_NOT_FOUND);
+  }
+
+  if (lr.is_locked && userRole !== ROLES.ADMIN) {
+    throw new ApiError(
+      403,
+      'LR is locked. Only Admin can update status of a locked LR.',
+      ERROR_CODES.LR_CLOSED_LOCKED
+    );
+  }
+
+  if (lr.status === nextStatus) {
+    return lr;
+  }
+
+  // Validate state transition matrix
+  if (!isValidLRTransition(lr.status, nextStatus)) {
+    throw new ApiError(
+      400,
+      `Invalid status transition from '${lr.status}' to '${nextStatus}'.`,
+      ERROR_CODES.INVALID_LR_STATUS_TRANSITION
+    );
+  }
+
+  // In Transit transition check: departure_date mandatory
+  if (nextStatus === LR_STATUS.IN_TRANSIT) {
+    const depDate = statusPayload.departure_date || lr.departure_date;
+    if (!depDate) {
+      throw new ApiError(
+        400,
+        'Departure date is mandatory before changing status to In Transit.',
+        ERROR_CODES.DEPARTURE_DATE_REQUIRED
+      );
+    }
+    lr.departure_date = depDate;
+    // Update effective date in active ContainerRegister
+    await recalculateRetentionForLR(lr._id, { plannedDate: lr.planned_date, departureDate: depDate }, userId);
+  }
+
+  // Delivered transition check
+  if (nextStatus === LR_STATUS.DELIVERED) {
+    lr.delivery_date = statusPayload.delivery_date || lr.delivery_date || new Date();
+  }
+
+  // Closed transition: auto-locks LR
+  if (nextStatus === LR_STATUS.CLOSED) {
+    lr.is_locked = true;
+  }
+
+  // Cancelled transition: release containers immediately
+  if (nextStatus === LR_STATUS.CANCELLED) {
+    if (!statusPayload.cancellation_reason || statusPayload.cancellation_reason.trim().length < 5) {
+      throw new ApiError(
+        400,
+        'Cancellation reason is mandatory (minimum 5 characters).',
+        ERROR_CODES.VALIDATION_ERROR
+      );
+    }
+    lr.cancellation_reason = statusPayload.cancellation_reason;
+    lr.cancelled_by = userId;
+    lr.is_locked = true;
+
+    // Release containers immediately from ContainerRegister
+    await releaseContainersForLR(lr._id, userId, statusPayload.cancellation_reason);
+  }
+
+  // Record status history
+  lr.status = nextStatus;
+  lr.status_history.push({
+    status: nextStatus,
+    changed_at: new Date(),
+    changed_by: userId,
+    notes: statusPayload.notes || '',
+  });
+
+  lr.updated_by = userId;
+  await lr.save();
+
+  // Sync booking assignment counters & status
+  await syncBookingContainerAssignments(lr.booking);
+
+  return await LR.findById(lr._id)
+    .populate('booking')
+    .populate('vehicle')
+    .populate('driver');
+};
+
+/**
+ * Upload Proof of Delivery (POD) for an LR
+ *
+ * @param {string|mongoose.Types.ObjectId} lrId
+ * @param {string} podUrl
+ * @param {string} podRemarks
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>}
+ */
+export const uploadPOD = async (lrId, podUrl, podRemarks = '', userId) => {
+  const lr = await LR.findById(lrId);
+  if (!lr) {
+    throw new ApiError(404, 'LR not found.', ERROR_CODES.LR_NOT_FOUND);
+  }
+
+  if (lr.status === LR_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Cannot upload POD for a cancelled LR.', ERROR_CODES.LR_CLOSED_LOCKED);
+  }
+
+  lr.pod_url = podUrl;
+  lr.pod_uploaded_at = new Date();
+  lr.pod_uploaded_by = userId;
+  if (podRemarks) {
+    lr.remarks = (lr.remarks ? `${lr.remarks} | POD: ` : 'POD: ') + podRemarks;
+  }
+
+  lr.updated_by = userId;
+  await lr.save();
+
+  return await LR.findById(lr._id).populate('pod_uploaded_by', 'name email');
+};
+
+/**
+ * Admin Unlock LR
+ *
+ * @param {string|mongoose.Types.ObjectId} lrId
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @param {string} reason
+ * @returns {Promise<object>}
+ */
+export const adminUnlockLR = async (lrId, userId, reason = 'Admin corrections') => {
+  const lr = await LR.findById(lrId);
+  if (!lr) {
+    throw new ApiError(404, 'LR not found.', ERROR_CODES.LR_NOT_FOUND);
+  }
+
+  lr.is_locked = false;
+  lr.status_history.push({
+    status: lr.status,
+    changed_at: new Date(),
+    changed_by: userId,
+    notes: `Unlocked by Admin: ${reason}`,
+  });
+
+  lr.updated_by = userId;
+  await lr.save();
+
+  return lr;
+};
+
+/**
+ * Admin Lock LR
+ *
+ * @param {string|mongoose.Types.ObjectId} lrId
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>}
+ */
+export const adminLockLR = async (lrId, userId) => {
+  const lr = await LR.findById(lrId);
+  if (!lr) {
+    throw new ApiError(404, 'LR not found.', ERROR_CODES.LR_NOT_FOUND);
+  }
+
+  lr.is_locked = true;
+  lr.updated_by = userId;
+  await lr.save();
+
+  return lr;
+};
+
+/**
+ * Get LR by ID
+ *
+ * @param {string|mongoose.Types.ObjectId} lrId
+ * @returns {Promise<object>}
+ */
+export const getLRById = async (lrId) => {
+  const lr = await LR.findById(lrId)
+    .populate('company')
+    .populate('booking')
+    .populate('customer')
+    .populate('shipping_line')
+    .populate('vehicle')
+    .populate('driver')
+    .populate('created_by', 'name email role')
+    .populate('updated_by', 'name email role')
+    .populate('cancelled_by', 'name email role')
+    .populate('pod_uploaded_by', 'name email');
+
+  if (!lr) {
+    throw new ApiError(404, 'LR not found.', ERROR_CODES.LR_NOT_FOUND);
+  }
+
+  return lr;
+};
+
+/**
+ * Get LRs with filtering, text search, and pagination
+ *
+ * @param {object} filters
+ * @param {object} pagination
+ * @returns {Promise<{ lrs: Array, total: number, page: number, totalPages: number }>}
+ */
+export const getLRs = async (filters = {}, pagination = {}) => {
+  const page = Math.max(1, parseInt(pagination.page, 10) || 1);
+  const limit = Math.max(1, Math.min(100, parseInt(pagination.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+
+  const query = {};
+
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    query.company = new mongoose.Types.ObjectId(filters.company);
+  }
+
+  if (filters.status) {
+    query.status = filters.status;
+  }
+
+  if (filters.booking) {
+    query.booking = filters.booking;
+  }
+
+  if (filters.customer) {
+    query.customer = filters.customer;
+  }
+
+  if (filters.vehicle_type) {
+    query.vehicle_type = filters.vehicle_type;
+  }
+
+  if (filters.vehicle_number) {
+    query.vehicle_number = new RegExp(filters.vehicle_number.trim(), 'i');
+  }
+
+  if (filters.from_date || filters.to_date) {
+    query.lr_date = {};
+    if (filters.from_date) {
+      query.lr_date.$gte = new Date(filters.from_date);
+    }
+    if (filters.to_date) {
+      query.lr_date.$lte = new Date(filters.to_date);
+    }
+  }
+
+  if (filters.search && filters.search.trim()) {
+    const searchRegex = new RegExp(filters.search.trim(), 'i');
+    query.$or = [
+      { lr_no: searchRegex },
+      { booking_no: searchRegex },
+      { vehicle_number: searchRegex },
+      { driver_name: searchRegex },
+      { 'containers.container_no': searchRegex },
+    ];
+  }
+
+  const sortField = filters.sortBy || 'createdAt';
+  const sortOrder = filters.sortOrder === 'asc' ? 1 : -1;
+
+  const [lrs, total] = await Promise.all([
+    LR.find(query)
+      .populate('customer', 'name code')
+      .populate('shipping_line', 'name code')
+      .sort({ [sortField]: sortOrder })
+      .skip(skip)
+      .limit(limit),
+    LR.countDocuments(query),
+  ]);
+
+  return {
+    lrs,
+    total,
+    page,
+    totalPages: Math.ceil(total / limit),
+  };
+};
+
+/**
+ * Get LR Dashboard Stats & Financial Overview
+ *
+ * @returns {Promise<object>}
+ */
+export const getLRStats = async (companyId = null) => {
+  const matchFilter = {};
+  if (companyId && mongoose.Types.ObjectId.isValid(companyId)) {
+    matchFilter.company = new mongoose.Types.ObjectId(companyId);
+  }
+
+  const pipeline = [];
+  if (Object.keys(matchFilter).length > 0) {
+    pipeline.push({ $match: matchFilter });
+  }
+  pipeline.push({
+    $group: {
+      _id: '$status',
+      count: { $sum: 1 },
+      totalFreight: { $sum: '$freight_amount' },
+      totalExpenses: { $sum: '$total_expense' },
+      totalProfit: { $sum: '$profit' },
+    },
+  });
+
+  const stats = await LR.aggregate(pipeline);
+
+  const summary = {
+    total: 0,
+    created: 0,
+    loaded: 0,
+    in_transit: 0,
+    delivered: 0,
+    closed: 0,
+    cancelled: 0,
+    financials: {
+      totalRevenue: 0,
+      totalExpenses: 0,
+      netProfit: 0,
+    },
+  };
+
+  for (const item of stats) {
+    summary.total += item.count;
+    if (item._id === LR_STATUS.CREATED) summary.created = item.count;
+    else if (item._id === LR_STATUS.LOADED) summary.loaded = item.count;
+    else if (item._id === LR_STATUS.IN_TRANSIT) summary.in_transit = item.count;
+    else if (item._id === LR_STATUS.DELIVERED) summary.delivered = item.count;
+    else if (item._id === LR_STATUS.CLOSED) summary.closed = item.count;
+    else if (item._id === LR_STATUS.CANCELLED) summary.cancelled = item.count;
+
+    // Only non-cancelled LRs contribute to financial summary
+    if (item._id !== LR_STATUS.CANCELLED) {
+      summary.financials.totalRevenue += item.totalFreight;
+      summary.financials.totalExpenses += item.totalExpenses;
+      summary.financials.netProfit += item.totalProfit;
+    }
+  }
+
+  summary.financials.totalRevenue = Math.round(summary.financials.totalRevenue * 100) / 100;
+  summary.financials.totalExpenses = Math.round(summary.financials.totalExpenses * 100) / 100;
+  summary.financials.netProfit = Math.round(summary.financials.netProfit * 100) / 100;
+
+  return summary;
+};
+
+export default {
+  createLR,
+  updateLR,
+  updateLRStatus,
+  uploadPOD,
+  adminUnlockLR,
+  adminLockLR,
+  getLRById,
+  getLRs,
+  getLRStats,
+};

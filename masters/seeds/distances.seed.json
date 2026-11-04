@@ -1,0 +1,42 @@
+[
+  {
+    "from_location": "JNPT Nhava Sheva Terminal",
+    "to_location": "Chakan Auto Factory",
+    "distance_km": 145,
+    "toll_charges": 650,
+    "estimated_duration_hours": 4.5,
+    "isActive": true
+  },
+  {
+    "from_location": "Kalamboli Empty Yard",
+    "to_location": "Chakan Auto Factory",
+    "distance_km": 125,
+    "toll_charges": 550,
+    "estimated_duration_hours": 3.5,
+    "isActive": true
+  },
+  {
+    "from_location": "JNPT Nhava Sheva Terminal",
+    "to_location": "Hazira Manufacturing Complex",
+    "distance_km": 310,
+    "toll_charges": 1100,
+    "estimated_duration_hours": 7.0,
+    "isActive": true
+  },
+  {
+    "from_location": "Kalamboli Empty Yard",
+    "to_location": "JNPT Nhava Sheva Terminal",
+    "distance_km": 28,
+    "toll_charges": 180,
+    "estimated_duration_hours": 1.0,
+    "isActive": true
+  },
+  {
+    "from_location": "JNPT Nhava Sheva Terminal",
+    "to_location": "Tughlakabad ICD",
+    "distance_km": 1420,
+    "toll_charges": 4200,
+    "estimated_duration_hours": 30.0,
+    "isActive": true
+  }
+]

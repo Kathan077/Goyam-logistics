@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Maersk Line (A.P. Moller - Maersk)",
+    "code": "MAEU",
+    "contact_person": "Kavita Rao",
+    "email": "booking.support@maersk.com",
+    "phone": "02266580000",
+    "address": "Godrej One, Pirojshanagar, Vikhroli East, Mumbai",
+    "isActive": true
+  },
+  {
+    "name": "Mediterranean Shipping Company (MSC)",
+    "code": "MSCU",
+    "contact_person": "Chetan Merchant",
+    "email": "in-info@msc.com",
+    "phone": "02266378000",
+    "address": "MSC House, Andheri Kurla Road, Chakala, Mumbai",
+    "isActive": true
+  },
+  {
+    "name": "CMA CGM Logistics",
+    "code": "CMDU",
+    "contact_person": "Arjun Nair",
+    "email": "mumbai.bookings@cma-cgm.com",
+    "phone": "02268420000",
+    "address": "One International Centre, Senapati Bapat Marg, Prabhadevi, Mumbai",
+    "isActive": true
+  },
+  {
+    "name": "Hapag-Lloyd Line",
+    "code": "HLCU",
+    "contact_person": "Deepak Mehta",
+    "email": "india.booking@hlag.com",
+    "phone": "02261545000",
+    "address": "Ackruti Star, Central Road, MIDC, Andheri East, Mumbai",
+    "isActive": true
+  },
+  {
+    "name": "Ocean Network Express (ONE)",
+    "code": "ONEY",
+    "contact_person": "Priya Singh",
+    "email": "in.cs.booking@one-line.com",
+    "phone": "02268305000",
+    "address": "Equinox Business Park, LBS Marg, Kurla West, Mumbai",
+    "isActive": true
+  }
+]

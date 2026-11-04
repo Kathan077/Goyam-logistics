@@ -1,0 +1,62 @@
+[
+  {
+    "name": "Tata Steel Limited",
+    "code": "CUST-TATA-01",
+    "contact_person": "Rajesh Sharma",
+    "phone": "9820112233",
+    "email": "logistics@tatasteel.com",
+    "address": "Bombay House, 24 Homi Mody Street, Fort",
+    "city": "Mumbai",
+    "state": "Maharashtra",
+    "gstin": "27AAACT2727Q1ZW",
+    "isActive": true
+  },
+  {
+    "name": "Reliance Industries Limited",
+    "code": "CUST-RIL-02",
+    "contact_person": "Vikram Patel",
+    "phone": "9820223344",
+    "email": "dispatch.hazira@ril.com",
+    "address": "Maker Chambers IV, Nariman Point",
+    "city": "Mumbai",
+    "state": "Maharashtra",
+    "gstin": "27AAACR5055K1ZX",
+    "isActive": true
+  },
+  {
+    "name": "UltraTech Cement Limited",
+    "code": "CUST-ULTRA-03",
+    "contact_person": "Anil Deshmukh",
+    "phone": "9820334455",
+    "email": "export.despatch@ultratechcement.com",
+    "address": "Ahura Centre, Mahakali Caves Road, Andheri East",
+    "city": "Mumbai",
+    "state": "Maharashtra",
+    "gstin": "27AAACU1234H1ZV",
+    "isActive": true
+  },
+  {
+    "name": "Mahindra & Mahindra Logistics",
+    "code": "CUST-MML-04",
+    "contact_person": "Pooja Kulkarni",
+    "phone": "9820445566",
+    "email": "operations@mahindralogistics.com",
+    "address": "Gateway Building, Apollo Bunder",
+    "city": "Mumbai",
+    "state": "Maharashtra",
+    "gstin": "27AAACM0001L1ZT",
+    "isActive": true
+  },
+  {
+    "name": "Jindal Steel and Power Limited",
+    "code": "CUST-JSPL-05",
+    "contact_person": "Sanjay Verma",
+    "phone": "9820556677",
+    "email": "freight@jindalsteel.com",
+    "address": "Jindal Centre, 12 Bhikaji Cama Place",
+    "city": "New Delhi",
+    "state": "Delhi",
+    "gstin": "07AAACJ4321D1ZQ",
+    "isActive": true
+  }
+]

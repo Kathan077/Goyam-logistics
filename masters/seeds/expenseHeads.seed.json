@@ -1,0 +1,51 @@
+[
+  {
+    "name": "Diesel Fuel Expense",
+    "code": "EXP-FUEL",
+    "category": "DIRECT_TRIP",
+    "description": "En-route diesel refilling for truck",
+    "isActive": true
+  },
+  {
+    "name": "Fastag Toll Charges",
+    "code": "EXP-TOLL",
+    "category": "DIRECT_TRIP",
+    "description": "Highway and expressway toll plaza fees",
+    "isActive": true
+  },
+  {
+    "name": "Driver Trip Advance (Kick-Off Money)",
+    "code": "EXP-ADVANCE",
+    "category": "DRIVER_ADVANCE",
+    "description": "Cash/UPI advance given to driver before departure",
+    "isActive": true
+  },
+  {
+    "name": "Loading & Factory Handling Charges",
+    "code": "EXP-LOAD",
+    "category": "DIRECT_TRIP",
+    "description": "Labour charges for cargo loading at origin",
+    "isActive": true
+  },
+  {
+    "name": "Unloading & Port Gate In Charges",
+    "code": "EXP-UNLOAD",
+    "category": "DIRECT_TRIP",
+    "description": "Labour charges for cargo unloading or gate-in handling",
+    "isActive": true
+  },
+  {
+    "name": "Tyre & En-Route Maintenance",
+    "code": "EXP-MAINT",
+    "category": "MAINTENANCE",
+    "description": "Puncture repairs, spare parts or minor en-route servicing",
+    "isActive": true
+  },
+  {
+    "name": "Market Vehicle Hire Charges",
+    "code": "EXP-HIRE",
+    "category": "MARKET_HIRE",
+    "description": "Contract freight payable to market vehicle transporter",
+    "isActive": true
+  }
+]

@@ -1,0 +1,113 @@
+import { z } from 'zod';
+import {
+  ALL_CONTAINER_SIZES,
+  ALL_CONTAINER_TYPES,
+  CONTAINER_TYPES,
+} from '../constants/statuses.js';
+
+/**
+ * Zod validation schema for an individual container line
+ */
+export const containerLineInputSchema = z.object({
+  container_size: z.string().optional().default('20 ft'),
+  quantity: z
+    .number()
+    .int('Quantity must be an integer.')
+    .min(1, 'Quantity must be at least 1 container.')
+    .optional()
+    .default(1),
+  container_type: z
+    .string()
+    .optional()
+    .default(CONTAINER_TYPES.DRY),
+});
+
+/**
+ * Zod validation schema for Booking Creation based on SRS Section 3.3 + Legacy Transport ERP
+ */
+export const createBookingSchema = z
+  .object({
+    booking_date: z.coerce.date().optional(),
+    mail_received_datetime: z.coerce.date().optional(),
+    shipping_line: z
+      .string({ required_error: 'Shipping line selection is required.' })
+      .trim()
+      .min(1, 'Shipping line is required.'),
+    shipping_line_booking_ref_no: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .optional(),
+    mail_attachment_url: z.string().trim().optional().nullable(),
+    company: z.string().trim().optional(),
+    customer: z
+      .string({ required_error: 'Customer selection is required.' })
+      .trim()
+      .min(1, 'Customer is required.'),
+    consignor: z
+      .string()
+      .trim()
+      .optional()
+      .default(''),
+    consignee: z
+      .string()
+      .trim()
+      .optional()
+      .default(''),
+    container_lines: z
+      .array(containerLineInputSchema)
+      .optional(),
+    commodity: z.string().trim().optional().default(''),
+    estimated_weight_per_container: z.number().min(0).optional().nullable(),
+    pickup_location: z.string().trim().optional(),
+    loading_location: z.string().trim().optional(),
+    destination: z.string().trim().optional(),
+    cutoff_datetime: z.coerce.date().optional(),
+    vessel_name: z.string().trim().optional().default(''),
+    voyage_no: z.string().trim().optional().default(''),
+    remarks: z.string().trim().optional().default(''),
+  })
+  .passthrough();
+
+/**
+ * Zod validation schema for Booking Updates (Editable fields)
+ */
+export const updateBookingSchema = z
+  .object({
+    mail_received_datetime: z.coerce.date().optional(),
+    shipping_line: z.string().trim().optional(),
+    shipping_line_booking_ref_no: z.string().trim().toUpperCase().optional(),
+    mail_attachment_url: z.string().trim().optional().nullable(),
+    customer: z.string().trim().optional(),
+    consignor: z.string().trim().optional(),
+    consignee: z.string().trim().optional(),
+    container_lines: z.array(containerLineInputSchema).optional(),
+    commodity: z.string().trim().optional(),
+    estimated_weight_per_container: z.number().min(0).optional().nullable(),
+    pickup_location: z.string().trim().optional(),
+    loading_location: z.string().trim().optional(),
+    destination: z.string().trim().optional(),
+    cutoff_datetime: z.coerce.date().optional(),
+    vessel_name: z.string().trim().optional(),
+    voyage_no: z.string().trim().optional(),
+    remarks: z.string().trim().optional(),
+  })
+  .passthrough();
+
+/**
+ * Zod validation schema for Booking Cancellation (SRS Section 3.4 Rule 7)
+ */
+export const cancelBookingSchema = z.object({
+  cancellation_reason: z
+    .string({ required_error: 'Cancellation reason is mandatory.' })
+    .trim()
+    .min(5, 'Cancellation reason must be at least 5 characters long.')
+    .max(500, 'Cancellation reason cannot exceed 500 characters.'),
+});
+
+export default {
+  containerLineInputSchema,
+  createBookingSchema,
+  updateBookingSchema,
+  cancelBookingSchema,
+};

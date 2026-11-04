@@ -1,0 +1,14 @@
+{
+  "name": "goyam-logistics-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "server:dev": "npm run dev --prefix server",
+    "server:start": "npm start --prefix server",
+    "client:dev": "npm run dev --prefix client",
+    "client:build": "npm run build --prefix client",
+    "seed": "node masters/scripts/seedMasters.js",
+    "seed:validate": "node masters/scripts/validateMasters.js"
+  }
+}

@@ -1,0 +1,464 @@
+import React from 'react';
+import {
+  X,
+  Printer,
+  FileText,
+  Calendar,
+  Truck,
+  User,
+  Boxes,
+  MapPin,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+  Download,
+  Receipt,
+  Fuel,
+  Building2,
+  Package,
+  ArrowRight,
+  ShieldCheck,
+  Copy,
+  Check
+} from 'lucide-react';
+
+const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
+  const [copied, setCopied] = React.useState(false);
+
+  if (!isOpen || !lr) return null;
+
+  const handleCopy = (text) => {
+    if (!text) return;
+    navigator.clipboard.writeText(String(text));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const primaryContainer = lr.containers?.[0] || {};
+  const totalSurcharges =
+    (parseFloat(lr.detention_charge) || 0) +
+    (parseFloat(lr.extra_charge) || 0) +
+    (parseFloat(lr.loading_charge) || 0) +
+    (parseFloat(lr.handling_charge) || 0) +
+    (parseFloat(lr.washing_charge) || 0) +
+    (parseFloat(lr.weighment_charge) || 0) +
+    (parseFloat(lr.repair_charge) || 0) +
+    (parseFloat(lr.kb_amount) || 0);
+
+  const netBal = Number(
+    lr.balance_freight !== undefined && lr.balance_freight !== null
+      ? lr.balance_freight
+      : Number(lr.truck_freight || lr.freight_amount || 0) -
+        Number(lr.driver_advance || 0) -
+        Number(lr.diesel_amount || 0)
+  );
+
+  return (
+    <div className="lr-modal-overlay" onClick={onClose} style={{ zIndex: 1100 }}>
+      <div
+        className="lr-inspect-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: '#FFFFFF',
+          borderRadius: '16px',
+          width: '95%',
+          maxWidth: '920px',
+          maxHeight: '90vh',
+          display: 'flex',
+          flexDirection: 'column',
+          boxShadow: '0 25px 50px -12px rgba(15, 23, 42, 0.25)',
+          border: '1.5px solid #CBD5E1',
+          overflow: 'hidden',
+          animation: 'fadeInScale 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
+        }}
+      >
+        {/* Accent Strip */}
+        <div style={{ height: '4px', background: 'linear-gradient(90deg, #EA580C, #F97316, #0284C7)' }} />
+
+        {/* Modal Header */}
+        <div
+          style={{
+            padding: '16px 24px',
+            borderBottom: '1.5px solid #E2E8F0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            background: 'linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '10px',
+                background: '#FFF7ED',
+                color: '#EA580C',
+                border: '1.5px solid #FFEDD5',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              <FileText size={22} />
+            </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#0F172A', fontFamily: 'monospace' }}>
+                  LR #{lr.lr_no}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(lr.lr_no)}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    color: '#EA580C',
+                    padding: '2px'
+                  }}
+                  title="Copy LR Number"
+                >
+                  {copied ? <Check size={14} color="#16A34A" /> : <Copy size={14} />}
+                </button>
+                <span
+                  className={`lr-status-badge status-${(lr.status || 'Created').toLowerCase().replace(/\s+/g, '-')}`}
+                  style={{ fontSize: '0.72rem', padding: '2px 8px' }}
+                >
+                  <span className="pulse-dot" />
+                  <span>{lr.status || 'Created'}</span>
+                </span>
+              </div>
+              <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748B' }}>
+                Linked Booking:{' '}
+                <strong style={{ color: '#0284C7', fontFamily: 'monospace' }}>{lr.booking_no || 'Direct LR'}</strong>
+                {' • '}
+                Date:{' '}
+                <strong>
+                  {lr.lr_date
+                    ? new Date(lr.lr_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                    : 'Recent'}
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 12px',
+                background: '#F1F5F9',
+                border: '1px solid #CBD5E1',
+                borderRadius: '8px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                color: '#334155',
+                cursor: 'pointer'
+              }}
+            >
+              <Printer size={14} />
+              <span>Print Dossier</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                border: 'none',
+                background: '#F1F5F9',
+                borderRadius: '8px',
+                width: '32px',
+                height: '32px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: '#64748B'
+              }}
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Modal Body Scroll */}
+        <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {/* Section 1: Customer, Vehicle & Container Overview */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '14px' }}>
+            {/* Box A: Customer & Commercial */}
+            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px' }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#94A3B8', marginBottom: '6px' }}>
+                Customer & Commercial
+              </div>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>
+                {lr.customer_name || lr.customer?.name || 'Customer Account'}
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><strong>From:</strong> {lr.consignor || 'Origin CFS'}</div>
+                <div><strong>To:</strong> {lr.consignee || 'Consignee Plant'}</div>
+                {lr.billing_party_name && <div><strong>Bill To:</strong> {lr.billing_party_name}</div>}
+                {lr.company_account && <div><strong>Ledger:</strong> {lr.company_account}</div>}
+              </div>
+            </div>
+
+            {/* Box B: Truck & Driver */}
+            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px' }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#94A3B8', marginBottom: '6px' }}>
+                Truck & Driver Dispatch
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                <div className="hsrp-plate font-mono" style={{ padding: '2px 8px' }}>
+                  <span className="ind-strip">IND</span>
+                  <span className="reg-text">{lr.vehicle_number || 'UNASSIGNED'}</span>
+                </div>
+                <span className="truck-class-badge">{lr.truck_size || primaryContainer.container_size || '20 ft'}</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><strong>Driver:</strong> {lr.driver_name || 'Driver'} {lr.driver_mobile ? `(${lr.driver_mobile})` : ''}</div>
+                <div><strong>License:</strong> {lr.driver_licence_number || 'DL-PENDING'}</div>
+                <div><strong>Fleet:</strong> {lr.vehicle_type === 'Market' ? (lr.transporter_name || 'Market Transporter') : (lr.transporter_name || 'Goyam Own Fleet')}</div>
+              </div>
+            </div>
+
+            {/* Box C: Container & Cargo */}
+            <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '12px 14px' }}>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#94A3B8', marginBottom: '6px' }}>
+                Container & Customs
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
+                <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '0.86rem', color: '#166534', background: '#F0FDF4', padding: '2px 8px', borderRadius: '5px', border: '1px solid #BBF7D0' }}>
+                  {primaryContainer.container_no || 'No Container'}
+                </span>
+                <span className="iso-badge">ISO</span>
+              </div>
+              <div style={{ fontSize: '0.74rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <div><strong>Specs:</strong> {primaryContainer.container_size || '20 ft'} {primaryContainer.container_type || 'Dry'} • Seal: {primaryContainer.seal_no || '—'}</div>
+                <div><strong>Weight:</strong> {primaryContainer.cargo_weight ? `${primaryContainer.cargo_weight} MT` : 'Std Weight'}</div>
+                {lr.be_invoice_no && <div><strong>BE Inv:</strong> {lr.be_invoice_no}</div>}
+                {(lr.particulars || lr.commodity) && <div><strong>Commodity:</strong> {lr.particulars || lr.commodity}</div>}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: 10 Audit Voucher Slips */}
+          <div style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', borderBottom: '1.5px solid #F1F5F9', paddingBottom: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '0.84rem', color: '#0F172A' }}>
+                <Receipt size={15} color="#EA580C" />
+                <span>10 Official Audit Voucher Slips</span>
+              </div>
+              <span style={{ fontSize: '0.70rem', color: '#64748B', fontWeight: 600 }}>Recorded for Finance & Accounts Audit</span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '8px' }}>
+              {[
+                { label: 'G.ADV.E.NO', val: lr.voucher_slips?.g_adv_e_no },
+                { label: 'G.HAND.E.NO', val: lr.voucher_slips?.g_hand_e_no },
+                { label: 'WEIGH.NO', val: lr.voucher_slips?.weigh_no },
+                { label: 'KB.E.NO', val: lr.voucher_slips?.kb_e_no },
+                { label: 'R.ADV.V.NO', val: lr.voucher_slips?.r_adv_v_no },
+                { label: 'L/U.E.NO', val: lr.voucher_slips?.l_u_e_no || lr.voucher_slips?.lu_e_no },
+                { label: 'WASHING.E.NO', val: lr.voucher_slips?.washing_e_no },
+                { label: 'REP.E.NO', val: lr.voucher_slips?.rep_e_no },
+                { label: 'DIESEL.E.NO', val: lr.voucher_slips?.diesel_e_no || lr.diesel_slip_no },
+                { label: 'HAND.J.NO', val: lr.voucher_slips?.hand_j_no }
+              ].map((slip, sIdx) => (
+                <div
+                  key={sIdx}
+                  style={{
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '8px',
+                    padding: '8px 10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px'
+                  }}
+                >
+                  <span style={{ fontSize: '0.65rem', fontWeight: 800, color: '#64748B', letterSpacing: '0.04em' }}>{slip.label}</span>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 800, color: slip.val ? '#0F172A' : '#94A3B8', fontFamily: 'monospace' }}>
+                    {slip.val || '—'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Section 3: Freight, Fuel & 8 Surcharges Grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1.8fr', gap: '14px' }}>
+            {/* Left: Financial Ledger */}
+            <div style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '0.84rem', color: '#0F172A', borderBottom: '1.5px solid #F1F5F9', paddingBottom: '6px' }}>
+                <Fuel size={15} color="#EA580C" />
+                <span>Freight & Fuel Settlement</span>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid #F1F5F9', fontSize: '0.82rem' }}>
+                <span style={{ color: '#64748B' }}>Truck Freight:</span>
+                <strong style={{ color: '#0F172A', fontFamily: 'monospace' }}>₹{Number(lr.truck_freight || lr.freight_amount || 0).toLocaleString('en-IN')}</strong>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid #F1F5F9', fontSize: '0.82rem' }}>
+                <span style={{ color: '#64748B' }}>Driver Advance:</span>
+                <strong style={{ color: '#EA580C', fontFamily: 'monospace' }}>- ₹{Number(lr.driver_advance || 0).toLocaleString('en-IN')}</strong>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid #F1F5F9', fontSize: '0.82rem' }}>
+                <span style={{ color: '#64748B' }}>Diesel Expense:</span>
+                <strong style={{ color: '#EA580C', fontFamily: 'monospace' }}>- ₹{Number(lr.diesel_amount || 0).toLocaleString('en-IN')}</strong>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: '0.88rem', fontWeight: 900 }}>
+                <span style={{ color: '#0F172A' }}>Net Trip Balance:</span>
+                <span style={{ color: netBal >= 0 ? '#15803D' : '#DC2626', fontFamily: 'monospace' }}>
+                  ₹{netBal.toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              <div style={{ background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: '8px', padding: '8px 10px', fontSize: '0.74rem', color: '#9A3412', marginTop: 'auto' }}>
+                <div><strong>Pump:</strong> {lr.fuel_pump || 'Standard Depot'}</div>
+                <div><strong>Diesel Slip:</strong> #{lr.diesel_slip_no || '—'}</div>
+                <div><strong>Diesel:</strong> {lr.diesel_ltr || 0} Ltr @ ₹{lr.diesel_rate || 0}/L</div>
+              </div>
+            </div>
+
+            {/* Right: 8 Operational Surcharges */}
+            <div style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1.5px solid #F1F5F9', paddingBottom: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, fontSize: '0.84rem', color: '#0F172A' }}>
+                  <span>8 Incidental Surcharges</span>
+                  <span className="pill-num">₹{totalSurcharges.toLocaleString('en-IN')} Total</span>
+                </div>
+                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#B45309' }}>
+                  (HAND)+(TOLL): ₹{(parseFloat(lr.handling_charge) || 0) + (parseFloat(lr.kb_amount) || 0)}
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
+                {[
+                  { label: 'Detention', val: lr.detention_charge },
+                  { label: 'Extra Charge', val: lr.extra_charge },
+                  { label: 'Loading/Unload', val: lr.loading_charge },
+                  { label: 'Handling', val: lr.handling_charge },
+                  { label: 'Washing', val: lr.washing_charge },
+                  { label: 'Weighment', val: lr.weighment_charge },
+                  { label: 'Repair', val: lr.repair_charge },
+                  { label: 'KB / Toll', val: lr.kb_amount }
+                ].map((s, sIdx) => (
+                  <div
+                    key={sIdx}
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1px solid #FEF3C7',
+                      borderRadius: '8px',
+                      padding: '6px 8px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '2px'
+                    }}
+                  >
+                    <span style={{ fontSize: '0.64rem', fontWeight: 800, color: '#92400E' }}>{s.label}</span>
+                    <span style={{ fontSize: '0.80rem', fontWeight: 900, color: '#B45309', fontFamily: 'monospace' }}>
+                      ₹{parseFloat(s.val) || 0}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {lr.remarks && (
+                <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '8px 10px', fontSize: '0.74rem', color: '#475569', marginTop: '6px' }}>
+                  <strong>Trip / En-route Remarks:</strong> {lr.remarks}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Modal Footer */}
+        <div
+          style={{
+            padding: '12px 24px',
+            borderTop: '1.5px solid #E2E8F0',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            background: '#F8FAFC'
+          }}
+        >
+          <span style={{ fontSize: '0.76rem', color: '#64748B' }}>
+            LR Dossier live synchronized with MongoDB database
+          </span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <button
+              type="button"
+              className="btn-suite-btn"
+              onClick={() => onDownloadPDF(lr, 'COMPANY')}
+              style={{
+                background: '#FFF7ED',
+                border: '1px solid #FED7AA',
+                color: '#EA580C',
+                padding: '7px 14px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                borderRadius: '8px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={13} />
+              <span>Company Copy PDF</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn-suite-btn"
+              onClick={() => onDownloadPDF(lr, 'DRIVER')}
+              style={{
+                background: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                color: '#1D4ED8',
+                padding: '7px 14px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                borderRadius: '8px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={13} />
+              <span>Driver Copy PDF</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                padding: '7px 18px',
+                background: '#0F172A',
+                color: '#FFFFFF',
+                borderRadius: '8px',
+                border: 'none',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default LRInspectModal;

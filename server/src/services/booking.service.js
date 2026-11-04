@@ -1,0 +1,1173 @@
+import mongoose from 'mongoose';
+import { Booking } from '../models/Booking.model.js';
+import { LR } from '../models/LR.model.js';
+import { Setting } from '../models/Setting.model.js';
+import {
+  BOOKING_STATUS,
+  LR_STATUS,
+  CONTAINER_SIZES,
+  VALID_BOOKING_TRANSITIONS,
+  VEHICLE_TYPES,
+} from '../constants/statuses.js';
+import { ROLES } from '../constants/roles.js';
+import { ERROR_CODES } from '../constants/errorCodes.js';
+import { ApiError } from '../utils/customError.js';
+import { getNextBookingNumber, getNextLRNumber } from './numberSequence.service.js';
+import { registerContainersForLR } from './containerRegister.service.js';
+
+/**
+ * Check for duplicate Shipping Line Booking Reference Number
+ * Rule (SRS Section 3.4 Rule 2): Checked per shipping line.
+ * Mode is governed by System Settings: BLOCK or WARN.
+ *
+ * @param {string|mongoose.Types.ObjectId} shippingLineId
+ * @param {string} refNo
+ * @param {string|mongoose.Types.ObjectId|null} excludeBookingId
+ * @returns {Promise<{ isDuplicate: boolean, existingBooking: object|null, action: string }>}
+ */
+export const checkDuplicateShippingLineRef = async (
+  shippingLineId,
+  refNo,
+  excludeBookingId = null,
+  companyId = null
+) => {
+  if (!shippingLineId || !refNo) {
+    return { isDuplicate: false, existingBooking: null, action: 'NONE' };
+  }
+
+  const settings = await Setting.getSettings();
+  const duplicateMode = settings.duplicate_ref_mode || 'BLOCK';
+
+  const filter = {
+    shipping_line: shippingLineId,
+    shipping_line_booking_ref_no: refNo.trim().toUpperCase(),
+    status: { $ne: BOOKING_STATUS.CANCELLED },
+  };
+
+  if (companyId && mongoose.Types.ObjectId.isValid(companyId)) {
+    filter.company = new mongoose.Types.ObjectId(companyId);
+  }
+
+  if (excludeBookingId) {
+    filter._id = { $ne: excludeBookingId };
+  }
+
+  const existingBooking = await Booking.findOne(filter).select('_id booking_no shipping_line_booking_ref_no status').lean();
+
+  return {
+    isDuplicate: Boolean(existingBooking),
+    existingBooking: existingBooking || null,
+    action: duplicateMode,
+  };
+};
+
+/**
+ * Create a new Booking
+ * Rule (SRS 3.1 & 3.4): Auto-generates BK-YYYY-XXXXX, validates duplicate ref, creates Draft or Confirmed.
+ *
+ * @param {object} bookingData
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<{ booking: object, warning?: string }>}
+ */
+export const createBooking = async (bookingData, userId) => {
+  // 1. Check duplicate shipping line reference number (company-isolated)
+  const duplicateCheck = await checkDuplicateShippingLineRef(
+    bookingData.shipping_line,
+    bookingData.shipping_line_booking_ref_no,
+    null,
+    bookingData.company
+  );
+
+  let warning = null;
+  if (duplicateCheck.isDuplicate) {
+    if (duplicateCheck.action === 'BLOCK') {
+      throw new ApiError(
+        400,
+        `Duplicate shipping line booking reference number '${bookingData.shipping_line_booking_ref_no}' already exists on booking ${duplicateCheck.existingBooking.booking_no}.`,
+        ERROR_CODES.DUPLICATE_BOOKING_REF
+      );
+    } else {
+      warning = `Warning: Reference number '${bookingData.shipping_line_booking_ref_no}' already exists on booking ${duplicateCheck.existingBooking.booking_no}.`;
+    }
+  }
+
+  // 2. Generate unique atomic booking sequence number: BK-YYYY-XXXXX
+  const booking_no = await getNextBookingNumber();
+
+  // 3. Determine status and locking
+  const requestedStatus = bookingData.status || BOOKING_STATUS.DRAFT;
+  const is_locked = requestedStatus === BOOKING_STATUS.CONFIRMED;
+
+  // 4. Ensure container_lines array exists
+  let container_lines = bookingData.container_lines;
+  if (!Array.isArray(container_lines) || container_lines.length === 0) {
+    container_lines = [
+      {
+        container_size: bookingData.container_size || '20 ft',
+        container_type: bookingData.container_type || 'Dry',
+        quantity: 1,
+      },
+    ];
+  }
+
+  // 5. Ensure sequential Entry No if not provided
+  let entry_no = bookingData.entry_no;
+  if (!entry_no) {
+    const d = bookingData.loading_date ? new Date(bookingData.loading_date) : new Date();
+    const year = d.getFullYear();
+    const month = d.getMonth() + 1;
+    const startYr = month >= 4 ? year : year - 1;
+    const endYr = startYr + 1;
+    const finYear = `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
+    const count = (await Booking.countDocuments()) + 1;
+    entry_no = `B/${finYear}/${String(count).padStart(5, '0')}`;
+  }
+
+  // 6. Construct booking payload with transport ERP fields
+  const newBooking = new Booking({
+    ...bookingData,
+    booking_no,
+    entry_no,
+    container_lines,
+    mail_received_datetime: bookingData.mail_received_datetime || (bookingData.loading_date ? new Date(bookingData.loading_date) : new Date()),
+    cutoff_datetime: bookingData.cutoff_datetime || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+    shipping_line_booking_ref_no:
+      bookingData.shipping_line_booking_ref_no?.trim()?.toUpperCase() ||
+      `REF-${booking_no}`,
+    pickup_location: bookingData.pickup_location || bookingData.from_location || 'Origin Port CFS',
+    loading_location: bookingData.loading_location || bookingData.to_location || bookingData.from_location || 'Sanand Industrial GIDC',
+    destination: bookingData.destination || bookingData.to_location || 'Mundra Terminal 2',
+    status: requestedStatus,
+    is_locked,
+    created_by: userId,
+    updated_by: userId,
+  });
+
+  const savedBooking = await newBooking.save();
+
+  // If initial LR/trip details provided, automatically create the linked LR document
+  if (bookingData.lr_no || bookingData.vehicle_number || bookingData.container_no) {
+    try {
+      const containerNo = bookingData.container_no?.trim()?.toUpperCase() || `CONT-${Date.now().toString().slice(-4)}`;
+      const containerSize = bookingData.container_size || '20 ft';
+      const containerType = bookingData.container_type || 'Dry';
+
+      const initialLR = new LR({
+        lr_no: bookingData.lr_no?.trim() || (await getNextLRNumber()) || `LR-${Date.now().toString().slice(-6)}`,
+        lr_date: bookingData.loading_date ? new Date(bookingData.loading_date) : new Date(),
+        company: savedBooking.company || bookingData.company,
+        booking: savedBooking._id,
+        booking_no: savedBooking.booking_no,
+        customer: savedBooking.customer,
+        customer_name: bookingData.customer_name || 'Customer',
+        shipping_line: savedBooking.shipping_line,
+        shipping_line_name: bookingData.shipping_line_name || 'Shipping Line',
+        consignor: bookingData.consignor?.trim() || savedBooking.consignor?.trim() || bookingData.customer_name || 'Shipper',
+        consignee: bookingData.consignee?.trim() || savedBooking.consignee?.trim() || bookingData.customer_name || 'Consignee',
+
+        vehicle_type: VEHICLE_TYPES.OWN,
+        vehicle: bookingData.vehicle || null,
+        vehicle_number: bookingData.vehicle_number?.trim()?.toUpperCase() || 'UNASSIGNED',
+        truck_size: bookingData.truck_size || containerSize || '20 ft',
+        transporter_name: bookingData.transporter_name || '',
+
+        driver: bookingData.driver || null,
+        driver_name: bookingData.driver_name?.trim() || 'Driver',
+        driver_mobile: bookingData.driver_mobile?.trim() || '0000000000',
+        driver_licence_number: bookingData.driver_license?.trim() || 'DL-PENDING',
+        driver_licence_expiry: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+
+        containers: [
+          {
+            container_no: containerNo,
+            container_size: containerSize,
+            container_type: containerType,
+            seal_no: bookingData.seal_no?.trim() || '',
+            cargo_weight: parseFloat(bookingData.actual_weight) || null,
+            packages_description: bookingData.particulars || bookingData.commodity || '',
+          },
+        ],
+        planned_date: bookingData.loading_date ? new Date(bookingData.loading_date) : new Date(),
+        from_location: bookingData.pickup_location || bookingData.from_location || 'Origin Port CFS',
+        to_location: bookingData.destination || bookingData.to_location || 'Destination Hub',
+
+        freight_amount: parseFloat(bookingData.truck_freight) || 0,
+        truck_freight: parseFloat(bookingData.truck_freight) || 0,
+        driver_advance: parseFloat(bookingData.driver_advance) || 0,
+        fuel_expense: parseFloat(bookingData.diesel_amount) || 0,
+        diesel_amount: parseFloat(bookingData.diesel_amount) || 0,
+        diesel_ltr: parseFloat(bookingData.diesel_ltr) || 0,
+        diesel_rate: parseFloat(bookingData.diesel_rate) || 0,
+        fuel_pump: bookingData.fuel_pump || '',
+        diesel_slip_no: bookingData.diesel_slip_no || '',
+        balance_freight: parseFloat(bookingData.balance_freight) || 0,
+
+        detention_charge: parseFloat(bookingData.detention_charge) || 0,
+        extra_charge: parseFloat(bookingData.extra_charge) || 0,
+        loading_charge: parseFloat(bookingData.loading_charge) || 0,
+        handling_charge: parseFloat(bookingData.handling_charge) || 0,
+        washing_charge: parseFloat(bookingData.washing_charge) || 0,
+        weighment_charge: parseFloat(bookingData.weighment_charge) || 0,
+        repair_charge: parseFloat(bookingData.repair_charge) || 0,
+        kb_amount: parseFloat(bookingData.kb_amount) || 0,
+
+        voucher_slips: bookingData.voucher_slips || {},
+        charges_breakdown: bookingData.charges_breakdown || [],
+        billing_party_name: bookingData.billing_party_name || '',
+        company_account: bookingData.company_account || '',
+
+        status: 'Created',
+        created_by: userId,
+      });
+
+      await initialLR.save();
+      await syncBookingContainerAssignments(savedBooking._id);
+
+      if (bookingData.container_no?.trim()) {
+        try {
+          await registerContainersForLR({
+            lrId: initialLR._id,
+            lrNo: initialLR.lr_no,
+            bookingId: savedBooking._id,
+            bookingNo: savedBooking.booking_no,
+            containers: [bookingData.container_no.trim().toUpperCase()],
+            plannedDate: initialLR.planned_date,
+            departureDate: initialLR.departure_date,
+            user: userId,
+          });
+        } catch (regErr) {
+          console.warn('Could not register container for initial LR:', regErr.message);
+        }
+      }
+    } catch (lrErr) {
+      console.warn('Could not auto-create initial LR for booking:', lrErr.message);
+    }
+  }
+
+  // Populate references for client response
+  const populatedBooking = await Booking.findById(savedBooking._id)
+    .populate('customer', 'name code contact_person phone email')
+    .populate('shipping_line', 'name code')
+    .populate('created_by', 'name email role');
+
+  return {
+    booking: populatedBooking,
+    ...(warning && { warning }),
+  };
+};
+
+/**
+ * Confirm a Booking
+ * Rule (SRS Section 3.1 Step 2 & 3.4 Rule 4):
+ * Status transitions from Draft -> Confirmed.
+ * Locks all fields except Remarks.
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>} Confirmed Booking
+ */
+export const confirmBooking = async (bookingId, userId) => {
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  if (booking.status === BOOKING_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Cannot confirm a cancelled booking.', ERROR_CODES.INVALID_BOOKING_STATUS_TRANSITION);
+  }
+
+  if (booking.status !== BOOKING_STATUS.DRAFT) {
+    throw new ApiError(
+      400,
+      `Only Draft bookings can be confirmed. Current status is '${booking.status}'.`,
+      ERROR_CODES.INVALID_BOOKING_STATUS_TRANSITION
+    );
+  }
+
+  booking.status = BOOKING_STATUS.CONFIRMED;
+  booking.is_locked = true;
+  booking.updated_by = userId;
+
+  await booking.save();
+
+  return await Booking.findById(booking._id)
+    .populate('customer', 'name code contact_person phone email')
+    .populate('shipping_line', 'name code')
+    .populate('updated_by', 'name email role');
+};
+
+/**
+ * Update a Booking with field-lock protection and container quantity reduction validation
+ * Rule (SRS Section 3.2 & Section 3.4 Rule 4 & 5):
+ * - If locked and not Admin: only remarks can be modified.
+ * - Admin can edit locked booking fields.
+ * - Container lines: new quantity cannot be less than already assigned containers on active LRs.
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @param {object} updateData
+ * @param {string} userRole
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<{ booking: object, warning?: string }>}
+ */
+export const updateBooking = async (bookingId, updateData, userRole, userId) => {
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  if (booking.status === BOOKING_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Cancelled bookings cannot be modified.', ERROR_CODES.BOOKING_LOCKED);
+  }
+
+  const isAdmin = userRole === ROLES.ADMIN;
+
+  // 1. Field locking check (SRS Section 3.2)
+  if (booking.is_locked && !isAdmin) {
+    // Only block if fields OTHER THAN remarks are ACTUALLY CHANGING
+    const attemptedFields = Object.keys(updateData).filter((field) => {
+      if (field === 'remarks' || field === '_id' || field === 'id' || field === 'updated_by' || field === 'company') {
+        return false;
+      }
+      if (updateData[field] === undefined) return false;
+      const currentVal = booking[field];
+      const newVal = updateData[field];
+      if (currentVal instanceof Date || newVal instanceof Date) {
+        return new Date(currentVal).getTime() !== new Date(newVal).getTime();
+      }
+      if (typeof currentVal === 'object' && currentVal !== null) {
+        return JSON.stringify(currentVal) !== JSON.stringify(newVal);
+      }
+      return String(currentVal ?? '') !== String(newVal ?? '');
+    });
+
+    if (attemptedFields.length > 0) {
+      throw new ApiError(
+        403,
+        `Booking is locked upon confirmation. Only remarks can be edited. Admin privilege required to modify: ${attemptedFields.join(', ')}.`,
+        ERROR_CODES.BOOKING_LOCKED
+      );
+    }
+  }
+
+  // 2. Duplicate reference check if shipping line or ref no is updated
+  let warning = null;
+  const newShippingLine = updateData.shipping_line || booking.shipping_line;
+  const newRefNo = updateData.shipping_line_booking_ref_no || booking.shipping_line_booking_ref_no;
+
+  if (
+    (updateData.shipping_line && String(updateData.shipping_line) !== String(booking.shipping_line)) ||
+    (updateData.shipping_line_booking_ref_no &&
+      updateData.shipping_line_booking_ref_no.trim().toUpperCase() !== booking.shipping_line_booking_ref_no)
+  ) {
+    const duplicateCheck = await checkDuplicateShippingLineRef(newShippingLine, newRefNo, booking._id);
+    if (duplicateCheck.isDuplicate) {
+      if (duplicateCheck.action === 'BLOCK') {
+        throw new ApiError(
+          400,
+          `Duplicate shipping line booking reference number '${newRefNo}' already exists on booking ${duplicateCheck.existingBooking.booking_no}.`,
+          ERROR_CODES.DUPLICATE_BOOKING_REF
+        );
+      } else {
+        warning = `Warning: Reference number '${newRefNo}' already exists on booking ${duplicateCheck.existingBooking.booking_no}.`;
+      }
+    }
+  }
+
+  // 3. Container quantity reduction rule (SRS Section 3.4 Rule 5)
+  if (Array.isArray(updateData.container_lines)) {
+    // Count active assigned containers on LRs for this booking
+    const activeLRs = await LR.find({
+      booking: booking._id,
+      status: { $ne: LR_STATUS.CANCELLED },
+    }).select('containers').lean();
+
+    const assignedCountBySize = {
+      [CONTAINER_SIZES.SIZE_20]: 0,
+      [CONTAINER_SIZES.SIZE_40]: 0,
+    };
+
+    for (const lr of activeLRs) {
+      if (Array.isArray(lr.containers)) {
+        for (const c of lr.containers) {
+          if (assignedCountBySize[c.container_size] !== undefined) {
+            assignedCountBySize[c.container_size] += 1;
+          }
+        }
+      }
+    }
+
+    // Calculate new total quantity per size in the requested container_lines
+    const newQtyBySize = {
+      [CONTAINER_SIZES.SIZE_20]: 0,
+      [CONTAINER_SIZES.SIZE_40]: 0,
+    };
+
+    for (const line of updateData.container_lines) {
+      if (newQtyBySize[line.container_size] !== undefined) {
+        newQtyBySize[line.container_size] += Number(line.quantity) || 0;
+      }
+    }
+
+    // Verify each size does not violate assigned count
+    for (const size of Object.values(CONTAINER_SIZES)) {
+      const assigned = assignedCountBySize[size] || 0;
+      const requested = newQtyBySize[size] || 0;
+      if (requested < assigned) {
+        throw new ApiError(
+          400,
+          `Cannot reduce ${size} container quantity to ${requested}. There are already ${assigned} ${size} containers assigned to active LRs.`,
+          ERROR_CODES.CONTAINER_QUANTITY_REDUCTION_BLOCKED
+        );
+      }
+    }
+
+    // Preserve existing assigned_quantity mapping into new container lines
+    let remainingAssigned20 = assignedCountBySize[CONTAINER_SIZES.SIZE_20] || 0;
+    let remainingAssigned40 = assignedCountBySize[CONTAINER_SIZES.SIZE_40] || 0;
+
+    const mergedLines = updateData.container_lines.map((line) => {
+      const size = line.container_size;
+      const qty = Number(line.quantity) || 0;
+      let assignedForLine = 0;
+
+      if (size === CONTAINER_SIZES.SIZE_20) {
+        assignedForLine = Math.min(qty, remainingAssigned20);
+        remainingAssigned20 -= assignedForLine;
+      } else if (size === CONTAINER_SIZES.SIZE_40) {
+        assignedForLine = Math.min(qty, remainingAssigned40);
+        remainingAssigned40 -= assignedForLine;
+      }
+
+      return {
+        container_size: line.container_size,
+        quantity: qty,
+        container_type: line.container_type || 'Dry',
+        assigned_quantity: assignedForLine,
+      };
+    });
+
+    booking.container_lines = mergedLines;
+    delete updateData.container_lines;
+  }
+
+  // 4. Apply rest of editable fields
+  const allowedDirectFields = [
+    'booking_date',
+    'mail_received_datetime',
+    'shipping_line',
+    'shipping_line_booking_ref_no',
+    'mail_attachment_url',
+    'customer',
+    'consignor',
+    'consignee',
+    'commodity',
+    'estimated_weight_per_container',
+    'pickup_location',
+    'loading_location',
+    'destination',
+    'cutoff_datetime',
+    'vessel_name',
+    'voyage_no',
+    'remarks',
+    'financial_year',
+    'entry_no',
+    'book_type',
+    'sailing_date',
+    'loading_date',
+    'port',
+    'pod',
+    'billing_party',
+    'billing_party_name',
+    'company_account',
+    'particulars',
+    'be_invoice_no',
+    'declared_value',
+    'container_status',
+    'container_size',
+    'container_type',
+    'vehicle_number',
+    'transporter_name',
+    'driver_name',
+    'driver_mobile',
+    'driver_license',
+    'truck_freight',
+    'driver_advance',
+    'diesel_ltr',
+    'diesel_rate',
+    'diesel_amount',
+    'balance_freight',
+    'fuel_pump',
+    'diesel_slip_no',
+    'detention_charge',
+    'extra_charge',
+    'loading_charge',
+    'handling_charge',
+    'washing_charge',
+    'weighment_charge',
+    'repair_charge',
+    'kb_amount',
+    'voucher_slips',
+    'charges_breakdown',
+  ];
+
+  for (const field of allowedDirectFields) {
+    if (updateData[field] !== undefined) {
+      booking[field] = updateData[field];
+    }
+  }
+
+  booking.updated_by = userId;
+  await booking.save();
+
+  const updatedBooking = await Booking.findById(booking._id)
+    .populate('customer', 'name code contact_person phone email')
+    .populate('shipping_line', 'name code')
+    .populate('updated_by', 'name email role');
+
+  return {
+    booking: updatedBooking,
+    ...(warning && { warning }),
+  };
+};
+
+/**
+ * Admin Unlock Booking
+ * Rule (SRS Section 3.2): Admin can unlock a confirmed booking to allow corrections.
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>}
+ */
+export const adminUnlockBooking = async (bookingId, userId) => {
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  if (booking.status === BOOKING_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Cancelled bookings cannot be unlocked.', ERROR_CODES.BOOKING_LOCKED);
+  }
+
+  booking.is_locked = false;
+  booking.updated_by = userId;
+  await booking.save();
+
+  return await Booking.findById(booking._id)
+    .populate('customer', 'name code')
+    .populate('shipping_line', 'name code');
+};
+
+/**
+ * Admin Lock Booking
+ * Manually relock a booking after modifications.
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>}
+ */
+export const adminLockBooking = async (bookingId, userId) => {
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  booking.is_locked = true;
+  booking.updated_by = userId;
+  await booking.save();
+
+  return await Booking.findById(booking._id)
+    .populate('customer', 'name code')
+    .populate('shipping_line', 'name code');
+};
+
+/**
+ * Cancel a Booking
+ * Rule (SRS Section 3.1 & Section 3.4 Rule 7):
+ * - Admin only.
+ * - Cancellation reason is mandatory (min 5 chars).
+ * - Allowed ONLY if there are NO active LRs. Cancelled LRs are ignored.
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @param {string} cancellationReason
+ * @param {string} userRole
+ * @param {string|mongoose.Types.ObjectId} userId
+ * @returns {Promise<object>} Cancelled booking
+ */
+export const cancelBooking = async (bookingId, cancellationReason, userRole, userId) => {
+  if (userRole !== ROLES.ADMIN) {
+    throw new ApiError(
+      403,
+      'Only Administrators can cancel a booking.',
+      ERROR_CODES.FORBIDDEN
+    );
+  }
+
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  if (booking.status === BOOKING_STATUS.CANCELLED) {
+    throw new ApiError(400, 'Booking is already cancelled.', ERROR_CODES.INVALID_BOOKING_STATUS_TRANSITION);
+  }
+
+  // Check for active LRs (SRS Section 3.4 Rule 7: Any status other than Cancelled counts as active)
+  const activeLRCount = await LR.countDocuments({
+    booking: booking._id,
+    status: { $ne: LR_STATUS.CANCELLED },
+  });
+
+  if (activeLRCount > 0) {
+    throw new ApiError(
+      400,
+      `Cannot cancel booking: ${activeLRCount} active LR(s) are linked to this booking. Cancel or unlink all LRs first.`,
+      ERROR_CODES.BOOKING_HAS_ACTIVE_LRS
+    );
+  }
+
+  booking.status = BOOKING_STATUS.CANCELLED;
+  booking.is_locked = true;
+  booking.cancellation_reason = cancellationReason;
+  booking.cancelled_by = userId;
+  booking.updated_by = userId;
+
+  await booking.save();
+
+  return await Booking.findById(booking._id)
+    .populate('customer', 'name code')
+    .populate('shipping_line', 'name code')
+    .populate('cancelled_by', 'name email role');
+};
+
+/**
+ * Synchronize Booking Container Assignments & Status
+ * Called by LR service on LR create, update, or cancel.
+ * Recalculates:
+ * 1. Assigned quantity per container size.
+ * 2. Booking status:
+ *    - In Progress: if any containers are assigned.
+ *    - Completed: if all containers are assigned AND all linked LRs are Closed.
+ *    - Confirmed: if 0 containers assigned (e.g., after an LR is cancelled).
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @returns {Promise<object|null>} Updated booking
+ */
+export const syncBookingContainerAssignments = async (bookingId) => {
+  const booking = await Booking.findById(bookingId);
+  if (!booking || booking.status === BOOKING_STATUS.CANCELLED) {
+    return booking;
+  }
+
+  // Fetch all active LRs linked to this booking
+  const activeLRs = await LR.find({
+    booking: booking._id,
+    status: { $ne: LR_STATUS.CANCELLED },
+  }).select('status containers');
+
+  if (booking.status === BOOKING_STATUS.DRAFT && activeLRs.length === 0) {
+    return booking;
+  }
+
+  // Count assigned containers by size across all active LRs
+  const assignedBySize = {
+    [CONTAINER_SIZES.SIZE_20]: 0,
+    [CONTAINER_SIZES.SIZE_40]: 0,
+    '40 ft HC': 0,
+  };
+
+  for (const lr of activeLRs) {
+    if (Array.isArray(lr.containers)) {
+      for (const c of lr.containers) {
+        const sz = c.container_size;
+        if (assignedBySize[sz] !== undefined) {
+          assignedBySize[sz] += 1;
+        } else if (sz === CONTAINER_SIZES.SIZE_40 || sz === '40 ft HC') {
+          assignedBySize[CONTAINER_SIZES.SIZE_40] += 1;
+        }
+      }
+    }
+  }
+
+  // Distribute assigned quantities into container_lines
+  let remaining20 = assignedBySize[CONTAINER_SIZES.SIZE_20] || 0;
+  let remaining40 = (assignedBySize[CONTAINER_SIZES.SIZE_40] || 0) + (assignedBySize['40 ft HC'] || 0);
+
+  let totalBookedQty = 0;
+  let totalAssignedQty = 0;
+
+  for (const line of booking.container_lines) {
+    const qty = Number(line.quantity) || 0;
+    totalBookedQty += qty;
+
+    if (line.container_size === CONTAINER_SIZES.SIZE_20) {
+      line.assigned_quantity = Math.min(qty, remaining20);
+      remaining20 -= line.assigned_quantity;
+    } else if (line.container_size === CONTAINER_SIZES.SIZE_40 || line.container_size === '40 ft HC') {
+      line.assigned_quantity = Math.min(qty, remaining40);
+      remaining40 -= line.assigned_quantity;
+    }
+    totalAssignedQty += (line.assigned_quantity || 0);
+  }
+
+  // Update status based on assignment and LR lifecycle
+  // Rule (SRS 3.5):
+  // - Completed: All planned movements completed and all LRs closed.
+  // - In Progress: One or more LRs created.
+  // - Confirmed: Validated but no active LRs assigned yet.
+  if (totalAssignedQty === 0) {
+    booking.status = BOOKING_STATUS.CONFIRMED;
+  } else if (totalAssignedQty >= totalBookedQty) {
+    const allLRsClosed = activeLRs.length > 0 && activeLRs.every((lr) => lr.status === LR_STATUS.CLOSED);
+    booking.status = allLRsClosed ? BOOKING_STATUS.COMPLETED : BOOKING_STATUS.IN_PROGRESS;
+  } else {
+    booking.status = BOOKING_STATUS.IN_PROGRESS;
+  }
+
+  if (totalAssignedQty > 0) {
+    booking.is_locked = true;
+  }
+
+  await booking.save();
+  return booking;
+};
+
+/**
+ * Get Booking by ID with full details and virtual counters
+ *
+ * @param {string|mongoose.Types.ObjectId} bookingId
+ * @returns {Promise<object>}
+ */
+export const getBookingById = async (bookingId) => {
+  const booking = await Booking.findById(bookingId)
+    .populate('customer', 'name code contact_person phone email address city gstin')
+    .populate('shipping_line', 'name code')
+    .populate('created_by', 'name email role')
+    .populate('updated_by', 'name email role')
+    .populate('cancelled_by', 'name email role');
+
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  return booking;
+};
+
+/**
+ * Get Bookings with search, filtering, and pagination
+ *
+ * @param {object} filters
+ * @param {object} pagination
+ * @returns {Promise<{ bookings: Array, total: number, page: number, totalPages: number }>}
+ */
+export const getBookings = async (filters = {}, pagination = {}) => {
+  const page = Math.max(1, parseInt(pagination.page, 10) || 1);
+  const limit = Math.max(1, Math.min(100, parseInt(pagination.limit, 10) || 20));
+  const skip = (page - 1) * limit;
+
+  const query = {};
+
+  // Filter by company (Multi-tenancy isolation)
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    query.company = filters.company;
+  }
+
+  // Filter by status (case-insensitive and handles underscores e.g. IN_PROGRESS -> In Progress)
+  if (filters.status && filters.status !== 'ALL') {
+    const normalizedStatus = String(filters.status).replace(/_/g, ' ');
+    query.status = new RegExp(`^${normalizedStatus}$`, 'i');
+  }
+
+  // Filter by customer
+  if (filters.customer && mongoose.Types.ObjectId.isValid(filters.customer)) {
+    query.customer = filters.customer;
+  }
+
+  // Filter by shipping line
+  if (filters.shipping_line && mongoose.Types.ObjectId.isValid(filters.shipping_line)) {
+    query.shipping_line = filters.shipping_line;
+  }
+
+  // Date range filter on booking_date
+  if (filters.from_date || filters.to_date) {
+    query.booking_date = {};
+    if (filters.from_date) {
+      query.booking_date.$gte = new Date(filters.from_date);
+    }
+    if (filters.to_date) {
+      query.booking_date.$lte = new Date(filters.to_date);
+    }
+  }
+
+  // Exact / partial filters for transport search dock
+  if (filters.transporter_name && filters.transporter_name.trim()) {
+    query.transporter_name = new RegExp(filters.transporter_name.trim(), 'i');
+  }
+  if (filters.vehicle_number && filters.vehicle_number.trim()) {
+    query.vehicle_number = new RegExp(filters.vehicle_number.trim(), 'i');
+  }
+  if (filters.container_no && filters.container_no.trim()) {
+    query.container_no = new RegExp(filters.container_no.trim(), 'i');
+  }
+  if (filters.lr_no && filters.lr_no.trim()) {
+    query.lr_no = new RegExp(filters.lr_no.trim(), 'i');
+  }
+  if (filters.fuel_pump && filters.fuel_pump.trim()) {
+    query.fuel_pump = new RegExp(filters.fuel_pump.trim(), 'i');
+  }
+
+  // Search keyword across all key identifiers
+  if (filters.search && filters.search.trim()) {
+    const searchRegex = new RegExp(filters.search.trim(), 'i');
+
+    // Also look up any booking IDs that have a matching linked LR
+    const lrMatchedBookings = await LR.find({
+      $or: [
+        { lr_no: searchRegex },
+        { vehicle_number: searchRegex },
+        { 'containers.container_no': searchRegex },
+      ],
+    }).distinct('booking');
+
+    query.$or = [
+      ...(lrMatchedBookings.length > 0 ? [{ _id: { $in: lrMatchedBookings } }] : []),
+      { booking_no: searchRegex },
+      { entry_no: searchRegex },
+      { lr_no: searchRegex },
+      { vehicle_number: searchRegex },
+      { transporter_name: searchRegex },
+      { container_no: searchRegex },
+      { shipping_line_booking_ref_no: searchRegex },
+      { consignor: searchRegex },
+      { consignee: searchRegex },
+      { destination: searchRegex },
+      { particulars: searchRegex },
+    ];
+  }
+
+  const sortField = filters.sortBy || 'createdAt';
+  const sortOrder = filters.sortOrder === 'asc' ? 1 : -1;
+
+  const [bookings, total] = await Promise.all([
+    Booking.find(query)
+      .populate('customer', 'name code city')
+      .populate('shipping_line', 'name code')
+      .sort({ [sortField]: sortOrder })
+      .skip(skip)
+      .limit(limit),
+    Booking.countDocuments(query),
+  ]);
+
+  // Query all active and linked LRs for this batch of bookings
+  const bookingIds = bookings.map((b) => b._id);
+  const lrs = await LR.find({ booking: { $in: bookingIds } })
+    .select('lr_no lr_date booking vehicle_number driver_name driver_mobile status freight_amount truck_freight driver_advance diesel_amount diesel_ltr total_expense profit net_balance_payable containers voucher_slips is_locked')
+    .sort({ createdAt: 1 })
+    .lean();
+
+  const lrsByBooking = {};
+  for (const lr of lrs) {
+    const bId = lr.booking ? lr.booking.toString() : '';
+    if (bId) {
+      if (!lrsByBooking[bId]) lrsByBooking[bId] = [];
+      lrsByBooking[bId].push(lr);
+    }
+  }
+
+  const enrichedBookings = bookings.map((b) => {
+    const bObj = b.toObject();
+    bObj.lrs = lrsByBooking[b._id.toString()] || [];
+    return bObj;
+  });
+
+  return {
+    bookings: enrichedBookings,
+    total,
+    page,
+    totalPages: Math.ceil(total / limit),
+  };
+};
+
+/**
+ * Get Booking Dashboard / High-Level Statistics
+ *
+ * @returns {Promise<object>} Aggregate statistics
+ */
+export const getBookingStats = async (companyId = null) => {
+  const matchFilter = {};
+  if (companyId && mongoose.Types.ObjectId.isValid(companyId)) {
+    matchFilter.company = new mongoose.Types.ObjectId(companyId);
+  }
+
+  const pipeline = [];
+  if (Object.keys(matchFilter).length > 0) {
+    pipeline.push({ $match: matchFilter });
+  }
+  pipeline.push({
+    $project: {
+      status: 1,
+      total_containers: {
+        $sum: {
+          $map: {
+            input: { $ifNull: ['$container_lines', []] },
+            as: 'line',
+            in: { $ifNull: ['$$line.quantity', 0] },
+          },
+        },
+      },
+      assigned_containers: {
+        $sum: {
+          $map: {
+            input: { $ifNull: ['$container_lines', []] },
+            as: 'line',
+            in: { $ifNull: ['$$line.assigned_quantity', 0] },
+          },
+        },
+      },
+    },
+  });
+  pipeline.push({
+    $group: {
+      _id: '$status',
+      count: { $sum: 1 },
+      total_containers: { $sum: '$total_containers' },
+      assigned_containers: { $sum: '$assigned_containers' },
+    },
+  });
+
+  const stats = await Booking.aggregate(pipeline);
+
+  const summary = {
+    total: 0,
+    draft: 0,
+    confirmed: 0,
+    in_progress: 0,
+    completed: 0,
+    cancelled: 0,
+    totalContainers: 0,
+    assignedContainers: 0,
+    pendingContainers: 0,
+  };
+
+  for (const item of stats) {
+    summary.total += item.count;
+    summary.totalContainers += (item.total_containers || 0);
+    summary.assignedContainers += (item.assigned_containers || 0);
+    if (item._id === BOOKING_STATUS.DRAFT) summary.draft = item.count;
+    else if (item._id === BOOKING_STATUS.CONFIRMED) summary.confirmed = item.count;
+    else if (item._id === BOOKING_STATUS.IN_PROGRESS) summary.in_progress = item.count;
+    else if (item._id === BOOKING_STATUS.COMPLETED) summary.completed = item.count;
+    else if (item._id === BOOKING_STATUS.CANCELLED) summary.cancelled = item.count;
+  }
+
+  summary.pendingContainers = Math.max(0, summary.totalContainers - summary.assignedContainers);
+
+  // Pending cutoffs approaching within 24 hours
+  const now = new Date();
+  const next24h = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+  const urgentCutoffs = await Booking.countDocuments({
+    ...matchFilter,
+    status: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.IN_PROGRESS] },
+    cutoff_datetime: { $gte: now, $lte: next24h },
+  });
+
+  return {
+    ...summary,
+    urgent_cutoffs_24h: urgentCutoffs,
+  };
+};
+
+/**
+ * Add a new LR / Trip to an existing Booking
+ * @param {string} bookingId
+ * @param {object} lrData
+ * @param {string} userId
+ */
+export const addLRToBooking = async (bookingId, lrData, userId) => {
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
+  }
+
+  // 1. Generate or use provided LR number
+  let lr_no = lrData.lr_no?.trim();
+  if (!lr_no) {
+    const nextSeq = await getNextLRNumber();
+    lr_no = nextSeq || `LR-${Date.now().toString().slice(-6)}`;
+  }
+
+  // Check if LR number already exists in LR collection
+  const existingLR = await LR.findOne({ lr_no });
+  if (existingLR) {
+    throw new ApiError(400, `LR number '${lr_no}' already exists in system.`);
+  }
+
+  // 2. Prepare container object
+  const containerNo = lrData.container_no?.trim()?.toUpperCase() || `CONT-${Date.now().toString().slice(-4)}`;
+  const containerSize = lrData.container_size || '20 ft';
+  const containerType = lrData.container_type || 'Dry';
+
+  const containerItem = {
+    container_no: containerNo,
+    container_size: containerSize,
+    container_type: containerType,
+    seal_no: lrData.seal_no?.trim() || '',
+    cargo_weight: parseFloat(lrData.actual_weight) || null,
+    packages_description: lrData.particulars || lrData.commodity || '',
+  };
+
+  const vehicleNumber = lrData.vehicle_number?.trim()?.toUpperCase() || 'UNASSIGNED';
+  const driverName = lrData.driver_name?.trim() || 'Assigned Driver';
+  const driverMobile = lrData.driver_mobile?.trim() || '0000000000';
+
+  let driverLicense = (lrData.driver_licence_number || lrData.driver_license || '').trim();
+  let driverExpiry = lrData.driver_licence_expiry ? new Date(lrData.driver_licence_expiry) : null;
+  if (lrData.driver) {
+    const driverDoc = await mongoose.model('DriverMaster').findById(lrData.driver).select('licence_number licence_expiry');
+    if (driverDoc) {
+      if (!driverLicense && driverDoc.licence_number) {
+        driverLicense = driverDoc.licence_number;
+      }
+      if (!driverExpiry && driverDoc.licence_expiry) {
+        driverExpiry = driverDoc.licence_expiry;
+      }
+    }
+  }
+  if (!driverLicense) {
+    driverLicense = 'DL-PENDING';
+  }
+  if (!driverExpiry || isNaN(driverExpiry.getTime())) {
+    driverExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+  }
+
+  // 3. Create LR document in MongoDB
+  const newLR = new LR({
+    lr_no,
+    lr_date: lrData.loading_date ? new Date(lrData.loading_date) : new Date(),
+    company: booking.company,
+    booking: booking._id,
+    booking_no: booking.booking_no,
+    customer: booking.customer,
+    customer_name: lrData.customer_name || 'Customer',
+    shipping_line: booking.shipping_line,
+    shipping_line_name: lrData.shipping_line_name || 'Shipping Line',
+    consignor: lrData.consignor || booking.consignor || lrData.customer_name || 'Shipper',
+    consignee: lrData.consignee || booking.consignee || lrData.customer_name || 'Self',
+
+    vehicle_type: (lrData.vehicle_type?.toLowerCase() === 'market' || (lrData.transporter_name && !lrData.transporter_name.toLowerCase().includes('own'))) ? VEHICLE_TYPES.MARKET : VEHICLE_TYPES.OWN,
+    vehicle: lrData.vehicle || null,
+    vehicle_number: vehicleNumber,
+    truck_size: lrData.truck_size || containerSize || '20 ft',
+    transporter_name: lrData.transporter_name || booking.transporter_name || '',
+
+    driver: lrData.driver || null,
+    driver_name: driverName,
+    driver_mobile: driverMobile,
+    driver_licence_number: driverLicense,
+    driver_licence_expiry: driverExpiry,
+
+    containers: [containerItem],
+    planned_date: lrData.loading_date ? new Date(lrData.loading_date) : new Date(),
+    from_location: lrData.from_location || booking.pickup_location || 'Origin Port CFS',
+    to_location: lrData.to_location || booking.destination || 'Destination Hub',
+
+    freight_amount: parseFloat(lrData.truck_freight) || 0,
+    truck_freight: parseFloat(lrData.truck_freight) || 0,
+    driver_advance: parseFloat(lrData.driver_advance) || 0,
+    fuel_expense: parseFloat(lrData.diesel_amount) || 0,
+    diesel_amount: parseFloat(lrData.diesel_amount) || 0,
+    diesel_ltr: parseFloat(lrData.diesel_ltr) || 0,
+    diesel_rate: parseFloat(lrData.diesel_rate) || 0,
+    fuel_pump: lrData.fuel_pump || '',
+    diesel_slip_no: lrData.diesel_slip_no || '',
+    balance_freight: parseFloat(lrData.balance_freight) || 0,
+
+    detention_charge: parseFloat(lrData.detention_charge) || 0,
+    extra_charge: parseFloat(lrData.extra_charge) || 0,
+    loading_charge: parseFloat(lrData.loading_charge) || 0,
+    handling_charge: parseFloat(lrData.handling_charge) || 0,
+    washing_charge: parseFloat(lrData.washing_charge) || 0,
+    weighment_charge: parseFloat(lrData.weighment_charge) || 0,
+    repair_charge: parseFloat(lrData.repair_charge) || 0,
+    kb_amount: parseFloat(lrData.kb_amount) || 0,
+
+    voucher_slips: lrData.voucher_slips || {},
+    charges_breakdown: lrData.charges_breakdown || [],
+    billing_party_name: lrData.billing_party_name || booking.billing_party_name || '',
+    company_account: lrData.company_account || booking.company_account || '',
+
+    status: lrData.status || 'Created',
+    created_by: userId,
+  });
+
+  const savedLR = await newLR.save();
+
+  // If this is the first LR and booking had no lr_no, update booking snapshot
+  if (!booking.lr_no) {
+    booking.lr_no = savedLR.lr_no;
+  }
+  if (!booking.vehicle_number) {
+    booking.vehicle_number = vehicleNumber;
+  }
+  if (!booking.container_no) {
+    booking.container_no = containerNo;
+  }
+  if (booking.status === BOOKING_STATUS.DRAFT) {
+    booking.status = BOOKING_STATUS.IN_PROGRESS;
+    booking.is_locked = true;
+  }
+  await booking.save();
+
+  // Sync container line assignments
+  await syncBookingContainerAssignments(booking._id);
+
+  if (containerNo) {
+    try {
+      await registerContainersForLR({
+        lrId: savedLR._id,
+        lrNo: savedLR.lr_no,
+        bookingId: booking._id,
+        bookingNo: booking.booking_no,
+        containers: [containerNo],
+        plannedDate: savedLR.planned_date,
+        departureDate: savedLR.departure_date,
+        user: userId,
+      });
+    } catch (regErr) {
+      console.warn('Could not register container for new LR:', regErr.message);
+    }
+  }
+
+  const updatedBooking = await Booking.findById(booking._id)
+    .populate('customer', 'name code city')
+    .populate('shipping_line', 'name code');
+
+  return { lr: savedLR, booking: updatedBooking };
+};
+
+/**
+ * Fetch all LRs for a specific booking
+ * @param {string} bookingId
+ */
+export const getBookingLRs = async (bookingId) => {
+  return await LR.find({ booking: bookingId })
+    .populate('vehicle')
+    .populate('driver')
+    .sort({ createdAt: 1 });
+};
+
+export default {
+  checkDuplicateShippingLineRef,
+  createBooking,
+  confirmBooking,
+  updateBooking,
+  adminUnlockBooking,
+  adminLockBooking,
+  cancelBooking,
+  syncBookingContainerAssignments,
+  getBookingById,
+  getBookings,
+  getBookingStats,
+  addLRToBooking,
+  getBookingLRs,
+};
