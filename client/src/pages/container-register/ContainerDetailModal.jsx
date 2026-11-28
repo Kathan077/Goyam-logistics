@@ -51,11 +51,29 @@ export const ContainerDetailModal = ({
   const riskStatus = container.risk_status || (daysElapsed >= 25 ? 'critical' : daysElapsed >= 16 ? 'warning' : 'safe');
 
   const size =
+    container.lr?.containers?.[0]?.container_size ||
     container.lr?.truck_size ||
     container.lr?.container_lines?.[0]?.container_size ||
     '20 ft';
   const type =
-    container.lr?.container_lines?.[0]?.container_type || 'Dry Cargo';
+    container.lr?.containers?.[0]?.container_type ||
+    container.lr?.container_lines?.[0]?.container_type ||
+    'Dry Cargo';
+  const contCategory =
+    container.lr?.containers?.[0]?.container_category ||
+    container.lr?.container_category ||
+    container.booking?.container_category ||
+    'IMP';
+  const payloadCap =
+    container.lr?.containers?.[0]?.payload_capacity ||
+    container.lr?.payload_capacity ||
+    container.booking?.payload_capacity ||
+    0;
+  const tareWt =
+    container.lr?.containers?.[0]?.tare_weight ||
+    container.lr?.tare_weight ||
+    container.booking?.tare_weight ||
+    0;
 
   const inDateStr = container.effective_date
     ? new Date(container.effective_date).toLocaleDateString('en-IN', {
@@ -330,6 +348,26 @@ For assistance, contact Goyam Fleet Operations.`;
                   <span className="cr-p-label">Commodity / Cargo:</span>
                   <span className="cr-p-val">
                     {container.booking?.commodity || 'Containerized General Cargo'}
+                  </span>
+                </div>
+
+                <div className="cr-panel-row">
+                  <span className="cr-p-label">Category &amp; Weights:</span>
+                  <span className="cr-p-val font-mono">
+                    <span
+                      style={{
+                        padding: '1px 7px',
+                        borderRadius: '5px',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        background: contCategory === 'EX' ? '#F1F5F9' : '#EFF6FF',
+                        color: contCategory === 'EX' ? '#334155' : '#1D4ED8',
+                        marginRight: '8px'
+                      }}
+                    >
+                      {contCategory === 'EX' ? 'EX (Empty)' : 'IMP (Loaded)'}
+                    </span>
+                    Payload: {payloadCap} MT &bull; Tare: {tareWt} MT
                   </span>
                 </div>
 

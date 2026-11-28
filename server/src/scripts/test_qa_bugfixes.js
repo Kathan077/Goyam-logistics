@@ -1,0 +1,365 @@
+import http from 'http';
+import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
+import dotenv from 'dotenv';
+dotenv.config();
+
+import app from '../app.js';
+import envConfig from '../config/env.js';
+import { User } from '../models/User.model.js';
+import { Company } from '../models/Company.model.js';
+import { CustomerMaster } from '../models/CustomerMaster.model.js';
+import { ShippingLineMaster } from '../models/ShippingLineMaster.model.js';
+import { Booking } from '../models/Booking.model.js';
+import { LR } from '../models/LR.model.js';
+import { ContainerRegister } from '../models/ContainerRegister.model.js';
+import { LocationMaster } from '../models/LocationMaster.model.js';
+import { DistanceMaster } from '../models/DistanceMaster. model.js';
+
+const assert = (cond, msg) => {
+  if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`);
+};
+
+const make4A7N = (prefix = 'QAFX') => {
+  const digits = String(Math.floor(1000000 + Math.random() * 9000000));
+  return `${prefix}${digits}`;
+};
+
+async function runQABugfixTests() {
+  let server;
+  const cleanup = {
+    userIds: [],
+    customerIds: [],
+    locationIds: [],
+    distanceIds: [],
+    bookingIds: [],
+    lrIds: [],
+    containers: [],
+  };
+
+  try {
+    await mongoose.connect(envConfig.mongoUri);
+    console.log('Connected to MongoDB Atlas');
+
+    const adminUser = await User.findOne({ role: 'ADMIN' }).lean();
+    const company =
+      (await Company.findOne({ status: 'active' }).lean()) || (await Company.findOne().lean());
+    const customer =
+      (await CustomerMaster.findOne({ company: company._id }).lean()) ||
+      (await CustomerMaster.findOne().lean());
+    const shippingLine =
+      (await ShippingLineMaster.findOne({ isActive: true }).lean()) ||
+      (await ShippingLineMaster.findOne().lean());
+
+    assert(adminUser && company && customer && shippingLine, 'Base test data exists');
+
+    const ts = Date.now().toString().slice(-6);
+
+    // Create temp EMPLOYEE, VIEWER, and restricted OPERATIONS_EXECUTIVE users
+    const empUser = await User.create({
+      name: `QA Employee ${ts}`,
+      email: `qa_emp_${ts}@goyam.test`,
+      password: 'Password@123',
+      role: 'EMPLOYEE',
+      assignedCompanies: [company._id],
+      isActive: true,
+    });
+    cleanup.userIds.push(empUser._id);
+
+    const viewerUser = await User.create({
+      name: `QA Viewer ${ts}`,
+      email: `qa_viewer_${ts}@goyam.test`,
+      password: 'Password@123',
+      role: 'VIEWER',
+      assignedCompanies: [company._id],
+      isActive: true,
+    });
+    cleanup.userIds.push(viewerUser._id);
+
+    const restrictedOps = await User.create({
+      name: `QA Restricted Ops ${ts}`,
+      email: `qa_r_ops_${ts}@goyam.test`,
+      password: 'Password@123',
+      role: 'OPERATIONS_EXECUTIVE',
+      assignedCompanies: [company._id],
+      isActive: true,
+      permissions: {
+        modules: {
+          bookings: true,
+          container_register: false,
+          reports: false,
+          settings: false,
+          inquiries: true,
+          purchasing: true,
+          customers: true,
+          vehicles: true,
+          drivers: true,
+          locations: true,
+        },
+      },
+    });
+    cleanup.userIds.push(restrictedOps._id);
+
+    const signToken = (u) => jwt.sign({ id: u._id, role: u.role }, envConfig.jwt.secret, { expiresIn: '1h' });
+    const mkHeaders = (u) => ({
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${signToken(u)}`,
+      'x-company-id': company._id.toString(),
+    });
+
+    const adminHeaders = mkHeaders(adminUser);
+    const empHeaders = mkHeaders(empUser);
+    const viewerHeaders = mkHeaders(viewerUser);
+    const restrictedHeaders = mkHeaders(restrictedOps);
+
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, resolve));
+    const port = server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}/api/v1`;
+
+    // 1. EMPLOYEE RBAC: Create & Update Customer, Location, Distance
+    const custRes = await fetch(`${baseUrl}/masters/customers`, {
+      method: 'POST',
+      headers: empHeaders,
+      body: JSON.stringify({
+        name: `QA Emp Customer ${ts}`,
+        company: company._id.toString(),
+        phone: '9876543210',
+        city: 'Ahmedabad',
+      }),
+    });
+    const custJson = await custRes.json();
+    assert(custRes.ok && custJson.success, `EMPLOYEE created customer: ${custJson.message}`);
+    cleanup.customerIds.push(custJson.data._id);
+
+    const locRes = await fetch(`${baseUrl}/masters/locations`, {
+      method: 'POST',
+      headers: empHeaders,
+      body: JSON.stringify({
+        name: `QA Terminal ${ts}`,
+        city: 'Mundra',
+        type: 'port',
+        state: 'Gujarat',
+      }),
+    });
+    const locJson = await locRes.json();
+    assert(locRes.ok && locJson.success, `EMPLOYEE created location: ${locJson.message}`);
+    cleanup.locationIds.push(locJson.data._id);
+
+    const distRes = await fetch(`${baseUrl}/masters/distances`, {
+      method: 'POST',
+      headers: empHeaders,
+      body: JSON.stringify({
+        from_location: `Sanand-${ts}`,
+        to_location: `Mundra-${ts}`,
+        distance_km: 315,
+        toll_charges: 850,
+      }),
+    });
+    const distJson = await distRes.json();
+    assert(distRes.ok && distJson.success, `EMPLOYEE created distance: ${distJson.message}`);
+    cleanup.distanceIds.push(distJson.data._id);
+
+    // 2. EMPLOYEE RBAC: Create Pending Booking, Confirm Booking, Create Pending LR, Update LR & Status
+    const bkRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: empHeaders,
+      body: JSON.stringify({
+        customer: customer._id.toString(),
+        shipping_line: shippingLine._id.toString(),
+        shipping_line_booking_ref_no: `QAREF-${ts}`,
+        pickup_location: 'Sanand',
+        loading_location: 'Mundra Port',
+        destination: 'Mundra Port',
+        container_allocation_status: 'Pending',
+        financial_year: '26-27',
+        container_lines: [
+          {
+            container_size: '20 ft',
+            container_type: 'Dry',
+            quantity: 1,
+            container_category: 'IMP',
+            payload_capacity: 24,
+            tare_weight: 2.3,
+          },
+        ],
+      }),
+    });
+    const bkJson = await bkRes.json();
+    assert(bkRes.ok && bkJson.success, `EMPLOYEE created booking: ${bkJson.message}`);
+    const bkId = bkJson.data._id;
+    cleanup.bookingIds.push(bkId);
+
+    const confirmRes = await fetch(`${baseUrl}/bookings/${bkId}/confirm`, {
+      method: 'POST',
+      headers: empHeaders,
+    });
+    const confirmJson = await confirmRes.json();
+    assert(confirmRes.ok && confirmJson.success, `EMPLOYEE confirmed booking: ${confirmJson.message}`);
+
+    // VIEWER cannot PUT /bookings/:id
+    const viewerPutRes = await fetch(`${baseUrl}/bookings/${bkId}`, {
+      method: 'PUT',
+      headers: viewerHeaders,
+      body: JSON.stringify({ remarks: 'Should fail' }),
+    });
+    assert(viewerPutRes.status === 403, `VIEWER blocked with 403 on PUT booking (got ${viewerPutRes.status})`);
+
+    // EMPLOYEE creates Pending LR without loading_date -> should default loading_date cleanly
+    const futureExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const lrRes = await fetch(`${baseUrl}/lrs`, {
+      method: 'POST',
+      headers: empHeaders,
+      body: JSON.stringify({
+        booking: bkId,
+        from_location: 'Sanand',
+        to_location: 'Mundra Port',
+        vehicle_type: 'Own',
+        vehicle_number: 'GJ12BW9988',
+        truck_size: '20 ft',
+        driver_name: 'Ramesh QA',
+        driver_mobile: '9876500001',
+        driver_licence_number: 'GJ01DL998877',
+        driver_licence_expiry: futureExpiry,
+        planned_date: new Date().toISOString(),
+        container_allocation_status: 'Pending',
+        container_category: 'IMP',
+        payload_capacity: 24,
+        tare_weight: 2.3,
+        containers: [
+          {
+            container_no: '',
+            container_size: '20 ft',
+            allocation_status: 'Pending',
+            container_category: 'IMP',
+            payload_capacity: 24,
+            tare_weight: 2.3,
+          },
+        ],
+      }),
+    });
+    const lrJson = await lrRes.json();
+    assert(lrRes.ok && lrJson.success, `EMPLOYEE created Pending LR: ${lrJson.message}`);
+    const lrId = lrJson.data._id;
+    cleanup.lrIds.push(lrId);
+    assert(!!lrJson.data.loading_date, 'LR loading_date defaulted automatically when omitted');
+
+    // EMPLOYEE updates LR & LR status
+    const lrEditRes = await fetch(`${baseUrl}/lrs/${lrId}`, {
+      method: 'PUT',
+      headers: empHeaders,
+      body: JSON.stringify({ remarks: `QA updated ${ts}` }),
+    });
+    assert(lrEditRes.ok, `EMPLOYEE updated LR (status ${lrEditRes.status})`);
+
+    const lrStatusRes = await fetch(`${baseUrl}/lrs/${lrId}/status`, {
+      method: 'PATCH',
+      headers: empHeaders,
+      body: JSON.stringify({ status: 'Loaded' }),
+    });
+    assert(lrStatusRes.ok, `EMPLOYEE updated LR status to Loaded (status ${lrStatusRes.status})`);
+
+    // 3. Pending Booking container allocation -> propagates to child Pending LR + ContainerRegister populate
+    const allocatedNo = make4A7N('QAFX');
+    cleanup.containers.push(allocatedNo);
+    const bkAllocRes = await fetch(`${baseUrl}/bookings/${bkId}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        container_allocation_status: 'Allocated',
+        container_no: allocatedNo,
+      }),
+    });
+    const bkAllocJson = await bkAllocRes.json();
+    assert(bkAllocRes.ok && bkAllocJson.success, `Booking allocated container ${allocatedNo}`);
+
+    const updatedLr = await LR.findById(lrId).lean();
+    assert(
+      updatedLr?.containers?.[0]?.container_no === allocatedNo,
+      `Child Pending LR synced container_no ${allocatedNo} (got ${updatedLr?.containers?.[0]?.container_no})`
+    );
+    assert(
+      updatedLr?.container_allocation_status === 'Allocated',
+      `Child Pending LR status synced to Allocated`
+    );
+
+    const crListRes = await fetch(`${baseUrl}/container-register?search=${allocatedNo}`, {
+      headers: adminHeaders,
+    });
+    const crListJson = await crListRes.json();
+    assert(crListRes.ok && Array.isArray(crListJson.data) && crListJson.data.length >= 1, 'ContainerRegister populated newly allocated container');
+    const crEntry = crListJson.data[0];
+    assert(
+      crEntry.lr?.payload_capacity === 24 && crEntry.lr?.tare_weight === 2.3 && crEntry.lr?.container_category === 'IMP',
+      'ContainerRegister populates payload_capacity, tare_weight, and container_category'
+    );
+
+    // 4. authorizeModule permissions.modules enforcement
+    const modCrRes = await fetch(`${baseUrl}/container-register`, { headers: restrictedHeaders });
+    assert(modCrRes.status === 403, `Disabled container_register module blocked with 403 (got ${modCrRes.status})`);
+    const modRepRes = await fetch(`${baseUrl}/reports/bookings`, { headers: restrictedHeaders });
+    assert(modRepRes.status === 403, `Disabled reports module blocked with 403 (got ${modRepRes.status})`);
+    const modSetRes = await fetch(`${baseUrl}/settings`, { headers: restrictedHeaders });
+    assert(modSetRes.status === 403, `Disabled settings module blocked with 403 (got ${modSetRes.status})`);
+
+    // 5. Reports company isolation & LR filters
+    const fakeCompanyId = new mongoose.Types.ObjectId().toString();
+    const isolatedHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${signToken(adminUser)}`,
+      'x-company-id': fakeCompanyId,
+    };
+    const isoBookingsRes = await fetch(`${baseUrl}/reports/bookings`, { headers: isolatedHeaders });
+    const isoBookingsJson = await isoBookingsRes.json();
+    assert(
+      isoBookingsRes.ok && Array.isArray(isoBookingsJson.data) && isoBookingsJson.data.length === 0,
+      'Reports bookings isolated strictly to active x-company-id'
+    );
+
+    const lrReportRes = await fetch(
+      `${baseUrl}/reports/lrs?lr_category=Standard&container_category=IMP`,
+      { headers: adminHeaders }
+    );
+    const lrReportJson = await lrReportRes.json();
+    assert(
+      lrReportRes.ok && lrReportJson.data.some((row) => String(row._id) === String(lrId)),
+      'LR Register filter supports lr_category and container_category'
+    );
+
+    // 6. Settings GET endpoint check
+    const setRes = await fetch(`${baseUrl}/settings`, { headers: adminHeaders });
+    const setJson = await setRes.json();
+    assert(setRes.ok && setJson.data?.retention_days >= 30, 'Settings GET returned active policy');
+
+    console.log('✅ ALL QA BUGFIX TESTS PASSED SUCCESSFULLY!');
+  } finally {
+    if (cleanup.containers.length) {
+      await ContainerRegister.deleteMany({ container_no: { $in: cleanup.containers } });
+    }
+    if (cleanup.lrIds.length) {
+      await LR.deleteMany({ _id: { $in: cleanup.lrIds } });
+    }
+    if (cleanup.bookingIds.length) {
+      await Booking.deleteMany({ _id: { $in: cleanup.bookingIds } });
+    }
+    if (cleanup.distanceIds.length) {
+      await DistanceMaster.deleteMany({ _id: { $in: cleanup.distanceIds } });
+    }
+    if (cleanup.locationIds.length) {
+      await LocationMaster.deleteMany({ _id: { $in: cleanup.locationIds } });
+    }
+    if (cleanup.customerIds.length) {
+      await CustomerMaster.deleteMany({ _id: { $in: cleanup.customerIds } });
+    }
+    if (cleanup.userIds.length) {
+      await User.deleteMany({ _id: { $in: cleanup.userIds } });
+    }
+    if (server) server.close();
+    await mongoose.disconnect();
+  }
+}
+
+runQABugfixTests().catch((err) => {
+  console.error('❌ QA BUGFIX TEST FAILED:', err);
+  process.exit(1);
+});

@@ -38,6 +38,8 @@ export const customerMasterSchema = z.object({
   contact_no: z.string().trim().optional().default(''),
   email: z.string().trim().toLowerCase().email().optional().or(z.literal('')),
   remarks: z.string().trim().optional().default(''),
+  referred_by: z.string().trim().optional().nullable().or(z.literal('')),
+  referred_by_name: z.string().trim().optional().default(''),
   tds: z.string().trim().optional().default(''),
   opening_balance_cr: z.number().optional().default(0),
   opening_balance_db: z.number().optional().default(0),

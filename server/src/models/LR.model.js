@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import {
   ALL_LR_STATUSES,
   LR_STATUS,
+  ALL_LR_CATEGORIES,
+  LR_CATEGORIES,
   ALL_TRUCK_SIZES,
   ALL_CONTAINER_SIZES,
   ALL_CONTAINER_TYPES,
@@ -18,9 +20,14 @@ const lrContainerSchema = new mongoose.Schema(
   {
     container_no: {
       type: String,
-      required: [true, 'Container number is required.'],
       uppercase: true,
       trim: true,
+      default: '',
+    },
+    allocation_status: {
+      type: String,
+      enum: ['Pending', 'Allocated'],
+      default: 'Allocated',
     },
     container_size: {
       type: String,
@@ -32,9 +39,30 @@ const lrContainerSchema = new mongoose.Schema(
       enum: ALL_CONTAINER_TYPES,
       default: CONTAINER_TYPES.DRY,
     },
+    container_category: {
+      type: String,
+      enum: ['EX', 'IMP'],
+      default: 'IMP',
+    },
+    payload_capacity: {
+      type: Number,
+      default: 0,
+      min: [0, 'Payload capacity cannot be negative.'],
+    },
+    tare_weight: {
+      type: Number,
+      default: 0,
+      min: [0, 'Tare weight cannot be negative.'],
+    },
     seal_no: {
       type: String,
       trim: true,
+      default: '',
+    },
+    e_seal_no: {
+      type: String,
+      trim: true,
+      uppercase: true,
       default: '',
     },
     cargo_weight: {
@@ -70,6 +98,30 @@ const lrStopSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 1,
+    },
+  },
+  { _id: false }
+);
+
+/**
+ * Sub-schema for Flexible Multiple Pickup / Drop Locations (Document Section 2.16)
+ */
+const lrRoutePointSchema = new mongoose.Schema(
+  {
+    location: {
+      type: String,
+      required: [true, 'Location name is required.'],
+      trim: true,
+    },
+    address: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    notes: {
+      type: String,
+      trim: true,
+      default: '',
     },
   },
   { _id: false }
@@ -138,6 +190,20 @@ const lrSchema = new mongoose.Schema(
     lr_date: {
       type: Date,
       default: Date.now,
+      index: true,
+    },
+    loading_date: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    lr_category: {
+      type: String,
+      enum: {
+        values: ALL_LR_CATEGORIES,
+        message: '{VALUE} is not a valid LR category.',
+      },
+      default: LR_CATEGORIES.STANDARD,
       index: true,
     },
     company: {
@@ -276,14 +342,22 @@ const lrSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Section E: Route
+    // Section E: Route & Flexible Multi-Location Pickup/Drop (Document Section 2.16)
     from_location: {
       type: String,
       required: [true, 'Origin location is required.'],
       trim: true,
     },
+    pickup_locations: {
+      type: [lrRoutePointSchema],
+      default: [],
+    },
     via_stops: {
       type: [lrStopSchema],
+      default: [],
+    },
+    drop_locations: {
+      type: [lrRoutePointSchema],
       default: [],
     },
     to_location: {
@@ -295,6 +369,33 @@ const lrSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
+    },
+    route_plan: {
+      provider: { type: String, trim: true, default: '' },
+      route_label: { type: String, trim: true, default: '' },
+      is_shortest: { type: Boolean, default: false },
+      total_distance_km: { type: Number, default: 0, min: 0 },
+      total_duration_text: { type: String, trim: true, default: '' },
+      estimated_toll_inr: { type: Number, default: 0, min: 0 },
+      toll_plaza_count: { type: Number, default: 0, min: 0 },
+      toll_plazas: { type: [String], default: [] },
+      segments: {
+        type: [
+          new mongoose.Schema(
+            {
+              from: { type: String, trim: true, default: '' },
+              to: { type: String, trim: true, default: '' },
+              distance_km: { type: Number, default: 0, min: 0 },
+              duration_text: { type: String, trim: true, default: '' },
+              estimated_toll_inr: { type: Number, default: 0, min: 0 },
+              toll_plazas: { type: [String], default: [] },
+            },
+            { _id: false }
+          ),
+        ],
+        default: [],
+      },
+      calculated_at: { type: Date, default: null },
     },
 
     // Section F: Expenses & Legacy Transport ERP Settlement
@@ -462,12 +563,32 @@ const lrSchema = new mongoose.Schema(
     company_account: { type: String, trim: true, default: '' },
     financial_year: { type: String, trim: true, default: '' },
     book_type: { type: String, trim: true, default: 'Container Export' },
+    operation_type: { type: String, enum: ['Import', 'Export'], default: 'Export', index: true },
+    commercial_doc_type: { type: String, enum: ['BE', 'SB'], default: 'SB' },
+    commercial_doc_no: { type: String, trim: true, uppercase: true, default: '' },
+    commercial_doc_date: { type: Date, default: null },
+    shipping_line_seal_no: { type: String, trim: true, uppercase: true, default: '' },
+    e_seal_no: { type: String, trim: true, uppercase: true, default: '' },
     entry_no: { type: String, trim: true, default: '' },
     sailing_date: { type: Date, default: null },
     particulars: { type: String, trim: true, default: '' },
     be_invoice_no: { type: String, trim: true, default: '' },
     declared_value: { type: Number, default: 0, min: 0 },
     container_status: { type: String, trim: true, default: 'Loaded' },
+    container_allocation_status: {
+      type: String,
+      enum: ['Pending', 'Allocated'],
+      default: 'Allocated',
+      index: true,
+    },
+    container_category: {
+      type: String,
+      enum: ['EX', 'IMP'],
+      default: 'IMP',
+      index: true,
+    },
+    payload_capacity: { type: Number, default: 0, min: 0 },
+    tare_weight: { type: Number, default: 0, min: 0 },
 
     // Section G: Proof of Delivery (POD) & Remarks
     pod_url: {
@@ -587,6 +708,90 @@ lrSchema.pre('save', function (next) {
     const startYr = month >= 4 ? year : year - 1;
     const endYr = startYr + 1;
     this.financial_year = `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
+  }
+
+  // Operation Type & Commercial Doc Classification (Import -> BE, Export -> SB)
+  if (!this.operation_type) {
+    this.operation_type = String(this.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export';
+  }
+  this.commercial_doc_type = this.operation_type === 'Import' ? 'BE' : 'SB';
+
+  if (this.isModified('commercial_doc_no') && this.commercial_doc_no !== undefined) {
+    this.be_invoice_no = this.commercial_doc_no;
+  } else if (this.isModified('be_invoice_no') && this.be_invoice_no !== undefined) {
+    this.commercial_doc_no = String(this.be_invoice_no).toUpperCase();
+  } else if (this.commercial_doc_no && !this.be_invoice_no) {
+    this.be_invoice_no = this.commercial_doc_no;
+  } else if (this.be_invoice_no && !this.commercial_doc_no) {
+    this.commercial_doc_no = String(this.be_invoice_no).toUpperCase();
+  }
+
+  // Sync shipping_line_seal_no <-> containers[0].seal_no (KEPT SEPARATE FROM e_seal_no)
+  const firstSeal = this.containers?.[0]?.seal_no || '';
+  if (this.shipping_line_seal_no && this.containers?.length > 0 && !firstSeal) {
+    this.containers[0].seal_no = this.shipping_line_seal_no;
+  } else if (firstSeal && !this.shipping_line_seal_no) {
+    this.shipping_line_seal_no = String(firstSeal).toUpperCase();
+  }
+
+  // Sync e_seal_no (Customs Seal) <-> containers[0].e_seal_no (NEVER mixed with shipping_line_seal_no)
+  const firstESeal = this.containers?.[0]?.e_seal_no || '';
+  if (this.e_seal_no && this.containers?.length > 0 && !firstESeal) {
+    this.containers[0].e_seal_no = this.e_seal_no;
+  } else if (firstESeal && !this.e_seal_no) {
+    this.e_seal_no = String(firstESeal).toUpperCase();
+  }
+
+  // Sync flexible pickup_locations / drop_locations <-> from_location / to_location
+  if (Array.isArray(this.pickup_locations) && this.pickup_locations.length > 0) {
+    this.pickup_locations = this.pickup_locations.filter((p) => p && p.location && p.location.trim());
+    if (this.pickup_locations.length > 0 && (!this.from_location || this.isModified('pickup_locations'))) {
+      this.from_location = this.pickup_locations[0].location.trim();
+    }
+  } else if (this.from_location && this.from_location.trim()) {
+    this.pickup_locations = [{ location: this.from_location.trim(), address: '', notes: '' }];
+  }
+
+  if (Array.isArray(this.drop_locations) && this.drop_locations.length > 0) {
+    this.drop_locations = this.drop_locations.filter((d) => d && d.location && d.location.trim());
+    if (this.drop_locations.length > 0 && (!this.to_location || this.isModified('drop_locations'))) {
+      this.to_location = this.drop_locations[this.drop_locations.length - 1].location.trim();
+    }
+  } else if (this.to_location && this.to_location.trim()) {
+    this.drop_locations = [{ location: this.to_location.trim(), address: '', notes: '' }];
+  }
+
+  // Sync Container Allocation Status (Pending vs Allocated), EX/IMP Category, Payload & Tare Weight
+  if (Array.isArray(this.containers) && this.containers.length > 0) {
+    let anyPending = false;
+    for (const c of this.containers) {
+      if (c.container_no && String(c.container_no).trim().length === 11) {
+        c.allocation_status = 'Allocated';
+      } else {
+        c.allocation_status = 'Pending';
+        anyPending = true;
+      }
+      if (!c.container_category) {
+        c.container_category = this.container_category || (String(this.container_status || '').toLowerCase() === 'empty' ? 'EX' : 'IMP');
+      }
+      if (!c.payload_capacity && this.payload_capacity) c.payload_capacity = this.payload_capacity;
+      if (!c.tare_weight && this.tare_weight) c.tare_weight = this.tare_weight;
+    }
+    this.container_allocation_status = anyPending ? 'Pending' : 'Allocated';
+    if (!this.payload_capacity && this.containers[0].payload_capacity) {
+      this.payload_capacity = this.containers[0].payload_capacity;
+    }
+    if (!this.tare_weight && this.containers[0].tare_weight) {
+      this.tare_weight = this.containers[0].tare_weight;
+    }
+    if (this.containers[0].container_category) {
+      this.container_category = this.containers[0].container_category;
+    }
+  }
+  if (this.container_category === 'EX') {
+    this.container_status = 'Empty';
+  } else if (this.container_category === 'IMP' && (!this.container_status || this.container_status === 'Empty')) {
+    this.container_status = 'Loaded';
   }
 
   let otherSum = 0;

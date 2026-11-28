@@ -69,6 +69,99 @@ export const VEHICLE_TYPES = Object.freeze({
 export const ALL_VEHICLE_TYPES = Object.freeze(Object.values(VEHICLE_TYPES));
 
 /**
+ * Operation Types & Commercial Invoicing Classification (Document Section 2.2)
+ */
+export const OPERATION_TYPES = Object.freeze({
+  IMPORT: 'Import',
+  EXPORT: 'Export',
+});
+
+export const ALL_OPERATION_TYPES = Object.freeze(Object.values(OPERATION_TYPES));
+
+export const COMMERCIAL_DOC_TYPES = Object.freeze({
+  BE: 'BE', // Bill of Entry (Import)
+  SB: 'SB', // Shipping Bill (Export)
+});
+
+export const ALL_COMMERCIAL_DOC_TYPES = Object.freeze(Object.values(COMMERCIAL_DOC_TYPES));
+
+/**
+ * Container Allocation Status (Document Section 2.8)
+ */
+export const CONTAINER_ALLOCATION_STATUS = Object.freeze({
+  PENDING: 'Pending',
+  ALLOCATED: 'Allocated',
+});
+
+export const ALL_CONTAINER_ALLOCATION_STATUSES = Object.freeze(Object.values(CONTAINER_ALLOCATION_STATUS));
+
+/**
+ * Container Category (Document Section 2.11)
+ * EX  = Empty Container (without cargo)
+ * IMP = Loaded Container (carrying cargo)
+ */
+export const CONTAINER_CATEGORY = Object.freeze({
+  EX: 'EX',
+  IMP: 'IMP',
+});
+
+export const ALL_CONTAINER_CATEGORIES = Object.freeze(Object.values(CONTAINER_CATEGORY));
+
+/**
+ * LR Categories (Document Section 2.14)
+ */
+export const LR_CATEGORIES = Object.freeze({
+  STANDARD: 'Standard',
+  SHIFTER_LR: 'Shifter LR',
+  PURCHASE_LR: 'Purchase LR',
+  HIRING_LR: 'Hiring LR',
+});
+
+export const ALL_LR_CATEGORIES = Object.freeze(Object.values(LR_CATEGORIES));
+
+/**
+ * Inquiry Source & Status (Document Section 2.1)
+ */
+export const INQUIRY_SOURCES = Object.freeze({
+  CHA: 'CHA',
+  FORWARDER: 'Forwarder',
+});
+
+export const ALL_INQUIRY_SOURCES = Object.freeze(Object.values(INQUIRY_SOURCES));
+
+export const INQUIRY_STATUSES = Object.freeze({
+  OPEN: 'Open',
+  QUOTED: 'Quoted',
+  CONVERTED: 'Converted',
+  CLOSED: 'Closed',
+});
+
+export const ALL_INQUIRY_STATUSES = Object.freeze(Object.values(INQUIRY_STATUSES));
+
+/**
+ * Purchasing Module Constants (Document Section 2.15)
+ */
+export const PURCHASE_CATEGORIES = Object.freeze({
+  SPARE_PARTS: 'Spare Parts',
+  TYRES: 'Tyres & Tubes',
+  FUEL: 'Diesel & Fuel',
+  MAINTENANCE: 'Fleet Maintenance',
+  OFFICE: 'Office Supplies',
+  EQUIPMENT: 'Logistics Equipment',
+  OTHER: 'Other',
+});
+
+export const ALL_PURCHASE_CATEGORIES = Object.freeze(Object.values(PURCHASE_CATEGORIES));
+
+export const PURCHASE_PAYMENT_STATUS = Object.freeze({
+  PENDING: 'Pending',
+  PARTIAL: 'Partial',
+  PAID: 'Paid',
+});
+
+export const ALL_PURCHASE_PAYMENT_STATUS = Object.freeze(Object.values(PURCHASE_PAYMENT_STATUS));
+
+/**
  * Location Master Types based on SRS section 7
  */
 export const LOCATION_TYPES = Object.freeze({

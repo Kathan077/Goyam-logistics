@@ -46,12 +46,17 @@ export const CustomerFormModal = ({
     contact_no: '',
     email: '',
     remarks: '',
+    referred_by: '',
+    referred_by_name: '',
     tds: '',
     opening_balance_cr: '',
     opening_balance_db: '',
     opening_balance_bills: [],
     isActive: true,
   });
+
+  // Available customers for "Referred By / Customer Reference" dropdown
+  const [referenceOptions, setReferenceOptions] = useState([]);
 
   // State for adding a new bill line in "Balance Brief Information"
   const [newBill, setNewBill] = useState({
@@ -83,6 +88,8 @@ export const CustomerFormModal = ({
           contact_no: customerToEdit.contact_no || customerToEdit.phone || '',
           email: customerToEdit.email || '',
           remarks: customerToEdit.remarks || '',
+          referred_by: customerToEdit.referred_by?._id || customerToEdit.referred_by || '',
+          referred_by_name: customerToEdit.referred_by?.name || customerToEdit.referred_by_name || '',
           tds: customerToEdit.tds || '',
           opening_balance_cr: customerToEdit.opening_balance_cr ?? '',
           opening_balance_db: customerToEdit.opening_balance_db ?? '',
@@ -107,6 +114,8 @@ export const CustomerFormModal = ({
           contact_no: '',
           email: '',
           remarks: '',
+          referred_by: '',
+          referred_by_name: '',
           tds: '',
           opening_balance_cr: '',
           opening_balance_db: '',
@@ -117,6 +126,15 @@ export const CustomerFormModal = ({
       setNewBill({ against_bill: '', bill_date: '', amount: '' });
       setErrors({});
       setServerError(null);
+
+      // Load existing customers for Referred By dropdown
+      customerService
+        .getCustomers({ company: activeCompany?._id, limit: 500 })
+        .then((res) => {
+          const list = res?.data?.customers || res?.data || res?.customers || [];
+          setReferenceOptions(Array.isArray(list) ? list : []);
+        })
+        .catch(() => setReferenceOptions([]));
     }
   }, [isOpen, customerToEdit, activeCompany]);
 
@@ -255,6 +273,8 @@ export const CustomerFormModal = ({
         contact_no: formData.contact_no.trim() || formData.phone.trim(),
         email: formData.email.trim().toLowerCase(),
         remarks: formData.remarks.trim(),
+        referred_by: formData.referred_by || null,
+        referred_by_name: formData.referred_by ? formData.referred_by_name : '',
         tds: formData.tds.trim(),
         opening_balance_cr: parseFloat(formData.opening_balance_cr) || 0,
         opening_balance_db: parseFloat(formData.opening_balance_db) || 0,
@@ -392,6 +412,33 @@ export const CustomerFormModal = ({
                     className="field-textarea"
                     rows={1}
                   />
+                </div>
+
+                <div className="form-group-field">
+                  <label className="field-label">Referred By / Customer Reference</label>
+                  <select
+                    name="referred_by"
+                    value={formData.referred_by}
+                    onChange={(e) => {
+                      const refId = e.target.value;
+                      const refObj = referenceOptions.find((c) => c._id === refId);
+                      setFormData((prev) => ({
+                        ...prev,
+                        referred_by: refId,
+                        referred_by_name: refObj ? refObj.name : '',
+                      }));
+                    }}
+                    className="field-input"
+                  >
+                    <option value="">-- Direct Customer / No Reference --</option>
+                    {referenceOptions
+                      .filter((c) => !customerToEdit || c._id !== customerToEdit._id)
+                      .map((c) => (
+                        <option key={c._id} value={c._id}>
+                          {c.name}{c.code ? ` (${c.code})` : ''}{c.city ? ` - ${c.city}` : ''}
+                        </option>
+                      ))}
+                  </select>
                 </div>
 
                 <div className="form-grid-row form-grid-city-state-code">

@@ -4,6 +4,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import LoginPage from './pages/auth/LoginPage';
 import CompanySelectPage from './pages/auth/CompanySelectPage';
 import DashboardPage from './pages/dashboard/DashboardPage';
+import InquiriesPage from './pages/inquiries/InquiriesPage';
+import PurchasingPage from './pages/purchasing/PurchasingPage';
 import BookingListPage from './pages/bookings/BookingListPage';
 import BookingCreatePage from './pages/bookings/BookingCreatePage';
 import LRListPage from './pages/lrs/LRListPage';
@@ -11,6 +13,9 @@ import LRCreatePage from './pages/lrs/LRCreatePage';
 import CustomersPage from './pages/masters/CustomersPage';
 import DriversPage from './pages/masters/DriversPage';
 import VehiclesPage from './pages/masters/VehiclesPage';
+import LocationsPage from './pages/masters/LocationsPage';
+import ReportsOverviewPage from './pages/reports/ReportsOverviewPage';
+import SystemSettingsPage from './pages/settings/SystemSettingsPage';
 import UsersPage from './pages/users/UsersPage';
 import ContainerRegisterPage from './pages/container-register/ContainerRegisterPage';
 
@@ -94,6 +99,14 @@ export const App = () => {
             }
           />
           <Route
+            path="/inquiries"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <InquiriesPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/bookings"
             element={
               <ProtectedRoute requireCompany={true}>
@@ -122,6 +135,14 @@ export const App = () => {
             element={
               <ProtectedRoute requireCompany={true}>
                 <LRCreatePage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/purchasing"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <PurchasingPage />
               </ProtectedRoute>
             }
           />
@@ -178,6 +199,38 @@ export const App = () => {
             element={
               <ProtectedRoute requireCompany={true}>
                 <UsersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/masters/locations"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <LocationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/masters/distances"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <LocationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reports"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <ReportsOverviewPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <SystemSettingsPage />
               </ProtectedRoute>
             }
           />

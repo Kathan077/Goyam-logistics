@@ -162,6 +162,7 @@ export const BookingInspectModal = ({
                 {booking.financial_year ? ` • FY ${booking.financial_year}` : ''}
                 {booking.entry_no ? ` • Entry: ${booking.entry_no}` : ''}
                 {booking.book_type ? ` • Type: ${booking.book_type}` : ''}
+                {booking.operation_type ? ` • ${booking.operation_type} (${booking.operation_type === 'Import' ? 'BE' : 'SB'})` : ''}
                 {booking.lr_no ? ` • LR: ${booking.lr_no}` : ''}
               </p>
             </div>
@@ -451,10 +452,32 @@ export const BookingInspectModal = ({
                   <span className="field-val">{booking.pod || '—'}</span>
                 </div>
                 <div className="dossier-field">
-                  <span className="field-lbl">BE / Invoice Number</span>
-                  <span className="field-val font-mono font-bold" style={{ color: '#475569' }}>
-                    {booking.be_invoice_no || '—'}
+                  <span className="field-lbl">
+                    {booking.operation_type === 'Import' ? 'BE (Bill of Entry) Number' : 'SB (Shipping Bill) Number'}
                   </span>
+                  <span className="field-val font-mono font-bold" style={{ color: '#475569' }}>
+                    {booking.commercial_doc_no || booking.be_invoice_no || '—'}
+                    {booking.commercial_doc_date ? ` (${new Date(booking.commercial_doc_date).toLocaleDateString('en-IN')})` : ''}
+                  </span>
+                </div>
+                <div className="dossier-field">
+                  <span className="field-lbl">Booking Validation Date</span>
+                  {booking.booking_validation_date ? (() => {
+                    const vd = new Date(booking.booking_validation_date);
+                    const eod = new Date(vd);
+                    eod.setHours(23, 59, 59, 999);
+                    const isExpired = eod.getTime() < Date.now();
+                    return (
+                      <span
+                        className="field-val font-mono font-bold"
+                        style={{ color: isExpired ? '#DC2626' : '#059669' }}
+                      >
+                        {vd.toLocaleDateString('en-IN')} ({isExpired ? 'EXPIRED' : 'VALID'})
+                      </span>
+                    );
+                  })() : (
+                    <span className="field-val">—</span>
+                  )}
                 </div>
                 <div className="dossier-field span-2">
                   <span className="field-lbl">Cutoff Datetime</span>
@@ -547,10 +570,13 @@ export const BookingInspectModal = ({
               </div>
               <div className="dossier-grid-4" style={{ marginBottom: '12px' }}>
                 <div className="dossier-field">
-                  <span className="field-lbl">Container Number</span>
+                  <span className="field-lbl">Container Number &amp; Allocation</span>
                   <div className="field-val-row font-mono">
-                    <span className="field-val font-bold" style={{ color: '#0284C7', fontSize: '0.92rem' }}>
-                      {booking.container_no || '—'}
+                    <span
+                      className="field-val font-bold"
+                      style={{ color: booking.container_no ? '#0284C7' : '#D97706', fontSize: '0.92rem' }}
+                    >
+                      {booking.container_no || '⏳ Pending Allocation'}
                     </span>
                     {booking.container_no && (
                       <button
@@ -564,8 +590,8 @@ export const BookingInspectModal = ({
                   </div>
                 </div>
                 <div className="dossier-field">
-                  <span className="field-lbl">Seal Number</span>
-                  <span className="field-val font-mono font-bold">{booking.seal_no || '—'}</span>
+                  <span className="field-lbl">Shipping Line Seal Number</span>
+                  <span className="field-val font-mono font-bold">{booking.shipping_line_seal_no || booking.seal_no || '—'}</span>
                 </div>
                 <div className="dossier-field">
                   <span className="field-lbl">Container Size & Type</span>
@@ -584,11 +610,17 @@ export const BookingInspectModal = ({
                   <span className="field-val font-bold">{booking.commodity || booking.particulars || 'General Cargo'}</span>
                 </div>
                 <div className="dossier-field">
-                  <span className="field-lbl">Weights Breakdown</span>
+                  <span className="field-lbl">Container Category (EX / IMP)</span>
+                  <span className="field-val font-mono font-bold">
+                    {(booking.container_category || 'IMP') === 'EX' ? 'EX — Empty Container' : 'IMP — Loaded Container'}
+                  </span>
+                </div>
+                <div className="dossier-field">
+                  <span className="field-lbl">Weights Breakdown (Payload &amp; Tare)</span>
                   <div className="weights-breakdown-box font-mono">
+                    <span>Payload Cap: <strong>{booking.payload_capacity || 0} MT</strong></span>
+                    <span>Tare Wt: <strong>{booking.tare_weight || 0} MT</strong></span>
                     <span>Gross: <strong>{booking.actual_weight || 0} MT</strong></span>
-                    <span>Chg: <strong>{booking.chargeable_weight || 0} MT</strong></span>
-                    {booking.tare_weight && <span>Tare: <strong>{booking.tare_weight} MT</strong></span>}
                   </div>
                 </div>
                 <div className="dossier-field">

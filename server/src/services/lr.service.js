@@ -77,21 +77,37 @@ export const createLR = async (lrData, userId) => {
   // 3. Ensure no duplicate containers on this exact LR (SRS Section 6.4 Safeguard 6)
   assertNoDuplicateContainersOnLR(lrData.containers);
 
-  // 4. Validate ISO 6346 format and check digit for each container
+  // 4. Validate 4A+7N format (or allow blank ONLY when container allocation status is Pending)
+  const allocatedNumbers = [];
   for (const c of lrData.containers) {
-    const isoResult = validateIsoContainer(c.container_no);
-    if (!isoResult.isValid) {
+    const rawNo = (c.container_no || '').trim().toUpperCase();
+    const isPending = !rawNo && (c.allocation_status === 'Pending' || lrData.container_allocation_status === 'Pending');
+    if (rawNo) {
+      const isoResult = validateIsoContainer(rawNo);
+      if (!isoResult.isValid) {
+        throw new ApiError(
+          400,
+          `Invalid container '${c.container_no}': ${isoResult.error}`,
+          ERROR_CODES.INVALID_ISO_CONTAINER
+        );
+      }
+      c.container_no = isoResult.containerNumber;
+      c.allocation_status = 'Allocated';
+      allocatedNumbers.push(isoResult.containerNumber);
+    } else if (isPending) {
+      c.container_no = '';
+      c.allocation_status = 'Pending';
+    } else {
       throw new ApiError(
         400,
-        `Container '${c.container_no}' is not a valid ISO 6346 container: ${isoResult.error}`,
+        'Container number is required when allocation status is Allocated. Select Pending if container number is awaited.',
         ERROR_CODES.INVALID_ISO_CONTAINER
       );
     }
   }
 
-  // 5. Check container availability in active ContainerRegister (SRS Section 6)
-  const containerNumbers = lrData.containers.map((c) => c.container_no);
-  const availability = await validateContainersAvailability(containerNumbers);
+  // 5. Check container availability in active ContainerRegister for allocated container numbers
+  const availability = await validateContainersAvailability(allocatedNumbers);
 
   if (!availability.isAvailable) {
     throw new ApiError(
@@ -132,9 +148,23 @@ export const createLR = async (lrData, userId) => {
     );
   }
 
+  const effectiveOperationType =
+    lrData.operation_type ||
+    booking.operation_type ||
+    (String(lrData.book_type || booking.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export');
+
   const newLR = new LR({
     ...lrData,
     lr_no,
+    lr_date: lrData.lr_date ? new Date(lrData.lr_date) : new Date(),
+    loading_date: lrData.loading_date ? new Date(lrData.loading_date) : (lrData.lr_date ? new Date(lrData.lr_date) : new Date()),
+    financial_year: lrData.financial_year || booking.financial_year || '',
+    book_type: lrData.book_type || booking.book_type || 'Container Export',
+    operation_type: effectiveOperationType,
+    commercial_doc_type: effectiveOperationType === 'Import' ? 'BE' : 'SB',
+    commercial_doc_no: lrData.commercial_doc_no || lrData.be_invoice_no || booking.commercial_doc_no || booking.be_invoice_no || '',
+    commercial_doc_date: lrData.commercial_doc_date || booking.commercial_doc_date || null,
+    shipping_line_seal_no: lrData.shipping_line_seal_no || lrData.containers?.[0]?.seal_no || booking.shipping_line_seal_no || booking.seal_no || '',
     company: lrData.company || booking.company,
     booking: booking._id,
     booking_no: booking.booking_no,
@@ -217,6 +247,60 @@ export const updateLR = async (lrId, updateData, userRole, userId) => {
     );
   }
 
+  // Support flat container fields update when sent from UI modal without containers array
+  if (
+    !updateData.containers &&
+    (updateData.container_no !== undefined ||
+      updateData.container_size !== undefined ||
+      updateData.container_type !== undefined ||
+      updateData.container_allocation_status !== undefined ||
+      updateData.container_category !== undefined ||
+      updateData.payload_capacity !== undefined ||
+      updateData.tare_weight !== undefined ||
+      updateData.seal_no !== undefined ||
+      updateData.shipping_line_seal_no !== undefined)
+  ) {
+    const existingList = Array.isArray(lr.containers) && lr.containers.length > 0 ? lr.containers.map((c) => c.toObject ? c.toObject() : { ...c }) : [{ container_no: '', allocation_status: 'Pending', container_size: lr.truck_size || '20 ft', container_type: 'Dry', container_category: 'IMP', payload_capacity: 0, tare_weight: 0, seal_no: '' }];
+    const first = { ...existingList[0] };
+    if (updateData.container_no !== undefined) {
+      first.container_no = String(updateData.container_no).trim().toUpperCase();
+      first.allocation_status = first.container_no ? 'Allocated' : (updateData.container_allocation_status || 'Pending');
+    } else if (updateData.container_allocation_status !== undefined) {
+      first.allocation_status = first.container_no ? 'Allocated' : updateData.container_allocation_status;
+    }
+    if (updateData.container_size !== undefined) {
+      first.container_size = updateData.container_size;
+    }
+    if (updateData.container_type !== undefined) {
+      first.container_type = updateData.container_type;
+    }
+    if (updateData.container_category !== undefined) {
+      first.container_category = updateData.container_category;
+    }
+    if (updateData.payload_capacity !== undefined) {
+      first.payload_capacity = parseFloat(updateData.payload_capacity) || 0;
+    }
+    if (updateData.tare_weight !== undefined) {
+      first.tare_weight = parseFloat(updateData.tare_weight) || 0;
+    }
+    if (updateData.shipping_line_seal_no !== undefined) {
+      first.seal_no = String(updateData.shipping_line_seal_no).trim().toUpperCase();
+    } else if (updateData.seal_no !== undefined) {
+      first.seal_no = String(updateData.seal_no).trim().toUpperCase();
+    }
+    if (updateData.e_seal_no !== undefined) {
+      first.e_seal_no = String(updateData.e_seal_no).trim().toUpperCase();
+    }
+    if (updateData.actual_weight !== undefined) {
+      first.cargo_weight = parseFloat(updateData.actual_weight) || null;
+    }
+    if (updateData.particulars !== undefined) {
+      first.packages_description = updateData.particulars;
+    }
+    existingList[0] = first;
+    updateData.containers = existingList;
+  }
+
   // 1. Container or Truck Size Modification Check
   const effectiveTruckSize = updateData.truck_size || lr.truck_size;
   const effectiveContainers = updateData.containers || lr.containers;
@@ -225,20 +309,36 @@ export const updateLR = async (lrId, updateData, userRole, userId) => {
     assertTruckCapacity(effectiveTruckSize, effectiveContainers);
     assertNoDuplicateContainersOnLR(effectiveContainers);
 
+    const nonEmptyNumbers = [];
     for (const c of effectiveContainers) {
-      const isoResult = validateIsoContainer(c.container_no);
-      if (!isoResult.isValid) {
+      const rawNo = (c.container_no || '').trim().toUpperCase();
+      const isPending = !rawNo && (c.allocation_status === 'Pending' || updateData.container_allocation_status === 'Pending');
+      if (rawNo) {
+        const isoResult = validateIsoContainer(rawNo);
+        if (!isoResult.isValid) {
+          throw new ApiError(
+            400,
+            `Invalid container '${c.container_no}': ${isoResult.error}`,
+            ERROR_CODES.INVALID_ISO_CONTAINER
+          );
+        }
+        c.container_no = isoResult.containerNumber;
+        c.allocation_status = 'Allocated';
+        nonEmptyNumbers.push(isoResult.containerNumber);
+      } else if (isPending) {
+        c.container_no = '';
+        c.allocation_status = 'Pending';
+      } else {
         throw new ApiError(
           400,
-          `Container '${c.container_no}' is not a valid ISO 6346 container: ${isoResult.error}`,
+          'Container number is required when allocation status is Allocated. Select Pending if container number is awaited.',
           ERROR_CODES.INVALID_ISO_CONTAINER
         );
       }
     }
 
     // Check availability in ContainerRegister excluding this LR
-    const newNumbers = effectiveContainers.map((c) => c.container_no);
-    const availability = await validateContainersAvailability(newNumbers, lr._id);
+    const availability = await validateContainersAvailability(nonEmptyNumbers, lr._id);
 
     if (!availability.isAvailable) {
       throw new ApiError(
@@ -288,13 +388,20 @@ export const updateLR = async (lrId, updateData, userRole, userId) => {
     'driver',
     'driver_name',
     'driver_mobile',
+  // Support flat container fields update check
+  // Notice: ensure e_seal_no also triggers flat container sync if needed
     'driver_licence_number',
     'driver_licence_expiry',
+    'lr_date',
+    'loading_date',
+    'lr_category',
     'planned_date',
     'departure_date',
     'delivery_date',
     'from_location',
+    'pickup_locations',
     'via_stops',
+    'drop_locations',
     'to_location',
     'total_distance_km',
     'freight_amount',
@@ -327,17 +434,28 @@ export const updateLR = async (lrId, updateData, userRole, userId) => {
     'company_account',
     'financial_year',
     'book_type',
+    'operation_type',
+    'commercial_doc_type',
+    'commercial_doc_no',
+    'commercial_doc_date',
+    'shipping_line_seal_no',
+    'e_seal_no',
     'entry_no',
     'sailing_date',
     'particulars',
     'be_invoice_no',
     'declared_value',
     'container_status',
+    'container_allocation_status',
+    'container_category',
+    'payload_capacity',
+    'tare_weight',
     'actual_weight',
     'chargeable_weight',
     'pallets_count',
     'consignor',
     'consignee',
+    'route_plan',
     'remarks',
   ];
 
@@ -594,6 +712,26 @@ export const getLRs = async (filters = {}, pagination = {}) => {
     query.status = filters.status;
   }
 
+  if (filters.financial_year && filters.financial_year !== 'ALL') {
+    query.financial_year = String(filters.financial_year).trim();
+  }
+
+  if (filters.operation_type && filters.operation_type !== 'ALL') {
+    query.operation_type = filters.operation_type;
+  }
+
+  if (filters.allocation_status && filters.allocation_status !== 'ALL') {
+    query.container_allocation_status = filters.allocation_status;
+  }
+
+  if (filters.container_category && filters.container_category !== 'ALL') {
+    query.container_category = filters.container_category;
+  }
+
+  if (filters.lr_category && filters.lr_category !== 'ALL') {
+    query.lr_category = filters.lr_category;
+  }
+
   if (filters.booking) {
     query.booking = filters.booking;
   }
@@ -627,7 +765,10 @@ export const getLRs = async (filters = {}, pagination = {}) => {
       { booking_no: searchRegex },
       { vehicle_number: searchRegex },
       { driver_name: searchRegex },
+      { e_seal_no: searchRegex },
       { 'containers.container_no': searchRegex },
+      { 'pickup_locations.location': searchRegex },
+      { 'drop_locations.location': searchRegex },
     ];
   }
 

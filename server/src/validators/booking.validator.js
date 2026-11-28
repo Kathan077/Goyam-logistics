@@ -20,6 +20,9 @@ export const containerLineInputSchema = z.object({
     .string()
     .optional()
     .default(CONTAINER_TYPES.DRY),
+  container_category: z.enum(['EX', 'IMP']).optional().default('IMP'),
+  payload_capacity: z.coerce.number().min(0).optional().default(0),
+  tare_weight: z.coerce.number().min(0).optional().default(0),
 });
 
 /**
@@ -66,6 +69,23 @@ export const createBookingSchema = z
     vessel_name: z.string().trim().optional().default(''),
     voyage_no: z.string().trim().optional().default(''),
     remarks: z.string().trim().optional().default(''),
+    financial_year: z.string().trim().optional(),
+    operation_type: z.enum(['Import', 'Export']).optional(),
+    commercial_doc_type: z.enum(['BE', 'SB']).optional(),
+    commercial_doc_no: z.string().trim().toUpperCase().optional(),
+    commercial_doc_date: z.coerce.date().optional().nullable(),
+    booking_validation_date: z.coerce.date().optional().nullable(),
+    shipping_line_seal_no: z.string().trim().toUpperCase().optional(),
+    container_no: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .optional()
+      .default('')
+      .refine(
+        (val) => !val || /^[A-Z]{4}\d{7}$/.test(val),
+        'Container number must be exactly 11 characters (4 English letters + 7 digits, e.g. ABCD1234567).'
+      ),
   })
   .passthrough();
 
@@ -91,6 +111,22 @@ export const updateBookingSchema = z
     vessel_name: z.string().trim().optional(),
     voyage_no: z.string().trim().optional(),
     remarks: z.string().trim().optional(),
+    financial_year: z.string().trim().optional(),
+    operation_type: z.enum(['Import', 'Export']).optional(),
+    commercial_doc_type: z.enum(['BE', 'SB']).optional(),
+    commercial_doc_no: z.string().trim().toUpperCase().optional(),
+    commercial_doc_date: z.coerce.date().optional().nullable(),
+    booking_validation_date: z.coerce.date().optional().nullable(),
+    shipping_line_seal_no: z.string().trim().toUpperCase().optional(),
+    container_no: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .optional()
+      .refine(
+        (val) => val === undefined || val === '' || /^[A-Z]{4}\d{7}$/.test(val),
+        'Container number must be exactly 11 characters (4 English letters + 7 digits, e.g. ABCD1234567).'
+      ),
   })
   .passthrough();
 

@@ -41,12 +41,12 @@ export const getContainerRegister = async (req, res, next) => {
         .populate({
           path: 'lr',
           select:
-            'lr_no vehicle_number truck_size driver_name driver_mobile status planned_date departure_date transporter_name container_lines',
+            'lr_no vehicle_number truck_size driver_name driver_mobile status planned_date departure_date transporter_name container_lines containers payload_capacity tare_weight container_category container_allocation_status shipping_line_seal_no e_seal_no operation_type lr_category',
         })
         .populate({
           path: 'booking',
           select:
-            'booking_no customer consignor consignee shipping_line port pod container_status commodity',
+            'booking_no customer consignor consignee shipping_line port pod container_status commodity container_category payload_capacity tare_weight shipping_line_seal_no operation_type',
           populate: [
             { path: 'customer', select: 'name phone' },
             { path: 'shipping_line', select: 'name code' },

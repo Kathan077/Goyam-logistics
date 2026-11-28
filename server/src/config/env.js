@@ -42,6 +42,7 @@ export const envConfig = {
   logging: {
     level: process.env.LOG_LEVEL || 'info',
   },
+  googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY || '',
 };
 
 export default envConfig;

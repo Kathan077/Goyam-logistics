@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import bookingController from '../controllers/booking.controller.js';
 import { authenticate } from '../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../middlewares/roleCheck.middleware.js';
+import { authorizeRoles, authorizeModule } from '../middlewares/roleCheck.middleware.js';
 import { validateRequest } from '../middlewares/validateRequest.middleware.js';
 import {
   createBookingSchema,
@@ -12,8 +12,9 @@ import { USER_ROLES } from '../constants/roles.js';
 
 const router = Router();
 
-// Protect all booking routes with authentication
+// Protect all booking routes with authentication & module permission
 router.use(authenticate);
+router.use(authorizeModule('bookings'));
 
 // Quick Helpers & Dashboards
 router.get('/check-ref', bookingController.checkDuplicateRef);
@@ -41,12 +42,19 @@ router.get('/:id/lrs', bookingController.getBookingLRs);
 // Lifecycle Transitions
 router.post(
   '/:id/confirm',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE, USER_ROLES.EMPLOYEE),
   bookingController.confirmBooking
 );
 
 router.put(
   '/:id',
+  authorizeRoles(
+    USER_ROLES.ADMIN,
+    USER_ROLES.BOOKING_EXECUTIVE,
+    USER_ROLES.OPERATIONS_EXECUTIVE,
+    USER_ROLES.ACCOUNTS,
+    USER_ROLES.EMPLOYEE
+  ),
   validateRequest(updateBookingSchema),
   bookingController.updateBooking
 );

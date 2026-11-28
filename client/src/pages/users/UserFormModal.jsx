@@ -12,6 +12,8 @@ import {
   Eye,
   EyeOff,
   Layers,
+  ClipboardList,
+  ShoppingCart,
   FileText,
   DollarSign,
   Receipt,
@@ -31,10 +33,12 @@ import {
 import userService from '../../services/user.service';
 import './users.css';
 
-// 9 Modules Configuration with Brand Tints
+// Modules Configuration with Brand Tints
 const MODULES_CONFIG = [
   { key: 'dashboard', label: 'Dashboard', sub: 'Overview & Analytics', icon: LayoutDashboard, color: '#0C3866', bg: '#EFF6FF' },
+  { key: 'inquiries', label: 'Inquiries', sub: 'CHA & Forwarder Leads', icon: ClipboardList, color: '#0284C7', bg: '#E0F2FE' },
   { key: 'bookings', label: 'Booking & LR', sub: 'Dispatch Operations', icon: Package, color: '#EA580C', bg: '#FFF7ED' },
+  { key: 'purchasing', label: 'Purchasing', sub: 'Vendor Bills & Spares', icon: ShoppingCart, color: '#9333EA', bg: '#FAF5FF' },
   { key: 'container_register', label: 'Container Register', sub: 'ISO Units & Seals', icon: Boxes, color: '#059669', bg: '#ECFDF5' },
   { key: 'customers', label: 'Customers', sub: 'Shippers Directory', icon: Users, color: '#0284C7', bg: '#F0F9FF' },
   { key: 'vehicles', label: 'Vehicles', sub: 'Fleet & Trailers', icon: Truck, color: '#D97706', bg: '#FFFBEB' },
@@ -101,7 +105,9 @@ export const UserFormModal = ({
     permissions: {
       modules: {
         dashboard: true,
+        inquiries: true,
         bookings: true,
+        purchasing: true,
         container_register: true,
         customers: true,
         vehicles: true,
@@ -138,7 +144,9 @@ export const UserFormModal = ({
           permissions: {
             modules: {
               dashboard: userToEdit.permissions?.modules?.dashboard ?? true,
+              inquiries: userToEdit.permissions?.modules?.inquiries ?? true,
               bookings: userToEdit.permissions?.modules?.bookings ?? true,
+              purchasing: userToEdit.permissions?.modules?.purchasing ?? true,
               container_register: userToEdit.permissions?.modules?.container_register ?? true,
               customers: userToEdit.permissions?.modules?.customers ?? true,
               vehicles: userToEdit.permissions?.modules?.vehicles ?? true,
@@ -167,7 +175,9 @@ export const UserFormModal = ({
           permissions: {
             modules: {
               dashboard: true,
+              inquiries: true,
               bookings: true,
+              purchasing: true,
               container_register: true,
               customers: true,
               vehicles: true,
@@ -242,7 +252,9 @@ export const UserFormModal = ({
       permissions: {
         modules: {
           dashboard: true,
+          inquiries: true,
           bookings: true,
+          purchasing: true,
           container_register: true,
           customers: true,
           vehicles: true,
@@ -269,7 +281,9 @@ export const UserFormModal = ({
       permissions: {
         modules: {
           dashboard: true,
+          inquiries: true,
           bookings: true,
+          purchasing: true,
           container_register: true,
           customers: true,
           vehicles: true,

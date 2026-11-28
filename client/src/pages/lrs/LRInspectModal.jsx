@@ -133,12 +133,23 @@ const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
                 Linked Booking:{' '}
                 <strong style={{ color: '#0284C7', fontFamily: 'monospace' }}>{lr.booking_no || 'Direct LR'}</strong>
                 {' • '}
-                Date:{' '}
+                Type: <strong style={{ color: '#7E22CE' }}>{lr.lr_category || 'Standard'}</strong>
+                {' • '}
+                LR Date:{' '}
                 <strong>
                   {lr.lr_date
                     ? new Date(lr.lr_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
                     : 'Recent'}
                 </strong>
+                {lr.loading_date && (
+                  <>
+                    {' • '}
+                    Loading:{' '}
+                    <strong>
+                      {new Date(lr.loading_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    </strong>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -229,20 +240,123 @@ const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
               <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#94A3B8', marginBottom: '6px' }}>
                 Container & Customs
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px' }}>
-                <span style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '0.86rem', color: '#166534', background: '#F0FDF4', padding: '2px 8px', borderRadius: '5px', border: '1px solid #BBF7D0' }}>
-                  {primaryContainer.container_no || 'No Container'}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '6px', flexWrap: 'wrap' }}>
+                <span
+                  style={{
+                    fontFamily: 'monospace',
+                    fontWeight: 800,
+                    fontSize: '0.86rem',
+                    color: primaryContainer.container_no ? '#166534' : '#B45309',
+                    background: primaryContainer.container_no ? '#F0FDF4' : '#FEF3C7',
+                    padding: '2px 8px',
+                    borderRadius: '5px',
+                    border: `1px solid ${primaryContainer.container_no ? '#BBF7D0' : '#FDE68A'}`,
+                  }}
+                >
+                  {primaryContainer.container_no || '⏳ Pending Allocation'}
                 </span>
-                <span className="iso-badge">ISO</span>
+                <span className="iso-badge">
+                  {(primaryContainer.container_category || lr.container_category || 'IMP') === 'EX' ? 'EX (Empty)' : 'IMP (Loaded)'}
+                </span>
               </div>
               <div style={{ fontSize: '0.74rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                <div><strong>Specs:</strong> {primaryContainer.container_size || '20 ft'} {primaryContainer.container_type || 'Dry'} • Seal: {primaryContainer.seal_no || '—'}</div>
-                <div><strong>Weight:</strong> {primaryContainer.cargo_weight ? `${primaryContainer.cargo_weight} MT` : 'Std Weight'}</div>
-                {lr.be_invoice_no && <div><strong>BE Inv:</strong> {lr.be_invoice_no}</div>}
+                <div>
+                  <strong>Specs:</strong> {primaryContainer.container_size || '20 ft'} {primaryContainer.container_type || 'Dry'}
+                </div>
+                <div>
+                  <strong>Seals:</strong> SL Seal: <span className="font-mono">{lr.shipping_line_seal_no || primaryContainer.seal_no || '—'}</span>
+                  {' • '}
+                  E-Seal (Customs): <span className="font-mono" style={{ color: '#15803D', fontWeight: 700 }}>{lr.e_seal_no || primaryContainer.e_seal_no || '—'}</span>
+                </div>
+                <div>
+                  <strong>Weights:</strong> Payload Cap: {primaryContainer.payload_capacity || lr.payload_capacity || 0} MT • Tare: {primaryContainer.tare_weight || lr.tare_weight || 0} MT • Cargo: {primaryContainer.cargo_weight || lr.actual_weight || 0} MT
+                </div>
+                {(lr.commercial_doc_no || lr.be_invoice_no) && (
+                  <div>
+                    <strong>{lr.operation_type === 'Import' ? 'BE (Bill of Entry):' : 'SB (Shipping Bill):'}</strong> {lr.commercial_doc_no || lr.be_invoice_no}
+                    {lr.commercial_doc_date ? ` (${new Date(lr.commercial_doc_date).toLocaleDateString('en-IN')})` : ''}
+                  </div>
+                )}
                 {(lr.particulars || lr.commodity) && <div><strong>Commodity:</strong> {lr.particulars || lr.commodity}</div>}
               </div>
             </div>
           </div>
+
+          {/* Section 1B: Manual & Multi-Stop Pickup / Drop Locations */}
+          <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '10px 14px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', fontSize: '0.76rem' }}>
+            <div>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#0284C7', marginBottom: '4px' }}>
+                Pickup Location(s) ({lr.operation_type === 'Import' ? 'Import Origin' : 'Export Origin'})
+              </div>
+              {(Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
+                ? lr.pickup_locations
+                : [{ location: lr.from_location || 'Origin' }]
+              ).map((stop, idx) => (
+                <div key={idx} style={{ color: '#0F172A', fontWeight: 600 }}>
+                  {idx + 1}. {stop.location}
+                  {stop.address ? <span style={{ color: '#64748B', fontWeight: 400 }}> — {stop.address}</span> : null}
+                  {stop.notes ? <span style={{ color: '#64748B', fontWeight: 400 }}> ({stop.notes})</span> : null}
+                </div>
+              ))}
+            </div>
+            <div>
+              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#EA580C', marginBottom: '4px' }}>
+                Drop Location(s) ({lr.operation_type === 'Import' ? 'Import Delivery' : 'Export Port / Terminal'})
+              </div>
+              {(Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
+                ? lr.drop_locations
+                : [{ location: lr.to_location || 'Destination' }]
+              ).map((stop, idx) => (
+                <div key={idx} style={{ color: '#0F172A', fontWeight: 600 }}>
+                  {idx + 1}. {stop.location}
+                  {stop.address ? <span style={{ color: '#64748B', fontWeight: 400 }}> — {stop.address}</span> : null}
+                  {stop.notes ? <span style={{ color: '#64748B', fontWeight: 400 }}> ({stop.notes})</span> : null}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Section 1C: Route Distance, Segments & Toll Estimate (if calculated) */}
+          {(lr.route_plan?.total_distance_km > 0 || lr.total_distance_km > 0 || lr.toll_expense > 0) && (
+            <div style={{ background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '10px', padding: '10px 14px', fontSize: '0.76rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <strong style={{ color: '#1E40AF', textTransform: 'uppercase', fontSize: '0.69rem' }}>
+                  Route Planner Summary ({lr.route_plan?.provider === 'GOOGLE_MAPS' ? 'Google Maps Live' : 'Route & Toll Estimate'})
+                </strong>
+                <span className="font-mono" style={{ fontWeight: 800, color: '#0F172A' }}>
+                  {lr.route_plan?.total_distance_km || lr.total_distance_km || 0} KM
+                  {lr.route_plan?.total_duration_text ? ` • ${lr.route_plan.total_duration_text}` : ''}
+                  {' • '}
+                  Est. Toll: ₹{(lr.route_plan?.estimated_toll_inr || lr.toll_expense || 0).toLocaleString('en-IN')}
+                </span>
+              </div>
+              {Array.isArray(lr.route_plan?.segments) && lr.route_plan.segments.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {lr.route_plan.segments.map((seg, i) => (
+                    <span
+                      key={i}
+                      style={{
+                        background: '#FFFFFF',
+                        border: '1px solid #DBEAFE',
+                        borderRadius: '6px',
+                        padding: '3px 8px',
+                        fontSize: '0.72rem',
+                        color: '#1E293B'
+                      }}
+                    >
+                      {seg.from} &rarr; {seg.to}: <strong className="font-mono">{seg.distance_km} km</strong>
+                      {seg.estimated_toll_inr > 0 ? ` (Toll ₹${seg.estimated_toll_inr})` : ''}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(lr.route_plan?.toll_plazas) && lr.route_plan.toll_plazas.length > 0 && (
+                <div style={{ marginTop: '5px', color: '#475569', fontSize: '0.72rem' }}>
+                  <strong>Toll Plazas ({lr.route_plan.toll_plaza_count || lr.route_plan.toll_plazas.length}):</strong> {lr.route_plan.toll_plazas.join(', ')}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Section 2: 10 Audit Voucher Slips */}
           <div style={{ background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '12px', padding: '14px 16px' }}>

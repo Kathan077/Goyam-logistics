@@ -23,7 +23,7 @@ const POSITION_MULTIPLIERS = Object.freeze([1, 2, 4, 8, 16, 32, 64, 128, 256, 51
  */
 export const normalizeContainerNumber = (rawNumber) => {
   if (!rawNumber || typeof rawNumber !== 'string') return '';
-  return rawNumber.replace(/[\s\-_]/g, '').toUpperCase();
+  return rawNumber.trim().toUpperCase();
 };
 
 /**
@@ -56,44 +56,40 @@ export const calculateIsoCheckDigit = (first10Chars) => {
 };
 
 /**
- * Validate a full 11-character container number against ISO 6346 format and check digit
- * @param {string} containerNumber Full 11-char container number (e.g. ABCU1234567)
+ * Validate a full 11-character container number against mandatory 4 Alphabets + 7 Digits rule
+ * Rule: First 4 characters must be English alphabets (A-Z), next 7 characters must be numeric digits (0-9).
+ * @param {string} containerNumber Full 11-char container number (e.g. ABCD1234567)
  * @returns {{ isValid: boolean, containerNumber: string, expectedCheckDigit?: number, actualCheckDigit?: number, error?: string }}
  */
 export const validateIsoContainer = (containerNumber) => {
   const normalized = normalizeContainerNumber(containerNumber);
 
-  // Format validation: Exactly 4 uppercase letters followed by 7 digits
-  const isoFormatRegex = /^[A-Z]{4}\d{7}$/;
-
   if (!normalized || normalized.length !== 11) {
     return {
       isValid: false,
       containerNumber: normalized,
-      error: 'Container number must be exactly 11 characters long (4 letters + 7 digits).',
+      error: 'Container number must be exactly 11 characters long (4 English letters + 7 digits, e.g. ABCD1234567).',
     };
   }
 
-  if (!isoFormatRegex.test(normalized)) {
+  if (!/^[A-Z]{4}/.test(normalized)) {
     return {
       isValid: false,
       containerNumber: normalized,
-      error: 'Invalid format. Container number must start with 4 letters followed by 7 digits.',
+      error: 'First 4 characters must contain only English alphabets (A-Z), e.g. ABCD1234567.',
+    };
+  }
+
+  if (!/^[A-Z]{4}\d{7}$/.test(normalized)) {
+    return {
+      isValid: false,
+      containerNumber: normalized,
+      error: 'Last 7 characters must contain only numeric digits (0-9), e.g. ABCD1234567.',
     };
   }
 
   const actualCheckDigit = parseInt(normalized[10], 10);
   const expectedCheckDigit = calculateIsoCheckDigit(normalized.substring(0, 10));
-
-  if (actualCheckDigit !== expectedCheckDigit) {
-    return {
-      isValid: false,
-      containerNumber: normalized,
-      actualCheckDigit,
-      expectedCheckDigit,
-      error: `Check digit mismatch. Container ends with ${actualCheckDigit}, but calculated ISO check digit is ${expectedCheckDigit}.`,
-    };
-  }
 
   return {
     isValid: true,

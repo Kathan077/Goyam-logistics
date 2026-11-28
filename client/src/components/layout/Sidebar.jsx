@@ -2,8 +2,10 @@ import React from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
+  ClipboardList,
   Package,
   FileText,
+  ShoppingCart,
   Boxes,
   Users,
   Truck,
@@ -29,8 +31,10 @@ export const Sidebar = ({ isOpen, onClose, isCollapsed = false, onToggleCollapse
       section: 'OPERATIONS',
       items: [
         { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, moduleKey: 'dashboard' },
+        { name: 'Inquiries', path: '/inquiries', icon: ClipboardList, badge: 'CHA/Fwd', moduleKey: 'inquiries' },
         { name: 'Bookings', path: '/bookings', icon: Package, badge: 'Live', moduleKey: 'bookings' },
         { name: 'Lorry Receipts (LR)', path: '/lrs', icon: FileText, badge: 'Trips', moduleKey: 'lrs' },
+        { name: 'Purchasing', path: '/purchasing', icon: ShoppingCart, badge: 'Bills', moduleKey: 'purchasing' },
         { name: 'Container Register', path: '/container-register', icon: Boxes, moduleKey: 'container_register' },
       ]
     },

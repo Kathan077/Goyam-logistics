@@ -514,6 +514,15 @@ export const CustomersPage = () => {
                                     <MapPin size={11} />
                                     <span>{c.city || 'Office Hub'}</span>
                                   </span>
+                                  {(c.referred_by_name || c.referred_by?.name) && (
+                                    <span
+                                      className="customer-code-pill font-mono"
+                                      style={{ background: '#FFF7ED', color: '#C2410C', borderColor: '#FDBA74' }}
+                                      title={`Referred By: ${c.referred_by?.name || c.referred_by_name}`}
+                                    >
+                                      Ref: {c.referred_by?.name || c.referred_by_name}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -733,6 +742,15 @@ export const CustomersPage = () => {
                           <span className="card-location-pill" title={`${c.city || ''}${c.state ? `, ${c.state}` : ''}`}>
                             <MapPin size={11} className="card-icon-pin" />
                             <span>{c.city ? `${c.city}${c.state ? `, ${c.state}` : ''}` : c.state}</span>
+                          </span>
+                        )}
+                        {(c.referred_by_name || c.referred_by?.name) && (
+                          <span
+                            className="customer-code-pill font-mono"
+                            style={{ background: '#FFF7ED', color: '#C2410C', borderColor: '#FDBA74' }}
+                            title={`Referred By: ${c.referred_by?.name || c.referred_by_name}`}
+                          >
+                            Ref: {c.referred_by?.name || c.referred_by_name}
                           </span>
                         )}
                       </div>

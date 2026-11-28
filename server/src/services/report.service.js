@@ -11,6 +11,9 @@ import { BOOKING_STATUS, LR_STATUS, CONTAINER_SIZES } from '../constants/statuse
  */
 export const getBookingRegisterReport = async (filters = {}) => {
   const match = {};
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.booking_date = {};
@@ -77,6 +80,9 @@ export const getBookingRegisterReport = async (filters = {}) => {
  */
 export const getLRRegisterReport = async (filters = {}) => {
   const match = {};
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.lr_date = {};
@@ -85,6 +91,19 @@ export const getLRRegisterReport = async (filters = {}) => {
   }
 
   if (filters.status) match.status = filters.status;
+  if (filters.lr_category && filters.lr_category !== 'ALL') match.lr_category = filters.lr_category;
+  if (filters.container_category && filters.container_category !== 'ALL') {
+    match.$or = [
+      { container_category: filters.container_category },
+      { 'containers.container_category': filters.container_category },
+    ];
+  }
+  if (filters.financial_year && filters.financial_year !== 'ALL') {
+    match.financial_year = filters.financial_year;
+  }
+  if (filters.operation_type && filters.operation_type !== 'ALL') {
+    match.operation_type = filters.operation_type;
+  }
   if (filters.vehicle_type) match.vehicle_type = filters.vehicle_type;
   if (filters.vehicle_number) match.vehicle_number = new RegExp(filters.vehicle_number.trim(), 'i');
 
@@ -103,6 +122,9 @@ export const getLRRegisterReport = async (filters = {}) => {
  */
 export const getVehicleUtilizationReport = async (filters = {}) => {
   const match = { status: { $ne: LR_STATUS.CANCELLED } };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.lr_date = {};
@@ -139,6 +161,9 @@ export const getVehicleUtilizationReport = async (filters = {}) => {
  */
 export const getDriverPerformanceReport = async (filters = {}) => {
   const match = { status: { $ne: LR_STATUS.CANCELLED } };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.lr_date = {};
@@ -191,6 +216,9 @@ export const getDriverPerformanceReport = async (filters = {}) => {
  */
 export const getCustomerRevenueReport = async (filters = {}) => {
   const match = { status: { $ne: LR_STATUS.CANCELLED } };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.lr_date = {};
@@ -241,6 +269,9 @@ export const getCustomerRevenueReport = async (filters = {}) => {
  */
 export const getShippingLineVolumeReport = async (filters = {}) => {
   const match = { status: { $ne: LR_STATUS.CANCELLED } };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.lr_date = {};
@@ -257,6 +288,8 @@ export const getShippingLineVolumeReport = async (filters = {}) => {
           shipping_line: '$shipping_line',
           shipping_line_name: '$shipping_line_name',
           size: '$containers.container_size',
+          category: '$containers.container_category',
+          alloc: '$containers.allocation_status',
         },
         count: { $sum: 1 },
       },
@@ -270,6 +303,15 @@ export const getShippingLineVolumeReport = async (filters = {}) => {
         },
         size40Count: {
           $sum: { $cond: [{ $eq: ['$_id.size', CONTAINER_SIZES.SIZE_40] }, '$count', 0] },
+        },
+        exEmptyCount: {
+          $sum: { $cond: [{ $eq: ['$_id.category', 'EX'] }, '$count', 0] },
+        },
+        impLoadedCount: {
+          $sum: { $cond: [{ $eq: ['$_id.category', 'IMP'] }, '$count', 0] },
+        },
+        pendingAllocationCount: {
+          $sum: { $cond: [{ $eq: ['$_id.alloc', 'Pending'] }, '$count', 0] },
         },
         totalContainers: { $sum: '$count' },
       },
@@ -286,6 +328,9 @@ export const getShippingLineVolumeReport = async (filters = {}) => {
  */
 export const getTripPnLReport = async (filters = {}) => {
   const match = { status: { $ne: LR_STATUS.CANCELLED } };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
 
   if (filters.from_date || filters.to_date) {
     match.lr_date = {};
@@ -368,11 +413,12 @@ export const getTripPnLReport = async (filters = {}) => {
  * Report 8: Approaching Cut-Offs & Pending Containers Alert Report
  * Confirmed/In-Progress bookings approaching cut-off within N hours with remaining containers
  */
-export const getApproachingCutoffsReport = async (hoursAhead = 48) => {
+export const getApproachingCutoffsReport = async (hoursAhead = 48, companyId = undefined) => {
   const now = new Date();
   const futureThreshold = new Date(now.getTime() + hoursAhead * 60 * 60 * 1000);
 
   const bookings = await Booking.find({
+    ...(companyId && mongoose.Types.ObjectId.isValid(companyId) ? { company: new mongoose.Types.ObjectId(companyId) } : {}),
     status: { $in: [BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.IN_PROGRESS] },
     cutoff_datetime: { $gte: now, $lte: futureThreshold },
   })
@@ -416,8 +462,9 @@ export const getApproachingCutoffsReport = async (hoursAhead = 48) => {
  * Report 9: Pending Proof of Delivery (POD) Report
  * Delivered trips awaiting POD upload, tracking aging days
  */
-export const getPendingPODReport = async () => {
+export const getPendingPODReport = async (companyId = undefined) => {
   const lrs = await LR.find({
+    ...(companyId && mongoose.Types.ObjectId.isValid(companyId) ? { company: new mongoose.Types.ObjectId(companyId) } : {}),
     status: { $in: [LR_STATUS.DELIVERED, LR_STATUS.CLOSED] },
     $or: [{ pod_url: null }, { pod_url: '' }],
   })

@@ -6,13 +6,14 @@ import {
   overrideContainer,
 } from '../controllers/containerRegister.controller.js';
 import { authenticate } from '../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../middlewares/roleCheck.middleware.js';
+import { authorizeRoles, authorizeModule } from '../middlewares/roleCheck.middleware.js';
 import { USER_ROLES } from '../constants/roles.js';
 
 const router = Router();
 
-// Protect all container register routes with auth
+// Protect all container register routes with auth & module permission
 router.use(authenticate);
+router.use(authorizeModule('container_register'));
 
 // 1. List active containers with retention countdown and KPI metrics
 router.get('/', getContainerRegister);

@@ -54,7 +54,13 @@ export const registerContainersForLR = async ({
   const settings = await Setting.getSettings();
   const retentionDays = settings.retention_days || 30;
 
-  const numbers = containers.map((c) => (typeof c === 'string' ? c : c.container_no).trim().toUpperCase());
+  const numbers = containers
+    .map((c) => (typeof c === 'string' ? c : c.container_no || '').trim().toUpperCase())
+    .filter(Boolean);
+
+  if (numbers.length === 0) {
+    return [];
+  }
 
   // Check for conflicts in active register
   const { isAvailable, conflictingContainers } = await validateContainersAvailability(numbers, lrId);

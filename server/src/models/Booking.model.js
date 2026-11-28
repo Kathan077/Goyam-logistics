@@ -39,6 +39,21 @@ const bookingContainerLineSchema = new mongoose.Schema(
       },
       default: CONTAINER_TYPES.DRY,
     },
+    container_category: {
+      type: String,
+      enum: ['EX', 'IMP'],
+      default: 'IMP',
+    },
+    payload_capacity: {
+      type: Number,
+      default: 0,
+      min: [0, 'Payload capacity cannot be negative.'],
+    },
+    tare_weight: {
+      type: Number,
+      default: 0,
+      min: [0, 'Tare weight cannot be negative.'],
+    },
     assigned_quantity: {
       type: Number,
       default: 0,
@@ -104,6 +119,11 @@ const bookingSchema = new mongoose.Schema(
     booking_date: {
       type: Date,
       default: Date.now,
+      index: true,
+    },
+    booking_validation_date: {
+      type: Date,
+      default: null,
       index: true,
     },
     mail_received_datetime: {
@@ -231,6 +251,27 @@ const bookingSchema = new mongoose.Schema(
       trim: true,
       default: 'Container Export',
     },
+    operation_type: {
+      type: String,
+      enum: ['Import', 'Export'],
+      default: 'Export',
+      index: true,
+    },
+    commercial_doc_type: {
+      type: String,
+      enum: ['BE', 'SB'],
+      default: 'SB',
+    },
+    commercial_doc_no: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    commercial_doc_date: {
+      type: Date,
+      default: null,
+    },
     lr_no: {
       type: String,
       trim: true,
@@ -293,6 +334,28 @@ const bookingSchema = new mongoose.Schema(
       trim: true,
       default: 'Loaded',
     },
+    container_allocation_status: {
+      type: String,
+      enum: ['Pending', 'Allocated'],
+      default: 'Pending',
+      index: true,
+    },
+    container_category: {
+      type: String,
+      enum: ['EX', 'IMP'],
+      default: 'IMP',
+      index: true,
+    },
+    payload_capacity: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    tare_weight: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     container_no: {
       type: String,
       trim: true,
@@ -313,6 +376,12 @@ const bookingSchema = new mongoose.Schema(
     seal_no: {
       type: String,
       trim: true,
+      default: '',
+    },
+    shipping_line_seal_no: {
+      type: String,
+      trim: true,
+      uppercase: true,
       default: '',
     },
     port: {
@@ -536,7 +605,60 @@ bookingSchema.pre('save', function (next) {
     this.financial_year = `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
   }
 
+  // Operation Type & Commercial Doc Classification (Import -> BE, Export -> SB)
+  if (!this.operation_type) {
+    this.operation_type = String(this.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export';
+  }
+  this.commercial_doc_type = this.operation_type === 'Import' ? 'BE' : 'SB';
+
+  // Sync commercial_doc_no <-> be_invoice_no for backward compatibility
+  if (this.isModified('commercial_doc_no') && this.commercial_doc_no !== undefined) {
+    this.be_invoice_no = this.commercial_doc_no;
+  } else if (this.isModified('be_invoice_no') && this.be_invoice_no !== undefined) {
+    this.commercial_doc_no = String(this.be_invoice_no).toUpperCase();
+  } else if (this.commercial_doc_no && !this.be_invoice_no) {
+    this.be_invoice_no = this.commercial_doc_no;
+  } else if (this.be_invoice_no && !this.commercial_doc_no) {
+    this.commercial_doc_no = String(this.be_invoice_no).toUpperCase();
+  }
+
+  // Sync shipping_line_seal_no <-> seal_no
+  if (this.isModified('shipping_line_seal_no') && this.shipping_line_seal_no !== undefined) {
+    this.seal_no = this.shipping_line_seal_no;
+  } else if (this.isModified('seal_no') && this.seal_no !== undefined) {
+    this.shipping_line_seal_no = String(this.seal_no).toUpperCase();
+  } else if (this.shipping_line_seal_no && !this.seal_no) {
+    this.seal_no = this.shipping_line_seal_no;
+  } else if (this.seal_no && !this.shipping_line_seal_no) {
+    this.shipping_line_seal_no = String(this.seal_no).toUpperCase();
+  }
+
+  // Auto-transition Container Allocation Status: Pending <-> Allocated (Document Section 2.8)
+  if (this.container_no && String(this.container_no).trim().length === 11) {
+    this.container_allocation_status = 'Allocated';
+  } else if (!this.container_no || String(this.container_no).trim() === '') {
+    this.container_allocation_status = 'Pending';
+  }
+
+  // Sync container_category (EX = Empty Container, IMP = Loaded Container)
+  if (this.isModified('container_category')) {
+    if (this.container_category === 'EX') this.container_status = 'Empty';
+    else if (this.container_category === 'IMP') this.container_status = 'Loaded';
+  } else if (!this.container_category) {
+    this.container_category = String(this.container_status || '').toLowerCase() === 'empty' ? 'EX' : 'IMP';
+  }
+
   next();
+});
+
+/**
+ * Virtual: Dynamic Booking Validity Status (Document Section 2.9)
+ */
+bookingSchema.virtual('booking_validity_status').get(function () {
+  if (!this.booking_validation_date) return 'Not Set';
+  const endOfValidDay = new Date(this.booking_validation_date);
+  endOfValidDay.setHours(23, 59, 59, 999);
+  return endOfValidDay.getTime() >= Date.now() ? 'Valid' : 'Expired';
 });
 
 /**

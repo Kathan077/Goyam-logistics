@@ -33,6 +33,8 @@ import bookingService from '../../services/booking.service';
 import lrService from '../../services/lr.service';
 import { useAuth } from '../../context/AuthContext';
 import DriverFormModal from '../masters/DriverFormModal';
+import { validateContainerFormat } from '../../utils/containerValidator';
+import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../bookings/booking.css';
 import './lr.css';
 
@@ -59,16 +61,14 @@ export const CreateLRModal = ({
   const [vehicles, setVehicles] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [shippingLines, setShippingLines] = useState([]);
+  const [intermediateStopsText, setIntermediateStopsText] = useState('');
+  const [routeCalcLoading, setRouteCalcLoading] = useState(false);
+  const [routeCalcError, setRouteCalcError] = useState(null);
+  const [routeCalcResult, setRouteCalcResult] = useState(null);
+  const [selectedRouteIdx, setSelectedRouteIdx] = useState(0);
 
   // Default financial year (e.g. 26-27)
-  const defaultFinYear = useMemo(() => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
-    const startYr = month >= 4 ? year : year - 1;
-    const endYr = startYr + 1;
-    return `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
-  }, []);
+  const defaultFinYear = useMemo(() => getCurrentFinancialYear(), []);
 
   // Form State — 100% Complete LR Business Fields
   const [formData, setFormData] = useState({
@@ -76,7 +76,11 @@ export const CreateLRModal = ({
     financial_year: defaultFinYear,
     entry_no: '',
     book_type: 'Container Export',
+    operation_type: 'Export',
+    commercial_doc_type: 'SB',
+    lr_category: 'Standard',
     lr_no: '',
+    lr_date: new Date().toISOString().split('T')[0],
     loading_date: new Date().toISOString().split('T')[0],
     sailing_date: '',
     transporter_name: 'Goyam Own Fleet',
@@ -93,20 +97,30 @@ export const CreateLRModal = ({
     driver_licence_expiry: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
 
     // Container & Customs (Trip Level)
+    container_allocation_status: 'Allocated',
     container_no: '',
     container_size: '20 ft',
     container_type: 'Dry',
+    container_category: 'IMP',
+    payload_capacity: '',
+    tare_weight: '',
     seal_no: '',
+    shipping_line_seal_no: '',
+    e_seal_no: '',
     pallets_count: '',
     actual_weight: '',
     chargeable_weight: '',
     be_invoice_no: '',
+    commercial_doc_no: '',
+    commercial_doc_date: '',
     declared_value: '',
     particulars: '',
 
-    // Route & Ports
+    // Route & Ports (Manual & Multi-stop Pickup/Drop)
     from_location: 'Mundra Port CFS',
     to_location: 'Sanand Industrial GIDC',
+    pickup_locations: [{ location: 'Mundra Port CFS', address: '', notes: '' }],
+    drop_locations: [{ location: 'Sanand Industrial GIDC', address: '', notes: '' }],
     destination: 'Mundra Terminal 2',
     port: 'Mundra Port',
     pod: '',
@@ -121,6 +135,9 @@ export const CreateLRModal = ({
     company_account: 'Main Operating A/c',
 
     // Freight Agreement & Fuel Settlement
+    total_distance_km: '',
+    toll_expense: '',
+    route_plan: null,
     truck_freight: '',
     driver_advance: '',
     diesel_ltr: '',
@@ -189,13 +206,20 @@ export const CreateLRModal = ({
     if (!isOpen || !editingLR) return;
     const lr = editingLR;
     const c0 = lr.containers?.[0] || {};
+    const inferredOpType = lr.operation_type || (String(lr.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export');
     setFormData({
       booking: lr.booking?._id || lr.booking || '',
       financial_year: lr.financial_year || defaultFinYear,
       entry_no: lr.entry_no || '',
       book_type: lr.book_type || 'Container Export',
+      operation_type: inferredOpType,
+      commercial_doc_type: inferredOpType === 'Import' ? 'BE' : 'SB',
+      lr_category: lr.lr_category || 'Standard',
       lr_no: lr.lr_no || '',
-      loading_date: lr.lr_date ? new Date(lr.lr_date).toISOString().split('T')[0] : (lr.loading_date ? new Date(lr.loading_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]),
+      lr_date: lr.lr_date ? new Date(lr.lr_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+      loading_date: lr.loading_date
+        ? new Date(lr.loading_date).toISOString().split('T')[0]
+        : (lr.lr_date ? new Date(lr.lr_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]),
       sailing_date: lr.sailing_date ? new Date(lr.sailing_date).toISOString().split('T')[0] : '',
       transporter_name: lr.transporter_name || 'Goyam Own Fleet',
       container_status: lr.container_status || 'Loaded',
@@ -210,18 +234,32 @@ export const CreateLRModal = ({
       driver_licence_expiry: lr.driver_licence_expiry ? new Date(lr.driver_licence_expiry).toISOString().split('T')[0] : '',
 
       container_no: c0.container_no || lr.container_no || '',
+      container_allocation_status: (c0.container_no || lr.container_no) ? 'Allocated' : (c0.allocation_status || lr.container_allocation_status || 'Pending'),
       container_size: c0.container_size || lr.container_size || '20 ft',
       container_type: c0.container_type || lr.container_type || 'Dry',
-      seal_no: c0.seal_no || lr.seal_no || '',
+      container_category: c0.container_category || lr.container_category || (String(lr.container_status || '').toLowerCase() === 'empty' ? 'EX' : 'IMP'),
+      payload_capacity: c0.payload_capacity !== undefined && c0.payload_capacity !== null && c0.payload_capacity !== 0 ? String(c0.payload_capacity) : (lr.payload_capacity ? String(lr.payload_capacity) : ''),
+      tare_weight: c0.tare_weight !== undefined && c0.tare_weight !== null && c0.tare_weight !== 0 ? String(c0.tare_weight) : (lr.tare_weight ? String(lr.tare_weight) : ''),
+      seal_no: lr.shipping_line_seal_no || c0.seal_no || lr.seal_no || '',
+      shipping_line_seal_no: lr.shipping_line_seal_no || c0.seal_no || lr.seal_no || '',
+      e_seal_no: lr.e_seal_no || c0.e_seal_no || '',
       pallets_count: lr.pallets_count !== undefined ? String(lr.pallets_count) : '',
       actual_weight: c0.cargo_weight !== undefined && c0.cargo_weight !== null ? String(c0.cargo_weight) : (lr.actual_weight !== undefined ? String(lr.actual_weight) : ''),
       chargeable_weight: lr.chargeable_weight !== undefined && lr.chargeable_weight !== null ? String(lr.chargeable_weight) : '',
-      be_invoice_no: lr.be_invoice_no || '',
+      be_invoice_no: lr.commercial_doc_no || lr.be_invoice_no || '',
+      commercial_doc_no: lr.commercial_doc_no || lr.be_invoice_no || '',
+      commercial_doc_date: lr.commercial_doc_date ? new Date(lr.commercial_doc_date).toISOString().split('T')[0] : '',
       declared_value: lr.declared_value !== undefined && lr.declared_value !== null ? String(lr.declared_value) : '',
       particulars: c0.packages_description || lr.particulars || '',
 
-      from_location: lr.from_location || 'Mundra Port CFS',
-      to_location: lr.to_location || 'Sanand Industrial GIDC',
+      from_location: (Array.isArray(lr.pickup_locations) && lr.pickup_locations[0]?.location) || lr.from_location || 'Mundra Port CFS',
+      to_location: (Array.isArray(lr.drop_locations) && lr.drop_locations[lr.drop_locations.length - 1]?.location) || lr.to_location || 'Sanand Industrial GIDC',
+      pickup_locations: Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
+        ? lr.pickup_locations.map(p => ({ location: p.location || '', address: p.address || '', notes: p.notes || '' }))
+        : [{ location: lr.from_location || 'Mundra Port CFS', address: '', notes: '' }],
+      drop_locations: Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
+        ? lr.drop_locations.map(d => ({ location: d.location || '', address: d.address || '', notes: '' }))
+        : [{ location: lr.to_location || 'Sanand Industrial GIDC', address: '', notes: '' }],
       destination: lr.destination || 'Mundra Terminal 2',
       port: lr.port || 'Mundra Port',
       pod: lr.pod || '',
@@ -234,6 +272,9 @@ export const CreateLRModal = ({
       billing_party_name: lr.billing_party_name || '',
       company_account: lr.company_account || 'Main Operating A/c',
 
+      total_distance_km: lr.total_distance_km !== undefined && lr.total_distance_km !== null ? String(lr.total_distance_km) : (lr.route_plan?.total_distance_km ? String(lr.route_plan.total_distance_km) : ''),
+      toll_expense: lr.toll_expense !== undefined && lr.toll_expense !== null ? String(lr.toll_expense) : (lr.route_plan?.estimated_toll_inr ? String(lr.route_plan.estimated_toll_inr) : ''),
+      route_plan: lr.route_plan || null,
       truck_freight: lr.truck_freight !== undefined && lr.truck_freight !== null ? String(lr.truck_freight) : (lr.freight_amount !== undefined ? String(lr.freight_amount) : ''),
       driver_advance: lr.driver_advance !== undefined && lr.driver_advance !== null ? String(lr.driver_advance) : (lr.kick_off_money !== undefined ? String(lr.kick_off_money) : ''),
       diesel_ltr: lr.diesel_ltr !== undefined && lr.diesel_ltr !== null ? String(lr.diesel_ltr) : '',
@@ -327,36 +368,27 @@ export const CreateLRModal = ({
     setFormData(prev => ({ ...prev, balance_freight: calculatedBalance }));
   }, [calculatedBalance]);
 
-  // ISO Container Format & Modulo 11 Check Digit Validation
-  const isContainerValid = useMemo(() => {
-    const c = formData.container_no?.trim()?.toUpperCase();
-    if (!c) return null;
-    if (!/^[A-Z]{4}\d{7}$/.test(c)) return false;
-    const charMap = {
-      A: 10, B: 12, C: 13, D: 14, E: 15, F: 16, G: 17, H: 18, I: 19, J: 20,
-      K: 21, L: 23, M: 24, N: 25, O: 26, P: 27, Q: 28, R: 29, S: 30, T: 31,
-      U: 32, V: 34, W: 35, X: 36, Y: 37, Z: 38,
-      '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9,
-    };
-    const mults = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
-    let sum = 0;
-    for (let i = 0; i < 10; i++) {
-      sum += (charMap[c[i]] || 0) * mults[i];
-    }
-    const rem = sum % 11;
-    const expected = rem === 10 ? 0 : rem;
-    return parseInt(c[10], 10) === expected;
-  }, [formData.container_no]);
+  // Mandatory Container Number Validation: 4 English Alphabets (A-Z) + 7 Numeric Digits (0-9)
+  const containerValidation = useMemo(
+    () => validateContainerFormat(formData.container_no),
+    [formData.container_no]
+  );
+  const isContainerValid = containerValidation.isValid;
 
   // Select Booking Handler
-  const handleSelectBooking = useCallback((bookingObj) => {
+  const handleSelectBooking = useCallback((bookingObj, preserveTripFields = false) => {
     setSelectedBooking(bookingObj);
     if (!bookingObj) return;
+
+    const bookingPickup = bookingObj.pickup_location || bookingObj.from_location || '';
+    const bookingDrop = bookingObj.loading_location || bookingObj.to_location || bookingObj.destination || '';
 
     setFormData(prev => ({
       ...prev,
       booking: bookingObj._id,
       book_type: bookingObj.book_type || prev.book_type,
+      operation_type: bookingObj.operation_type || (String(bookingObj.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export'),
+      commercial_doc_type: (bookingObj.operation_type || (String(bookingObj.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export')) === 'Import' ? 'BE' : 'SB',
       financial_year: bookingObj.financial_year || prev.financial_year,
       customer_name: bookingObj.customer?.name || bookingObj.customer_name || prev.customer_name,
       consignor: bookingObj.consignor || prev.consignor,
@@ -365,16 +397,29 @@ export const CreateLRModal = ({
       company_account: bookingObj.company_account || prev.company_account,
       shipping_line: bookingObj.shipping_line?._id || bookingObj.shipping_line || prev.shipping_line,
       shipping_line_booking_ref_no: bookingObj.shipping_line_booking_ref_no || prev.shipping_line_booking_ref_no,
-      from_location: bookingObj.pickup_location || bookingObj.from_location || prev.from_location,
-      to_location: bookingObj.loading_location || bookingObj.to_location || prev.to_location,
+      shipping_line_seal_no: preserveTripFields ? prev.shipping_line_seal_no : (prev.shipping_line_seal_no || bookingObj.shipping_line_seal_no || bookingObj.seal_no || ''),
+      seal_no: preserveTripFields ? prev.seal_no : (prev.seal_no || bookingObj.shipping_line_seal_no || bookingObj.seal_no || ''),
+      from_location: preserveTripFields ? prev.from_location : (bookingPickup || prev.from_location),
+      to_location: preserveTripFields ? prev.to_location : (bookingDrop || prev.to_location),
+      pickup_locations: preserveTripFields
+        ? prev.pickup_locations
+        : (bookingPickup ? [{ location: bookingPickup, address: '', notes: '' }] : prev.pickup_locations),
+      drop_locations: preserveTripFields
+        ? prev.drop_locations
+        : (bookingDrop ? [{ location: bookingDrop, address: '', notes: '' }] : prev.drop_locations),
       destination: bookingObj.destination || prev.destination,
       port: bookingObj.port || prev.port,
       pod: bookingObj.pod || prev.pod,
-      be_invoice_no: bookingObj.be_invoice_no || prev.be_invoice_no,
+      be_invoice_no: bookingObj.commercial_doc_no || bookingObj.be_invoice_no || prev.be_invoice_no,
+      commercial_doc_no: bookingObj.commercial_doc_no || bookingObj.be_invoice_no || prev.commercial_doc_no,
+      commercial_doc_date: bookingObj.commercial_doc_date ? new Date(bookingObj.commercial_doc_date).toISOString().split('T')[0] : prev.commercial_doc_date,
       declared_value: bookingObj.declared_value || prev.declared_value,
       particulars: bookingObj.particulars || bookingObj.commodity || prev.particulars,
       container_size: bookingObj.container_size || bookingObj.container_lines?.[0]?.container_size || prev.container_size,
       container_type: bookingObj.container_type || bookingObj.container_lines?.[0]?.container_type || prev.container_type,
+      container_category: bookingObj.container_category || bookingObj.container_lines?.[0]?.container_category || prev.container_category || 'IMP',
+      payload_capacity: bookingObj.payload_capacity || bookingObj.container_lines?.[0]?.payload_capacity || prev.payload_capacity || '',
+      tare_weight: bookingObj.tare_weight || bookingObj.container_lines?.[0]?.tare_weight || prev.tare_weight || '',
       truck_size: bookingObj.container_size === '40 ft' || bookingObj.container_size === '40 ft HC' ? '40 ft' : '20 ft',
     }));
   }, []);
@@ -402,7 +447,7 @@ export const CreateLRModal = ({
         if (targetBookingId && Array.isArray(bList)) {
           const matched = bList.find(b => b._id === targetBookingId);
           if (matched) {
-            handleSelectBooking(matched);
+            handleSelectBooking(matched, Boolean(editingLR));
           }
         }
       } catch (err) {
@@ -496,6 +541,46 @@ export const CreateLRModal = ({
     });
   };
 
+  // Multi-stop Pickup & Drop Location Helpers (Manual Entry)
+  const handleStopChange = (field, idx, key, value) => {
+    setFormData(prev => {
+      const list = Array.isArray(prev[field]) ? [...prev[field]] : [{ location: '', address: '', notes: '' }];
+      list[idx] = { ...list[idx], [key]: value };
+      const next = { ...prev, [field]: list };
+      if (field === 'pickup_locations') {
+        const primary = list.find(s => s?.location?.trim())?.location?.trim() || '';
+        next.from_location = primary;
+      } else if (field === 'drop_locations') {
+        const nonEmpty = list.filter(s => s?.location?.trim());
+        next.to_location = nonEmpty.length > 0 ? nonEmpty[nonEmpty.length - 1].location.trim() : '';
+      }
+      return next;
+    });
+  };
+
+  const handleAddStop = (field) => {
+    setFormData(prev => ({
+      ...prev,
+      [field]: [...(Array.isArray(prev[field]) ? prev[field] : []), { location: '', address: '', notes: '' }]
+    }));
+  };
+
+  const handleRemoveStop = (field, idx) => {
+    setFormData(prev => {
+      const list = Array.isArray(prev[field]) ? [...prev[field]] : [];
+      if (list.length <= 1) return prev;
+      const filtered = list.filter((_, i) => i !== idx);
+      const next = { ...prev, [field]: filtered };
+      if (field === 'pickup_locations') {
+        next.from_location = filtered.find(s => s?.location?.trim())?.location?.trim() || '';
+      } else if (field === 'drop_locations') {
+        const nonEmpty = filtered.filter(s => s?.location?.trim());
+        next.to_location = nonEmpty.length > 0 ? nonEmpty[nonEmpty.length - 1].location.trim() : '';
+      }
+      return next;
+    });
+  };
+
   // Container Fulfillment Stats for Selected Booking
   const containerStats = useMemo(() => {
     if (!selectedBooking?.container_lines || !Array.isArray(selectedBooking.container_lines)) {
@@ -506,6 +591,65 @@ export const CreateLRModal = ({
     const pending = Math.max(0, total - assigned);
     return { total, assigned, pending };
   }, [selectedBooking]);
+
+  // Step 7: Google Maps / Corridor Multi-Segment Route, Distance & Toll Estimator
+  const handleCalculateRoute = async () => {
+    setRouteCalcError(null);
+    const pickups = (formData.pickup_locations || []).map(p => p?.location?.trim()).filter(Boolean);
+    const drops = (formData.drop_locations || []).map(d => d?.location?.trim()).filter(Boolean);
+    const origin = pickups[0] || formData.from_location?.trim();
+    const destination = drops[drops.length - 1] || formData.to_location?.trim();
+
+    if (!origin || !destination) {
+      setRouteCalcError('Enter at least Pickup Origin and Drop Destination before calculating route.');
+      return;
+    }
+
+    const extraPickupDrops = [
+      ...pickups.slice(1),
+      ...intermediateStopsText.split(',').map(s => s.trim()).filter(Boolean),
+      ...drops.slice(0, -1),
+    ];
+
+    try {
+      setRouteCalcLoading(true);
+      const res = await lrService.calculateRoute({
+        origin,
+        destination,
+        intermediates: extraPickupDrops,
+      });
+      const data = res?.data || res;
+      setRouteCalcResult(data);
+      setSelectedRouteIdx(0);
+    } catch (err) {
+      setRouteCalcError(err?.response?.data?.message || err?.message || 'Failed to calculate route & tolls.');
+    } finally {
+      setRouteCalcLoading(false);
+    }
+  };
+
+  const handleApplyRouteOption = (routeOpt) => {
+    if (!routeOpt) return;
+    const planPayload = {
+      ...routeOpt,
+      calculated_at: routeCalcResult?.calculated_at || new Date().toISOString(),
+    };
+    const derivedViaStops = Array.isArray(routeOpt.segments) && routeOpt.segments.length > 1
+      ? routeOpt.segments.slice(0, -1).map((seg, i) => ({
+          location: seg.to,
+          distance_km: Number(seg.distance_km) || 0,
+          sequence: i + 1,
+        }))
+      : [];
+
+    setFormData(prev => ({
+      ...prev,
+      total_distance_km: String(routeOpt.total_distance_km || 0),
+      toll_expense: String(routeOpt.estimated_toll_inr || 0),
+      route_plan: planPayload,
+      via_stops: derivedViaStops,
+    }));
+  };
 
   // Submit Handler
   const handleSubmit = async (e, saveAndAddNext = false) => {
@@ -520,19 +664,85 @@ export const CreateLRModal = ({
       setError('Vehicle / Truck Number Plate is required.');
       return;
     }
+    const rawContNo = (formData.container_no || '').trim().toUpperCase();
+    if (rawContNo) {
+      const cCheck = validateContainerFormat(rawContNo);
+      if (!cCheck.isValid) {
+        setError(`Invalid Container Number: ${cCheck.error}`);
+        return;
+      }
+    } else if (formData.container_allocation_status !== 'Pending') {
+      setError('Container Number is required (4 letters + 7 digits, e.g. ABCD1234567). Change Allocation Status to "Pending" if container number is awaited.');
+      return;
+    }
     if (!formData.truck_freight || parseFloat(formData.truck_freight) <= 0) {
       setError('Truck Freight Amount (₹) is required.');
+      return;
+    }
+
+    const sanitizedPickups = (Array.isArray(formData.pickup_locations) ? formData.pickup_locations : [])
+      .map(s => ({
+        location: String(s?.location || '').trim(),
+        address: String(s?.address || '').trim(),
+        notes: String(s?.notes || '').trim(),
+      }))
+      .filter(s => s.location.length > 0);
+    if (sanitizedPickups.length === 0 && formData.from_location?.trim()) {
+      sanitizedPickups.push({ location: formData.from_location.trim(), address: '', notes: '' });
+    }
+    if (sanitizedPickups.length === 0) {
+      setError('At least one Pickup Location is required.');
+      return;
+    }
+
+    const sanitizedDrops = (Array.isArray(formData.drop_locations) ? formData.drop_locations : [])
+      .map(s => ({
+        location: String(s?.location || '').trim(),
+        address: String(s?.address || '').trim(),
+        notes: String(s?.notes || '').trim(),
+      }))
+      .filter(s => s.location.length > 0);
+    if (sanitizedDrops.length === 0 && formData.to_location?.trim()) {
+      sanitizedDrops.push({ location: formData.to_location.trim(), address: '', notes: '' });
+    }
+    if (sanitizedDrops.length === 0) {
+      setError('At least one Drop Location is required.');
       return;
     }
 
     try {
       setLoading(true);
 
+      const eSealTrimmed = (formData.e_seal_no || '').trim().toUpperCase();
+      const slSealTrimmed = (formData.shipping_line_seal_no || formData.seal_no || '').trim().toUpperCase();
+
       const payload = {
         ...formData,
+        lr_category: formData.lr_category || 'Standard',
+        lr_date: formData.lr_date || new Date().toISOString().split('T')[0],
+        loading_date: formData.loading_date || formData.lr_date || new Date().toISOString().split('T')[0],
+        pickup_locations: sanitizedPickups,
+        drop_locations: sanitizedDrops,
+        from_location: sanitizedPickups[0].location,
+        to_location: sanitizedDrops[sanitizedDrops.length - 1].location,
+        total_distance_km: parseFloat(formData.total_distance_km) || parseFloat(formData.route_plan?.total_distance_km) || 0,
+        toll_expense: parseFloat(formData.toll_expense) || parseFloat(formData.route_plan?.estimated_toll_inr) || 0,
+        route_plan: formData.route_plan || undefined,
         vehicle_number: formData.vehicle_number.trim().toUpperCase(),
-        container_no: formData.container_no ? formData.container_no.trim().toUpperCase() : '',
-        seal_no: formData.seal_no ? formData.seal_no.trim().toUpperCase() : '',
+        container_no: rawContNo,
+        container_allocation_status: rawContNo ? 'Allocated' : 'Pending',
+        container_category: formData.container_category || 'IMP',
+        container_status: (formData.container_category || 'IMP') === 'EX' ? 'Empty' : (formData.container_status || 'Loaded'),
+        payload_capacity: parseFloat(formData.payload_capacity) || 0,
+        tare_weight: parseFloat(formData.tare_weight) || 0,
+        seal_no: slSealTrimmed,
+        shipping_line_seal_no: slSealTrimmed,
+        e_seal_no: eSealTrimmed,
+        operation_type: formData.operation_type || 'Export',
+        commercial_doc_type: formData.operation_type === 'Import' ? 'BE' : 'SB',
+        commercial_doc_no: (formData.commercial_doc_no || formData.be_invoice_no || '').trim().toUpperCase(),
+        be_invoice_no: (formData.commercial_doc_no || formData.be_invoice_no || '').trim().toUpperCase(),
+        commercial_doc_date: formData.commercial_doc_date || null,
         driver_licence_number: formData.driver_license || formData.driver_licence_number || '',
         driver_license: formData.driver_license || formData.driver_licence_number || '',
         truck_freight: parseFloat(formData.truck_freight) || 0,
@@ -579,6 +789,11 @@ export const CreateLRModal = ({
         setSuccessToast(`✓ LR #${formData.lr_no || 'Trip'} saved successfully! Ready for next vehicle...`);
         setTimeout(() => setSuccessToast(null), 3500);
 
+        setRouteCalcResult(null);
+        setRouteCalcError(null);
+        setIntermediateStopsText('');
+        setSelectedRouteIdx(0);
+
         // Reset trip-specific fields for next truck while keeping booking
         setFormData(prev => ({
           ...prev,
@@ -589,8 +804,14 @@ export const CreateLRModal = ({
           driver_name: '',
           driver_mobile: '',
           driver_license: '',
+          container_allocation_status: 'Allocated',
           container_no: '',
           seal_no: '',
+          shipping_line_seal_no: '',
+          e_seal_no: '',
+          total_distance_km: '',
+          toll_expense: '',
+          route_plan: null,
           actual_weight: '',
           chargeable_weight: '',
           pallets_count: '',
@@ -866,14 +1087,16 @@ export const CreateLRModal = ({
               {/* Row 1: Document Serial, Dates & Container Status (8 columns) */}
               <div className="console-grid-8">
                 <div className="form-field-group">
-                  <label className="form-label">Fin. Year</label>
-                  <input
-                    type="text"
-                    className="form-input font-mono font-bold"
+                  <label className="form-label">Fin. Year (Manual)</label>
+                  <select
+                    className="form-select font-mono font-bold"
                     value={formData.financial_year}
                     onChange={e => setFormData({ ...formData, financial_year: e.target.value })}
-                    placeholder="26-27"
-                  />
+                  >
+                    {getFinancialYearOptions(formData.financial_year).map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="form-field-group">
@@ -881,12 +1104,55 @@ export const CreateLRModal = ({
                   <select
                     className="form-select font-bold"
                     value={formData.book_type}
-                    onChange={e => setFormData({ ...formData, book_type: e.target.value })}
+                    onChange={e => {
+                      const val = e.target.value;
+                      const nextOp = val.toLowerCase().includes('import') ? 'Import' : val.toLowerCase().includes('export') ? 'Export' : formData.operation_type;
+                      setFormData({
+                        ...formData,
+                        book_type: val,
+                        operation_type: nextOp,
+                        commercial_doc_type: nextOp === 'Import' ? 'BE' : 'SB',
+                      });
+                    }}
                   >
                     <option value="Container Export">Container Export</option>
                     <option value="Container Import">Container Import</option>
                     <option value="Domestic Cargo">Domestic Cargo</option>
                     <option value="Empty Repositioning">Empty Repositioning</option>
+                  </select>
+                </div>
+
+                <div className="form-field-group">
+                  <label className="form-label">Operation (BE/SB)</label>
+                  <select
+                    className="form-select font-bold"
+                    value={formData.operation_type}
+                    onChange={e => {
+                      const op = e.target.value;
+                      setFormData({
+                        ...formData,
+                        operation_type: op,
+                        commercial_doc_type: op === 'Import' ? 'BE' : 'SB',
+                      });
+                    }}
+                  >
+                    <option value="Export">Export (SB)</option>
+                    <option value="Import">Import (BE)</option>
+                  </select>
+                </div>
+
+                <div className="form-field-group">
+                  <label className="form-label">LR Category</label>
+                  <select
+                    className="form-select font-bold"
+                    value={formData.lr_category}
+                    onChange={e => setFormData({ ...formData, lr_category: e.target.value })}
+                    title="LR Operational Type (Standard / Shifter / Purchase / Hiring)"
+                  >
+                    <option value="Standard">Standard LR</option>
+                    <option value="Shifter LR">Shifter LR</option>
+                    <option value="Purchase LR">Purchase LR</option>
+                    <option value="Hiring LR">Hiring LR</option>
                   </select>
                 </div>
 
@@ -903,12 +1169,25 @@ export const CreateLRModal = ({
                 </div>
 
                 <div className="form-field-group">
-                  <label className="form-label">L.Date (Loading) <span className="req">*</span></label>
+                  <label className="form-label">LR Date (Issue) <span className="req">*</span></label>
+                  <input
+                    type="date"
+                    className="form-input font-bold"
+                    value={formData.lr_date}
+                    onChange={e => setFormData({ ...formData, lr_date: e.target.value })}
+                    title="Official LR Document Date (independent from Loading Date)"
+                    required
+                  />
+                </div>
+
+                <div className="form-field-group">
+                  <label className="form-label">Loading Date <span className="req">*</span></label>
                   <input
                     type="date"
                     className="form-input font-bold"
                     value={formData.loading_date}
                     onChange={e => setFormData({ ...formData, loading_date: e.target.value })}
+                    title="Actual Physical Loading Date (independent from LR Date)"
                     required
                   />
                 </div>
@@ -950,10 +1229,17 @@ export const CreateLRModal = ({
                   <select
                     className="form-select font-bold"
                     value={formData.container_status}
-                    onChange={e => setFormData({ ...formData, container_status: e.target.value })}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setFormData({
+                        ...formData,
+                        container_status: val,
+                        container_category: val === 'Empty' ? 'EX' : val === 'Loaded' ? 'IMP' : formData.container_category,
+                      });
+                    }}
                   >
-                    <option value="Loaded">Loaded</option>
-                    <option value="Empty">Empty</option>
+                    <option value="Loaded">Loaded (IMP)</option>
+                    <option value="Empty">Empty (EX)</option>
                     <option value="Yard Stock">Yard Stock</option>
                     <option value="Port In">Port In</option>
                   </select>
@@ -1070,45 +1356,137 @@ export const CreateLRModal = ({
                 </div>
 
                 <div className="form-field-group">
-                  <label className="form-label">Bottle / Seal No</label>
+                  <label className="form-label">Shipping Line Seal No</label>
                   <input
                     type="text"
-                    className="form-input font-mono"
-                    value={formData.seal_no}
-                    onChange={e => setFormData({ ...formData, seal_no: e.target.value.toUpperCase() })}
+                    className="form-input font-mono font-bold"
+                    value={formData.shipping_line_seal_no || formData.seal_no}
+                    onChange={e => {
+                      const val = e.target.value.toUpperCase();
+                      setFormData({ ...formData, shipping_line_seal_no: val, seal_no: val });
+                    }}
                     placeholder="SL990142"
+                  />
+                </div>
+
+                <div className="form-field-group">
+                  <label className="form-label">E-Seal (Customs Seal)</label>
+                  <input
+                    type="text"
+                    className="form-input font-mono font-bold"
+                    style={{ borderColor: formData.e_seal_no ? '#86EFAC' : undefined, background: formData.e_seal_no ? '#F0FDF4' : undefined }}
+                    value={formData.e_seal_no}
+                    onChange={e => setFormData({ ...formData, e_seal_no: e.target.value.toUpperCase() })}
+                    placeholder="ESEL884411"
+                    title="Electronic Customs Seal (kept strictly separate from Shipping Line Seal)"
                   />
                 </div>
               </div>
 
-              {/* Row 3: Route Transit Endpoints (8 columns) */}
+              {/* Row 3: Flexible Manual & Multi-Location Pickup & Drop Stops */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginTop: '10px' }}>
+                {[
+                  {
+                    field: 'pickup_locations',
+                    title: formData.operation_type === 'Import' ? 'Pickup Locations (Import Port / CFS / Yard)' : 'Pickup Locations (Factory / Warehouse / Empty Yard)',
+                    accent: '#0284C7',
+                    bg: '#F0F9FF',
+                    btnLabel: '+ Add Pickup',
+                    placeholder: formData.operation_type === 'Import' ? 'e.g. Mundra Port / Adani CFS' : 'e.g. Sanand Factory Gate 1'
+                  },
+                  {
+                    field: 'drop_locations',
+                    title: formData.operation_type === 'Import' ? 'Drop Locations (Customer Plant / Warehouse)' : 'Drop Locations (Port Terminal / CFS / Gate)',
+                    accent: '#EA580C',
+                    bg: '#FFF7ED',
+                    btnLabel: '+ Add Drop',
+                    placeholder: formData.operation_type === 'Import' ? 'e.g. Bavla Plant / Sanand Depot' : 'e.g. Mundra CT2 Terminal'
+                  }
+                ].map((group) => {
+                  const list = Array.isArray(formData[group.field]) && formData[group.field].length > 0
+                    ? formData[group.field]
+                    : [{ location: '', address: '', notes: '' }];
+                  return (
+                    <div
+                      key={group.field}
+                      style={{
+                        background: group.bg,
+                        border: `1px solid ${group.accent}33`,
+                        borderRadius: '10px',
+                        padding: '10px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                        <label className="form-label" style={{ margin: 0, color: group.accent }}>
+                          <MapPin size={12} style={{ display: 'inline', marginRight: '4px' }} />
+                          {group.title} <span className="req">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleAddStop(group.field)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '3px 8px',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            borderRadius: '6px',
+                            border: `1px solid ${group.accent}`,
+                            background: '#FFFFFF',
+                            color: group.accent,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <Plus size={12} /> {group.btnLabel.replace('+ ', '')}
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {list.map((stop, idx) => (
+                          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr auto', gap: '6px', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              className="form-input font-bold"
+                              value={stop.location}
+                              onChange={e => handleStopChange(group.field, idx, 'location', e.target.value)}
+                              placeholder={`${idx + 1}. ${group.placeholder}`}
+                              required={idx === 0}
+                            />
+                            <input
+                              type="text"
+                              className="form-input"
+                              value={stop.address || ''}
+                              onChange={e => handleStopChange(group.field, idx, 'address', e.target.value)}
+                              placeholder="Area / Landmark / Notes"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStop(group.field, idx)}
+                              disabled={list.length <= 1}
+                              title={list.length <= 1 ? 'At least 1 stop required' : 'Remove location'}
+                              style={{
+                                border: '1px solid #E2E8F0',
+                                background: list.length <= 1 ? '#F8FAFC' : '#FEF2F2',
+                                color: list.length <= 1 ? '#CBD5E1' : '#DC2626',
+                                borderRadius: '6px',
+                                padding: '6px',
+                                cursor: list.length <= 1 ? 'not-allowed' : 'pointer'
+                              }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Row 4: Terminal, Port & POD (4 columns) */}
               <div className="console-grid-8 mt-1">
-                <div className="form-field-group span-2">
-                  <label className="form-label">From (Origin Loading) <span className="req">*</span></label>
-                  <input
-                    type="text"
-                    className="form-input font-bold"
-                    value={formData.from_location}
-                    onChange={e => setFormData({ ...formData, from_location: e.target.value })}
-                    placeholder="Mundra Port CFS"
-                    required
-                  />
-                </div>
-
-                <div className="form-field-group span-2">
-                  <label className="form-label">To (Transit Hub / Unloading) <span className="req">*</span></label>
-                  <input
-                    type="text"
-                    className="form-input font-bold"
-                    value={formData.to_location}
-                    onChange={e => setFormData({ ...formData, to_location: e.target.value })}
-                    placeholder="Sanand GIDC"
-                    required
-                  />
-                </div>
-
-                <div className="form-field-group span-2">
-                  <label className="form-label">Destination</label>
+                <div className="form-field-group span-4">
+                  <label className="form-label">Destination Terminal / Yard</label>
                   <input
                     type="text"
                     className="form-input"
@@ -1118,7 +1496,7 @@ export const CreateLRModal = ({
                   />
                 </div>
 
-                <div className="form-field-group">
+                <div className="form-field-group span-2">
                   <label className="form-label">Port</label>
                   <input
                     type="text"
@@ -1129,7 +1507,7 @@ export const CreateLRModal = ({
                   />
                 </div>
 
-                <div className="form-field-group">
+                <div className="form-field-group span-2">
                   <label className="form-label">POD</label>
                   <input
                     type="text"
@@ -1139,6 +1517,142 @@ export const CreateLRModal = ({
                     placeholder="Jebel Ali"
                   />
                 </div>
+              </div>
+
+              {/* Row 5: Google Maps Route Suggestions, Multi-Segment Distance & Toll Estimator (Doc 2.5) */}
+              <div style={{ marginTop: '10px', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '10px', padding: '10px 12px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1E3A8A', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <MapPin size={14} />
+                    <span>Route Distance, Shortest Path &amp; Toll Estimator (Google Maps)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCalculateRoute}
+                    disabled={routeCalcLoading}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '5px 12px',
+                      borderRadius: '7px',
+                      border: 'none',
+                      background: '#1D4ED8',
+                      color: '#FFFFFF',
+                      fontSize: '0.74rem',
+                      fontWeight: 700,
+                      cursor: routeCalcLoading ? 'wait' : 'pointer'
+                    }}
+                  >
+                    <RefreshCw size={12} className={routeCalcLoading ? 'spin-icon' : ''} />
+                    <span>{routeCalcLoading ? 'Calculating...' : 'Calculate Route & Tolls'}</span>
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '8px', alignItems: 'end' }}>
+                  <div className="form-field-group">
+                    <label className="form-label">Intermediate Stops (Comma-separated, Optional)</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={intermediateStopsText}
+                      onChange={e => setIntermediateStopsText(e.target.value)}
+                      placeholder="e.g. Changodar, Bagodara, Samakhiyali"
+                    />
+                  </div>
+                  <div className="form-field-group">
+                    <label className="form-label">Total Route KM</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      className="form-input font-mono font-bold"
+                      value={formData.total_distance_km}
+                      onChange={e => setFormData({ ...formData, total_distance_km: e.target.value })}
+                      placeholder="Auto KM"
+                    />
+                  </div>
+                  <div className="form-field-group">
+                    <label className="form-label">Est. Toll Charges (₹)</label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      className="form-input font-mono font-bold"
+                      value={formData.toll_expense}
+                      onChange={e => setFormData({ ...formData, toll_expense: e.target.value })}
+                      placeholder="Auto Toll ₹"
+                    />
+                  </div>
+                </div>
+
+                {routeCalcError && (
+                  <div style={{ marginTop: '6px', color: '#B91C1C', fontSize: '0.74rem', fontWeight: 600 }}>
+                    {routeCalcError}
+                  </div>
+                )}
+
+                {routeCalcResult?.routes && (
+                  <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ fontSize: '0.7rem', color: '#475569' }}>
+                      {routeCalcResult.notice}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px' }}>
+                      {routeCalcResult.routes.map((rt, idx) => {
+                        const selected = selectedRouteIdx === idx;
+                        return (
+                          <div
+                            key={idx}
+                            onClick={() => {
+                              setSelectedRouteIdx(idx);
+                              handleApplyRouteOption(rt);
+                            }}
+                            style={{
+                              background: selected ? '#FFFFFF' : '#F8FAFC',
+                              border: `1.5px solid ${selected ? '#2563EB' : '#CBD5E1'}`,
+                              borderRadius: '8px',
+                              padding: '8px 10px',
+                              cursor: 'pointer',
+                              fontSize: '0.74rem'
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                              <strong style={{ color: '#0F172A' }}>{rt.route_label}</strong>
+                              {rt.is_shortest && (
+                                <span style={{ background: '#DCFCE7', color: '#15803D', padding: '1px 6px', borderRadius: '999px', fontSize: '0.66rem', fontWeight: 800 }}>
+                                  SHORTEST
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono" style={{ color: '#1E40AF', fontWeight: 700 }}>
+                              {rt.total_distance_km} KM &bull; {rt.total_duration_text} &bull; Toll ₹{(rt.estimated_toll_inr || 0).toLocaleString('en-IN')} ({rt.toll_plaza_count || 0} Plazas)
+                            </div>
+                            {Array.isArray(rt.segments) && rt.segments.length > 0 && (
+                              <div style={{ marginTop: '4px', color: '#475569', fontSize: '0.7rem' }}>
+                                {rt.segments.map((s, sIdx) => (
+                                  <div key={sIdx}>
+                                    &bull; {s.from} &rarr; {s.to}: <strong>{s.distance_km} km</strong>
+                                    {s.toll_plazas?.length ? ` (${s.toll_plazas.join(', ')}: ₹${s.estimated_toll_inr})` : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            <div style={{ marginTop: '5px', fontSize: '0.68rem', color: selected ? '#1D4ED8' : '#64748B', fontWeight: 700 }}>
+                              {selected ? '✓ Applied to LR Distance & Toll' : 'Click to Apply Route & Toll'}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {!routeCalcResult && formData.route_plan?.total_distance_km > 0 && (
+                  <div style={{ marginTop: '6px', fontSize: '0.72rem', color: '#1E40AF', fontWeight: 600 }}>
+                    Saved Route: {formData.route_plan.total_distance_km} KM &bull; Est. Toll ₹{(formData.route_plan.estimated_toll_inr || 0).toLocaleString('en-IN')}
+                    {formData.route_plan.toll_plazas?.length ? ` (${formData.route_plan.toll_plazas.join(', ')})` : ''}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1154,75 +1668,165 @@ export const CreateLRModal = ({
                 </div>
               </div>
 
-              <div className="console-grid-8">
-                <div className="form-field-group">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <label className="form-label mb-0">Container No</label>
-                    {isContainerValid === true && <span style={{ fontSize: '0.65rem', color: '#16A34A', fontWeight: 800 }}>✓ ISO OK</span>}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px', alignItems: 'start' }}>
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Alloc. Status</label>
+                  <select
+                    className="form-select font-bold"
+                    value={formData.container_allocation_status}
+                    onChange={e => setFormData({ ...formData, container_allocation_status: e.target.value })}
+                    title="Select Pending if container number is awaited"
+                  >
+                    <option value="Allocated">✓ Allocated</option>
+                    <option value="Pending">⏳ Pending</option>
+                  </select>
+                </div>
+
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                    <label className="form-label mb-0" style={{ whiteSpace: 'nowrap' }}>
+                      Container No {formData.container_allocation_status === 'Pending' ? '' : <span className="req">*</span>}
+                    </label>
+                    {isContainerValid === true && (
+                      <span style={{ fontSize: '0.62rem', color: '#16A34A', fontWeight: 800, whiteSpace: 'nowrap' }}>✓ 4A+7N</span>
+                    )}
+                    {isContainerValid === false && (
+                      <span style={{ fontSize: '0.62rem', color: '#DC2626', fontWeight: 800, whiteSpace: 'nowrap' }}>✗ Invalid</span>
+                    )}
+                    {!formData.container_no && formData.container_allocation_status === 'Pending' && (
+                      <span style={{ fontSize: '0.62rem', color: '#D97706', fontWeight: 800, whiteSpace: 'nowrap' }}>⏳ Optional</span>
+                    )}
                   </div>
                   <input
                     type="text"
                     className="form-input text-uppercase font-mono font-bold"
+                    style={
+                      isContainerValid === false
+                        ? { borderColor: '#EF4444', background: '#FEF2F2' }
+                        : isContainerValid === true
+                        ? { borderColor: '#10B981' }
+                        : formData.container_allocation_status === 'Pending'
+                        ? { borderColor: '#F59E0B', background: '#FFFBEB' }
+                        : undefined
+                    }
                     value={formData.container_no}
-                    onChange={e => setFormData({ ...formData, container_no: e.target.value.toUpperCase() })}
-                    placeholder="MSKU9182341"
+                    onChange={e => {
+                      const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                      setFormData({
+                        ...formData,
+                        container_no: val,
+                        container_allocation_status: val.length > 0 ? 'Allocated' : formData.container_allocation_status,
+                      });
+                    }}
+                    placeholder={formData.container_allocation_status === 'Pending' ? 'Awaited (Pending)' : 'ABCD1234567'}
                     maxLength={11}
                   />
+                  {isContainerValid === false && containerValidation.error && (
+                    <span style={{ fontSize: '0.65rem', color: '#DC2626', fontWeight: 600, marginTop: '2px', display: 'block' }}>
+                      {containerValidation.error}
+                    </span>
+                  )}
                 </div>
 
-                <div className="form-field-group">
-                  <label className="form-label">Size</label>
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Category (EX / IMP)</label>
                   <select
                     className="form-select font-bold"
-                    value={formData.container_size}
-                    onChange={e => setFormData({ ...formData, container_size: e.target.value })}
+                    value={formData.container_category}
+                    onChange={e => {
+                      const cat = e.target.value;
+                      setFormData({
+                        ...formData,
+                        container_category: cat,
+                        container_status: cat === 'EX' ? 'Empty' : 'Loaded',
+                      });
+                    }}
+                    title="EX = Empty Container | IMP = Loaded Container"
                   >
-                    <option value="20 ft">20 FT Standard</option>
-                    <option value="40 ft">40 FT Standard</option>
-                    <option value="40 ft HC">40 FT High Cube</option>
+                    <option value="IMP">IMP (Loaded)</option>
+                    <option value="EX">EX (Empty)</option>
                   </select>
                 </div>
 
-                <div className="form-field-group">
-                  <label className="form-label">Type</label>
-                  <select
-                    className="form-select"
-                    value={formData.container_type}
-                    onChange={e => setFormData({ ...formData, container_type: e.target.value })}
-                  >
-                    <option value="Dry">Dry Standard</option>
-                    <option value="Reefer">Reefer</option>
-                    <option value="Open Top">Open Top</option>
-                    <option value="Flat Rack">Flat Rack</option>
-                  </select>
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Container Size &amp; Type</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                    <select
+                      className="form-select font-bold"
+                      value={formData.container_size}
+                      onChange={e => setFormData({ ...formData, container_size: e.target.value })}
+                    >
+                      <option value="20 ft">20 FT</option>
+                      <option value="40 ft">40 FT</option>
+                      <option value="40 ft HC">40 HC</option>
+                    </select>
+                    <select
+                      className="form-select"
+                      value={formData.container_type}
+                      onChange={e => setFormData({ ...formData, container_type: e.target.value })}
+                    >
+                      <option value="Dry">Dry</option>
+                      <option value="Reefer">Reefer</option>
+                      <option value="Open Top">Open Top</option>
+                      <option value="Flat Rack">Flat Rack</option>
+                    </select>
+                  </div>
                 </div>
 
-                <div className="form-field-group">
-                  <label className="form-label">No. Of Pallets</label>
-                  <input
-                    type="number"
-                    className="form-input font-mono"
-                    value={formData.pallets_count}
-                    onChange={e => setFormData({ ...formData, pallets_count: e.target.value })}
-                    placeholder="24"
-                    min="0"
-                  />
-                </div>
-
-                <div className="form-field-group">
-                  <label className="form-label">Actual Wt. (MT)</label>
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Payload Cap. (MT)</label>
                   <input
                     type="number"
                     step="0.01"
+                    min="0"
                     className="form-input font-mono font-bold"
-                    value={formData.actual_weight}
-                    onChange={e => setFormData({ ...formData, actual_weight: e.target.value })}
-                    placeholder="21.50"
+                    value={formData.payload_capacity}
+                    onChange={e => setFormData({ ...formData, payload_capacity: e.target.value })}
+                    placeholder="28.20"
+                    title="Maximum cargo payload capacity of container"
                   />
                 </div>
 
-                <div className="form-field-group">
-                  <label className="form-label">Charg Wt (MT)</label>
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Tare Weight (MT)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    className="form-input font-mono font-bold"
+                    value={formData.tare_weight}
+                    onChange={e => setFormData({ ...formData, tare_weight: e.target.value })}
+                    placeholder="2.30"
+                    title="Empty container tare weight"
+                  />
+                </div>
+
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Pallets &amp; Actual Wt (MT)</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '6px' }}>
+                    <input
+                      type="number"
+                      className="form-input font-mono"
+                      value={formData.pallets_count}
+                      onChange={e => setFormData({ ...formData, pallets_count: e.target.value })}
+                      placeholder="Pallets"
+                      min="0"
+                      title="No. of Pallets"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      className="form-input font-mono font-bold"
+                      value={formData.actual_weight}
+                      onChange={e => setFormData({ ...formData, actual_weight: e.target.value })}
+                      placeholder="Act Wt"
+                      title="Actual Cargo Weight (MT)"
+                    />
+                  </div>
+                </div>
+
+                <div className="form-field-group" style={{ minWidth: 0 }}>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Chargeable Wt (MT)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -1232,15 +1836,49 @@ export const CreateLRModal = ({
                     placeholder="22.00"
                   />
                 </div>
+              </div>
 
-                <div className="form-field-group">
-                  <label className="form-label">BE / Inv No</label>
+              <div className="console-grid-8 mt-1">
+                <div className="form-field-group span-2">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <label className="form-label mb-0">
+                      {formData.operation_type === 'Import' ? 'BE No (Bill of Entry)' : 'SB No (Shipping Bill)'}
+                    </label>
+                    <span
+                      className="font-mono"
+                      style={{
+                        fontSize: '0.60rem',
+                        fontWeight: 800,
+                        padding: '1px 5px',
+                        borderRadius: '4px',
+                        background: formData.operation_type === 'Import' ? '#DBEAFE' : '#FEF3C7',
+                        color: formData.operation_type === 'Import' ? '#1D4ED8' : '#B45309',
+                      }}
+                    >
+                      {formData.operation_type === 'Import' ? 'BE' : 'SB'}
+                    </span>
+                  </div>
                   <input
                     type="text"
                     className="form-input font-mono"
-                    value={formData.be_invoice_no}
-                    onChange={e => setFormData({ ...formData, be_invoice_no: e.target.value.toUpperCase() })}
-                    placeholder="BE/9912401"
+                    value={formData.commercial_doc_no || formData.be_invoice_no}
+                    onChange={e => {
+                      const val = e.target.value.toUpperCase();
+                      setFormData({ ...formData, commercial_doc_no: val, be_invoice_no: val });
+                    }}
+                    placeholder={formData.operation_type === 'Import' ? 'BE/9912401' : 'SB/8821045'}
+                  />
+                </div>
+
+                <div className="form-field-group">
+                  <label className="form-label">
+                    {formData.operation_type === 'Import' ? 'BE Date' : 'SB Date'}
+                  </label>
+                  <input
+                    type="date"
+                    className="form-input font-mono"
+                    value={formData.commercial_doc_date}
+                    onChange={e => setFormData({ ...formData, commercial_doc_date: e.target.value })}
                   />
                 </div>
 

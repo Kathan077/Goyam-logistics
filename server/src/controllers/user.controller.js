@@ -95,7 +95,9 @@ export const userController = {
       const finalPermissions = {
         modules: {
           dashboard: permissions?.modules?.dashboard ?? true,
+          inquiries: permissions?.modules?.inquiries ?? true,
           bookings: permissions?.modules?.bookings ?? true,
+          purchasing: permissions?.modules?.purchasing ?? true,
           container_register: permissions?.modules?.container_register ?? true,
           customers: permissions?.modules?.customers ?? true,
           vehicles: permissions?.modules?.vehicles ?? true,

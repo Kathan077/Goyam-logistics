@@ -29,6 +29,8 @@ import bookingService from '../../services/booking.service';
 import customerService from '../../services/customer.service';
 import { useAuth } from '../../context/AuthContext';
 import CustomerFormModal from '../masters/CustomerFormModal';
+import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
+import { validateContainerFormat } from '../../utils/containerValidator';
 import './booking.css';
 
 export const CreateBookingModal = ({
@@ -54,27 +56,24 @@ export const CreateBookingModal = ({
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
 
   // Default financial year (e.g. 26-27)
-  const defaultFinYear = useMemo(() => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
-    const startYr = month >= 4 ? year : year - 1;
-    const endYr = startYr + 1;
-    return `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
-  }, []);
+  const defaultFinYear = useMemo(() => getCurrentFinancialYear(), []);
 
   // Form State — Pure Booking Fields
   const [formData, setFormData] = useState({
     financial_year: defaultFinYear,
     entry_no: '',
     book_type: 'Container Export',
+    operation_type: 'Export',
+    commercial_doc_type: 'SB',
     booking_no: '',
     booking_date: new Date().toISOString().split('T')[0],
+    booking_validation_date: '',
     mail_received_datetime: new Date().toISOString().slice(0, 16),
 
     // Shipping Line & Vessel
     shipping_line: '',
     shipping_line_booking_ref_no: '',
+    shipping_line_seal_no: '',
     vessel_name: '',
     voyage_no: '',
     cutoff_datetime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
@@ -93,18 +92,25 @@ export const CreateBookingModal = ({
     commodity: '',
     particulars: '',
     be_invoice_no: '',
+    commercial_doc_no: '',
+    commercial_doc_date: '',
     declared_value: '',
     estimated_weight_per_container: '',
     pickup_location: 'Mundra Port CFS',
     loading_location: 'Sanand Industrial GIDC',
     destination: 'Mundra Terminal 2',
 
-    // Container Lines
+    // Container Lines & Allocation Specs
     total_order_qty: 1,
+    container_allocation_status: 'Pending',
+    container_no: '',
+    container_category: 'IMP',
+    payload_capacity: '',
+    tare_weight: '',
     container_size: '20 ft',
     container_type: 'Dry',
     container_lines: [
-      { container_size: '20 ft', container_type: 'Dry', quantity: 1 }
+      { container_size: '20 ft', container_type: 'Dry', container_category: 'IMP', payload_capacity: '', tare_weight: '', quantity: 1 }
     ],
 
     // Lifecycle & Governance
@@ -163,15 +169,20 @@ export const CreateBookingModal = ({
     if (!isOpen) return;
     if (editingBooking) {
       const b = editingBooking;
+      const inferredOpType = b.operation_type || (String(b.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export');
       setFormData({
         financial_year: b.financial_year || defaultFinYear,
         entry_no: b.entry_no || '',
         book_type: b.book_type || 'Container Export',
+        operation_type: inferredOpType,
+        commercial_doc_type: inferredOpType === 'Import' ? 'BE' : 'SB',
         booking_no: b.booking_no || '',
         booking_date: b.booking_date ? new Date(b.booking_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+        booking_validation_date: b.booking_validation_date ? new Date(b.booking_validation_date).toISOString().split('T')[0] : '',
         mail_received_datetime: b.mail_received_datetime ? new Date(b.mail_received_datetime).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16),
         shipping_line: b.shipping_line?._id || b.shipping_line || '',
         shipping_line_booking_ref_no: b.shipping_line_booking_ref_no || '',
+        shipping_line_seal_no: b.shipping_line_seal_no || b.seal_no || '',
         vessel_name: b.vessel_name || '',
         voyage_no: b.voyage_no || '',
         cutoff_datetime: b.cutoff_datetime ? new Date(b.cutoff_datetime).toISOString().slice(0, 16) : '',
@@ -185,22 +196,32 @@ export const CreateBookingModal = ({
         company_account: b.company_account || 'Main Operating A/c',
         commodity: b.commodity || b.particulars || '',
         particulars: b.particulars || b.commodity || '',
-        be_invoice_no: b.be_invoice_no || '',
+        be_invoice_no: b.commercial_doc_no || b.be_invoice_no || '',
+        commercial_doc_no: b.commercial_doc_no || b.be_invoice_no || '',
+        commercial_doc_date: b.commercial_doc_date ? new Date(b.commercial_doc_date).toISOString().split('T')[0] : '',
         declared_value: b.declared_value || '',
         estimated_weight_per_container: b.estimated_weight_per_container || '',
         pickup_location: b.pickup_location || 'Mundra Port CFS',
         loading_location: b.loading_location || 'Sanand Industrial GIDC',
         destination: b.destination || 'Mundra Terminal 2',
         total_order_qty: b.container_lines?.reduce((s, l) => s + (Number(l.quantity) || 0), 0) || 1,
+        container_allocation_status: b.container_no ? 'Allocated' : (b.container_allocation_status || 'Pending'),
+        container_no: b.container_no || '',
+        container_category: b.container_category || (String(b.container_status || '').toLowerCase() === 'empty' ? 'EX' : 'IMP'),
+        payload_capacity: b.payload_capacity !== undefined && b.payload_capacity !== null ? String(b.payload_capacity) : '',
+        tare_weight: b.tare_weight !== undefined && b.tare_weight !== null ? String(b.tare_weight) : '',
         container_size: b.container_size || '20 ft',
         container_type: b.container_type || 'Dry',
         container_lines: Array.isArray(b.container_lines) && b.container_lines.length > 0
           ? b.container_lines.map(l => ({
               container_size: l.container_size || '20 ft',
               container_type: l.container_type || 'Dry',
+              container_category: l.container_category || 'IMP',
+              payload_capacity: l.payload_capacity || '',
+              tare_weight: l.tare_weight || '',
               quantity: l.quantity || 1
             }))
-          : [{ container_size: '20 ft', container_type: 'Dry', quantity: 1 }],
+          : [{ container_size: '20 ft', container_type: 'Dry', container_category: 'IMP', payload_capacity: '', tare_weight: '', quantity: 1 }],
         status: b.status || 'Draft',
         remarks: b.remarks || ''
       });
@@ -209,11 +230,15 @@ export const CreateBookingModal = ({
         financial_year: defaultFinYear,
         entry_no: '',
         book_type: 'Container Export',
+        operation_type: 'Export',
+        commercial_doc_type: 'SB',
         booking_no: '',
         booking_date: new Date().toISOString().split('T')[0],
+        booking_validation_date: '',
         mail_received_datetime: new Date().toISOString().slice(0, 16),
         shipping_line: '',
         shipping_line_booking_ref_no: '',
+        shipping_line_seal_no: '',
         vessel_name: '',
         voyage_no: '',
         cutoff_datetime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
@@ -228,16 +253,23 @@ export const CreateBookingModal = ({
         commodity: '',
         particulars: '',
         be_invoice_no: '',
+        commercial_doc_no: '',
+        commercial_doc_date: '',
         declared_value: '',
         estimated_weight_per_container: '',
         pickup_location: 'Mundra Port CFS',
         loading_location: 'Sanand Industrial GIDC',
         destination: 'Mundra Terminal 2',
         total_order_qty: 1,
+        container_allocation_status: 'Pending',
+        container_no: '',
+        container_category: 'IMP',
+        payload_capacity: '',
+        tare_weight: '',
         container_size: '20 ft',
         container_type: 'Dry',
         container_lines: [
-          { container_size: '20 ft', container_type: 'Dry', quantity: 1 }
+          { container_size: '20 ft', container_type: 'Dry', container_category: 'IMP', payload_capacity: '', tare_weight: '', quantity: 1 }
         ],
         status: 'Draft',
         remarks: ''
@@ -267,7 +299,7 @@ export const CreateBookingModal = ({
       ...prev,
       container_lines: [
         ...prev.container_lines,
-        { container_size: '20 ft', container_type: 'Dry', quantity: 1 }
+        { container_size: '20 ft', container_type: 'Dry', container_category: prev.container_category || 'IMP', payload_capacity: '', tare_weight: '', quantity: 1 }
       ]
     }));
   };
@@ -335,11 +367,38 @@ export const CreateBookingModal = ({
       return;
     }
 
+    const cleanContNo = (formData.container_no || '').trim().toUpperCase();
+    if (cleanContNo) {
+      const cCheck = validateContainerFormat(cleanContNo);
+      if (!cCheck.isValid) {
+        setError(`Invalid Container Number: ${cCheck.error}`);
+        return;
+      }
+    } else if (formData.container_allocation_status === 'Allocated') {
+      setError('Container number is required when Allocation Status is Allocated (or select Pending).');
+      return;
+    }
+
     try {
       setLoading(true);
 
+      const line0 = formData.container_lines?.[0] || {};
       const payload = {
         ...formData,
+        container_no: cleanContNo,
+        container_allocation_status: cleanContNo ? 'Allocated' : (formData.container_allocation_status || 'Pending'),
+        container_category: formData.container_category || line0.container_category || 'IMP',
+        container_status: (formData.container_category || line0.container_category) === 'EX' ? 'Empty' : 'Loaded',
+        payload_capacity: parseFloat(formData.payload_capacity || line0.payload_capacity) || 0,
+        tare_weight: parseFloat(formData.tare_weight || line0.tare_weight) || 0,
+        operation_type: formData.operation_type || 'Export',
+        commercial_doc_type: formData.operation_type === 'Import' ? 'BE' : 'SB',
+        commercial_doc_no: (formData.commercial_doc_no || formData.be_invoice_no || '').trim().toUpperCase(),
+        be_invoice_no: (formData.commercial_doc_no || formData.be_invoice_no || '').trim().toUpperCase(),
+        commercial_doc_date: formData.commercial_doc_date || null,
+        booking_validation_date: formData.booking_validation_date || null,
+        shipping_line_seal_no: (formData.shipping_line_seal_no || '').trim().toUpperCase(),
+        seal_no: (formData.shipping_line_seal_no || '').trim().toUpperCase(),
         particulars: formData.particulars || formData.commodity || '',
         commodity: formData.commodity || formData.particulars || 'General Cargo',
         billing_party_name: formData.billing_party_name || formData.consignor || '',
@@ -350,9 +409,12 @@ export const CreateBookingModal = ({
           ? formData.container_lines.map(l => ({
               container_size: l.container_size || '20 ft',
               container_type: l.container_type || 'Dry',
+              container_category: l.container_category || formData.container_category || 'IMP',
+              payload_capacity: parseFloat(l.payload_capacity) || 0,
+              tare_weight: parseFloat(l.tare_weight) || 0,
               quantity: parseInt(l.quantity, 10) || 1
             }))
-          : [{ container_size: '20 ft', container_type: 'Dry', quantity: 1 }],
+          : [{ container_size: '20 ft', container_type: 'Dry', container_category: 'IMP', payload_capacity: 0, tare_weight: 0, quantity: 1 }],
         ...(activeCompany?._id ? { company: activeCompany._id } : {})
       };
 
@@ -496,14 +558,16 @@ export const CreateBookingModal = ({
 
                 <div className="console-grid-6">
                   <div className="pro-field-group">
-                    <label className="pro-label">Fin. Year</label>
-                    <input
-                      type="text"
-                      className="pro-input font-mono font-bold"
+                    <label className="pro-label">Fin. Year (Manual / Advance)</label>
+                    <select
+                      className="pro-select font-mono font-bold"
                       value={formData.financial_year}
                       onChange={e => setFormData({ ...formData, financial_year: e.target.value })}
-                      placeholder="26-27"
-                    />
+                    >
+                      {getFinancialYearOptions(formData.financial_year).map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="pro-field-group">
@@ -511,7 +575,16 @@ export const CreateBookingModal = ({
                     <select
                       className="pro-select font-bold"
                       value={formData.book_type}
-                      onChange={e => setFormData({ ...formData, book_type: e.target.value })}
+                      onChange={e => {
+                        const val = e.target.value;
+                        const nextOp = val.toLowerCase().includes('import') ? 'Import' : val.toLowerCase().includes('export') ? 'Export' : formData.operation_type;
+                        setFormData({
+                          ...formData,
+                          book_type: val,
+                          operation_type: nextOp,
+                          commercial_doc_type: nextOp === 'Import' ? 'BE' : 'SB',
+                        });
+                      }}
                     >
                       <option value="Container Export">Container Export</option>
                       <option value="Container Import">Container Import</option>
@@ -521,13 +594,43 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
+                    <label className="pro-label">Operation Type (BE/SB)</label>
+                    <select
+                      className="pro-select font-bold"
+                      value={formData.operation_type}
+                      onChange={e => {
+                        const op = e.target.value;
+                        setFormData({
+                          ...formData,
+                          operation_type: op,
+                          commercial_doc_type: op === 'Import' ? 'BE' : 'SB',
+                        });
+                      }}
+                    >
+                      <option value="Export">Export (SB - Shipping Bill)</option>
+                      <option value="Import">Import (BE - Bill of Entry)</option>
+                    </select>
+                  </div>
+
+                  <div className="pro-field-group">
+                    <label className="pro-label">Booking Validation Date</label>
+                    <input
+                      type="date"
+                      className="pro-input font-bold"
+                      value={formData.booking_validation_date}
+                      onChange={e => setFormData({ ...formData, booking_validation_date: e.target.value })}
+                      title="Date until which this booking remains valid"
+                    />
+                  </div>
+
+                  <div className="pro-field-group">
                     <label className="pro-label">Entry No</label>
                     <input
                       type="text"
                       className="pro-input font-mono"
                       value={formData.entry_no}
                       onChange={e => setFormData({ ...formData, entry_no: e.target.value })}
-                      placeholder="B/26-27/01562"
+                      placeholder={`B/${formData.financial_year || defaultFinYear}/01562`}
                     />
                   </div>
 
@@ -542,7 +645,7 @@ export const CreateBookingModal = ({
                     />
                   </div>
 
-                  <div className="pro-field-group span-2">
+                  <div className="pro-field-group">
                     <label className="pro-label">Mail Received Date &amp; Time</label>
                     <input
                       type="datetime-local"
@@ -666,6 +769,17 @@ export const CreateBookingModal = ({
                       />
                     </div>
                   </div>
+
+                  <div className="pro-field-group mt-1">
+                    <label className="pro-label">Shipping Line Seal Number</label>
+                    <input
+                      type="text"
+                      className="pro-input font-mono font-bold text-uppercase"
+                      value={formData.shipping_line_seal_no}
+                      onChange={e => setFormData({ ...formData, shipping_line_seal_no: e.target.value.toUpperCase() })}
+                      placeholder="e.g. SL-990142 (Provided by Shipping Line)"
+                    />
+                  </div>
                 </div>
 
                 {/* Right Column: Commercial Parties & Invoicing */}
@@ -756,15 +870,47 @@ export const CreateBookingModal = ({
                     </div>
                   </div>
 
-                  <div className="console-grid-2 mt-1">
+                  <div className="console-grid-3 mt-1">
                     <div className="pro-field-group">
-                      <label className="pro-label">BE / Invoice No</label>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
+                        <label className="pro-label mb-0">
+                          {formData.operation_type === 'Import' ? 'BE No (Bill of Entry)' : 'SB No (Shipping Bill)'}
+                        </label>
+                        <span
+                          className="font-mono"
+                          style={{
+                            fontSize: '0.62rem',
+                            fontWeight: 800,
+                            padding: '1px 6px',
+                            borderRadius: '4px',
+                            background: formData.operation_type === 'Import' ? '#DBEAFE' : '#FEF3C7',
+                            color: formData.operation_type === 'Import' ? '#1D4ED8' : '#B45309',
+                          }}
+                        >
+                          {formData.operation_type === 'Import' ? 'IMP • BE' : 'EXP • SB'}
+                        </span>
+                      </div>
                       <input
                         type="text"
                         className="pro-input font-mono"
-                        value={formData.be_invoice_no}
-                        onChange={e => setFormData({ ...formData, be_invoice_no: e.target.value.toUpperCase() })}
-                        placeholder="BE/9912401"
+                        value={formData.commercial_doc_no || formData.be_invoice_no}
+                        onChange={e => {
+                          const val = e.target.value.toUpperCase();
+                          setFormData({ ...formData, commercial_doc_no: val, be_invoice_no: val });
+                        }}
+                        placeholder={formData.operation_type === 'Import' ? 'BE/9912401' : 'SB/8821045'}
+                      />
+                    </div>
+
+                    <div className="pro-field-group">
+                      <label className="pro-label">
+                        {formData.operation_type === 'Import' ? 'BE Date' : 'SB Date'}
+                      </label>
+                      <input
+                        type="date"
+                        className="pro-input font-mono"
+                        value={formData.commercial_doc_date}
+                        onChange={e => setFormData({ ...formData, commercial_doc_date: e.target.value })}
                       />
                     </div>
 
@@ -895,10 +1041,13 @@ export const CreateBookingModal = ({
                     <table className="pro-containers-table">
                       <thead>
                         <tr>
-                          <th style={{ width: '36%' }}>Size</th>
-                          <th style={{ width: '36%' }}>Type</th>
-                          <th style={{ width: '18%' }} className="text-center">Qty</th>
-                          <th style={{ width: '10%' }} className="text-center">Del</th>
+                          <th style={{ width: '21%' }}>Size</th>
+                          <th style={{ width: '19%' }}>Type</th>
+                          <th style={{ width: '18%' }}>Cat (EX/IMP)</th>
+                          <th style={{ width: '14%' }}>Payload(T)</th>
+                          <th style={{ width: '13%' }}>Tare(T)</th>
+                          <th style={{ width: '9%' }} className="text-center">Qty</th>
+                          <th style={{ width: '6%' }} className="text-center">Del</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -910,9 +1059,9 @@ export const CreateBookingModal = ({
                                 value={line.container_size}
                                 onChange={e => handleLineChange(idx, 'container_size', e.target.value)}
                               >
-                                <option value="20 ft">20 FT Standard</option>
-                                <option value="40 ft">40 FT Standard</option>
-                                <option value="40 ft HC">40 FT High Cube</option>
+                                <option value="20 ft">20 FT Std</option>
+                                <option value="40 ft">40 FT Std</option>
+                                <option value="40 ft HC">40 FT HC</option>
                               </select>
                             </td>
                             <td>
@@ -926,6 +1075,41 @@ export const CreateBookingModal = ({
                                 <option value="Open Top">Open Top</option>
                                 <option value="Flat Rack">Flat Rack</option>
                               </select>
+                            </td>
+                            <td>
+                              <select
+                                className="table-input font-bold"
+                                value={line.container_category || 'IMP'}
+                                onChange={e => handleLineChange(idx, 'container_category', e.target.value)}
+                                title="EX = Empty Container | IMP = Loaded Container"
+                              >
+                                <option value="IMP">IMP (Load)</option>
+                                <option value="EX">EX (Empty)</option>
+                              </select>
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                className="table-input font-mono text-center"
+                                value={line.payload_capacity ?? ''}
+                                onChange={e => handleLineChange(idx, 'payload_capacity', e.target.value)}
+                                placeholder="28"
+                                title="Payload Capacity (MT)"
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                className="table-input font-mono text-center"
+                                value={line.tare_weight ?? ''}
+                                onChange={e => handleLineChange(idx, 'tare_weight', e.target.value)}
+                                placeholder="2.3"
+                                title="Empty Tare Weight (MT)"
+                              />
                             </td>
                             <td>
                               <input
@@ -953,6 +1137,119 @@ export const CreateBookingModal = ({
                         ))}
                       </tbody>
                     </table>
+                  </div>
+
+                  {/* Container Allocation & Master Weight Snapshot — Pro 2-Row Balanced Layout */}
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px'
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(115px, 1fr) minmax(150px, 1.35fr) minmax(125px, 1.05fr)',
+                        gap: '10px',
+                        alignItems: 'end'
+                      }}
+                    >
+                      <div className="pro-field-group" style={{ minWidth: 0 }}>
+                        <label className="pro-label" style={{ whiteSpace: 'nowrap' }}>Alloc. Status</label>
+                        <select
+                          className="pro-select font-bold"
+                          style={{ width: '100%', height: '36px' }}
+                          value={formData.container_allocation_status}
+                          onChange={e => setFormData({ ...formData, container_allocation_status: e.target.value })}
+                        >
+                          <option value="Pending">⏳ Pending</option>
+                          <option value="Allocated">✓ Allocated</option>
+                        </select>
+                      </div>
+
+                      <div className="pro-field-group" style={{ minWidth: 0 }}>
+                        <label className="pro-label" style={{ whiteSpace: 'nowrap', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>Container No {formData.container_allocation_status === 'Pending' ? '' : '*'}</span>
+                          {formData.container_allocation_status === 'Pending' && (
+                            <span style={{ fontSize: '0.62rem', color: '#D97706', fontWeight: 700, textTransform: 'none' }}>Optional</span>
+                          )}
+                        </label>
+                        <input
+                          type="text"
+                          className="pro-input font-mono font-bold text-uppercase"
+                          style={{ width: '100%', height: '36px', boxSizing: 'border-box' }}
+                          value={formData.container_no}
+                          onChange={e => {
+                            const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+                            setFormData({
+                              ...formData,
+                              container_no: v,
+                              container_allocation_status: v.length > 0 ? 'Allocated' : 'Pending',
+                            });
+                          }}
+                          maxLength={11}
+                          placeholder={formData.container_allocation_status === 'Pending' ? 'Awaited (Pending)' : 'ABCD1234567'}
+                        />
+                      </div>
+
+                      <div className="pro-field-group" style={{ minWidth: 0 }}>
+                        <label className="pro-label" style={{ whiteSpace: 'nowrap' }}>Category (EX/IMP)</label>
+                        <select
+                          className="pro-select font-bold"
+                          style={{ width: '100%', height: '36px' }}
+                          value={formData.container_category}
+                          onChange={e => setFormData({ ...formData, container_category: e.target.value })}
+                        >
+                          <option value="IMP">IMP (Loaded)</option>
+                          <option value="EX">EX (Empty)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1fr 1fr',
+                        gap: '10px',
+                        alignItems: 'end'
+                      }}
+                    >
+                      <div className="pro-field-group" style={{ minWidth: 0 }}>
+                        <label className="pro-label" style={{ whiteSpace: 'nowrap' }}>Payload Cap. (MT)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          className="pro-input font-mono"
+                          style={{ width: '100%', height: '36px', boxSizing: 'border-box' }}
+                          value={formData.payload_capacity}
+                          onChange={e => setFormData({ ...formData, payload_capacity: e.target.value })}
+                          placeholder="e.g. 28.20 MT"
+                          title="Max Payload Capacity (MT)"
+                        />
+                      </div>
+
+                      <div className="pro-field-group" style={{ minWidth: 0 }}>
+                        <label className="pro-label" style={{ whiteSpace: 'nowrap' }}>Tare Weight (MT)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          className="pro-input font-mono"
+                          style={{ width: '100%', height: '36px', boxSizing: 'border-box' }}
+                          value={formData.tare_weight}
+                          onChange={e => setFormData({ ...formData, tare_weight: e.target.value })}
+                          placeholder="e.g. 2.30 MT"
+                          title="Empty Container Tare Weight (MT)"
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="pro-containers-summary-bar">

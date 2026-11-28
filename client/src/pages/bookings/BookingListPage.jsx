@@ -43,6 +43,7 @@ import CreateBookingModal from './CreateBookingModal';
 import PendingContainersModal from './PendingContainersModal';
 import CreateLRModal from '../lrs/CreateLRModal';
 import { TransportSlipModal } from './BookingInspectModal';
+import { getFinancialYearOptions } from '../../utils/financialYear';
 import './booking.css';
 
 export const BookingListPage = () => {
@@ -58,6 +59,11 @@ export const BookingListPage = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [selectedFinYear, setSelectedFinYear] = useState('ALL');
+  const [selectedOpType, setSelectedOpType] = useState('ALL');
+  const [selectedValidity, setSelectedValidity] = useState('ALL');
+  const [selectedAllocStatus, setSelectedAllocStatus] = useState('ALL');
+  const [selectedContCategory, setSelectedContCategory] = useState('ALL');
 
   // Pagination State
   const [page, setPage] = useState(1);
@@ -179,6 +185,11 @@ export const BookingListPage = () => {
         page,
         limit,
         status: selectedStatus === 'ALL' ? undefined : selectedStatus,
+        financial_year: selectedFinYear === 'ALL' ? undefined : selectedFinYear,
+        operation_type: selectedOpType === 'ALL' ? undefined : selectedOpType,
+        validity: selectedValidity === 'ALL' ? undefined : selectedValidity,
+        allocation_status: selectedAllocStatus === 'ALL' ? undefined : selectedAllocStatus,
+        container_category: selectedContCategory === 'ALL' ? undefined : selectedContCategory,
         search: debouncedSearch.trim() || undefined,
         company: activeCompany?._id,
       };
@@ -217,7 +228,7 @@ export const BookingListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, selectedStatus, debouncedSearch, activeCompany?._id]);
+  }, [page, limit, selectedStatus, selectedFinYear, selectedOpType, selectedValidity, selectedAllocStatus, selectedContCategory, debouncedSearch, activeCompany?._id]);
 
   const loadStats = useCallback(async () => {
     try {
@@ -446,43 +457,144 @@ export const BookingListPage = () => {
           </div>
         </div>
 
-        {/* ── FILTER & SEARCH TOOLBAR (ZERO LAG DEBOUNCED) ── */}
+        {/* ── FILTER & SEARCH TOOLBAR (PRO 2-ROW SEGMENTED DOCK) ── */}
         <div className="bookings-toolbar-card">
-          <div className="search-input-wrapper">
-            <Search size={17} className="search-icon" />
-            <input
-              type="text"
-              className="bookings-search-input"
-              placeholder="Search by Booking #, Entry #, LR #, Truck #, Container #, Customer, Destination..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-            {searchTerm && (
-              <button
-                type="button"
-                className="btn-clear-search"
-                onClick={() => setSearchTerm('')}
+          <div className="toolbar-top-row">
+            <div className="search-input-wrapper">
+              <Search size={17} className="search-icon" />
+              <input
+                type="text"
+                className="bookings-search-input"
+                placeholder="Search by Booking #, Entry #, LR #, Truck #, Container #, Customer, Destination..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  className="btn-clear-search"
+                  onClick={() => setSearchTerm('')}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            <div className="toolbar-filters-group">
+              <select
+                className="toolbar-select font-mono"
+                value={selectedFinYear}
+                onChange={(e) => {
+                  setSelectedFinYear(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Financial Year"
               >
-                Clear
-              </button>
-            )}
+                <option value="ALL">All Fin. Years</option>
+                {getFinancialYearOptions(selectedFinYear === 'ALL' ? '' : selectedFinYear).map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+
+              <select
+                className="toolbar-select"
+                value={selectedOpType}
+                onChange={(e) => {
+                  setSelectedOpType(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Import (BE) or Export (SB)"
+              >
+                <option value="ALL">All Ops (BE/SB)</option>
+                <option value="Export">Export (SB)</option>
+                <option value="Import">Import (BE)</option>
+              </select>
+
+              <select
+                className="toolbar-select"
+                value={selectedValidity}
+                onChange={(e) => {
+                  setSelectedValidity(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Booking Validation Date Status"
+              >
+                <option value="ALL">All Validity</option>
+                <option value="valid">✓ Valid Only</option>
+                <option value="expired">⚠ Expired Only</option>
+              </select>
+
+              <select
+                className="toolbar-select"
+                value={selectedAllocStatus}
+                onChange={(e) => {
+                  setSelectedAllocStatus(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Container Allocation Status"
+              >
+                <option value="ALL">All Alloc.</option>
+                <option value="Pending">⏳ Pending Cont.</option>
+                <option value="Allocated">✓ Allocated</option>
+              </select>
+
+              <select
+                className="toolbar-select"
+                value={selectedContCategory}
+                onChange={(e) => {
+                  setSelectedContCategory(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Container Category (EX Empty / IMP Loaded)"
+              >
+                <option value="ALL">All EX / IMP</option>
+                <option value="IMP">IMP (Loaded)</option>
+                <option value="EX">EX (Empty)</option>
+              </select>
+            </div>
           </div>
 
-          {/* Status Filter Pills */}
-          <div className="status-filter-pills">
-            {statusFilters.map((sf) => (
+          <div className="toolbar-bottom-row">
+            <div className="status-filter-pills">
+              {statusFilters.map((sf) => (
+                <button
+                  key={sf.value}
+                  type="button"
+                  className={`filter-pill-btn ${selectedStatus === sf.value ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedStatus(sf.value);
+                    setPage(1);
+                  }}
+                >
+                  {sf.label}
+                </button>
+              ))}
+            </div>
+
+            {(selectedStatus !== 'ALL' ||
+              selectedFinYear !== 'ALL' ||
+              selectedOpType !== 'ALL' ||
+              selectedValidity !== 'ALL' ||
+              selectedAllocStatus !== 'ALL' ||
+              selectedContCategory !== 'ALL' ||
+              searchTerm) && (
               <button
-                key={sf.value}
                 type="button"
-                className={`filter-pill-btn ${selectedStatus === sf.value ? 'active' : ''}`}
+                className="btn-reset-filters"
                 onClick={() => {
-                  setSelectedStatus(sf.value);
+                  setSearchTerm('');
+                  setSelectedStatus('ALL');
+                  setSelectedFinYear('ALL');
+                  setSelectedOpType('ALL');
+                  setSelectedValidity('ALL');
+                  setSelectedAllocStatus('ALL');
+                  setSelectedContCategory('ALL');
                   setPage(1);
                 }}
               >
-                {sf.label}
+                <X size={13} /> Reset Filters
               </button>
-            ))}
+            )}
           </div>
         </div>
 
@@ -615,6 +727,14 @@ export const BookingListPage = () => {
                                       {booking.book_type}
                                     </span>
                                   )}
+                                  {booking.operation_type && (
+                                    <span
+                                      className={`pro-tag ${booking.operation_type === 'Import' ? 'tag-blue' : 'tag-amber'}`}
+                                      title={booking.operation_type === 'Import' ? 'Import Operation (BE)' : 'Export Operation (SB)'}
+                                    >
+                                      {booking.operation_type === 'Import' ? 'IMP • BE' : 'EXP • SB'}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -673,13 +793,21 @@ export const BookingListPage = () => {
                                       </span>
                                     </span>
                                   )}
-                                  {Boolean(booking.be_invoice_no) && (
-                                    <span className="pro-tag tag-amber font-mono" title={`Bill of Entry: ${booking.be_invoice_no}`}>
-                                      <span className="pro-tag-text">
-                                        {booking.be_invoice_no.startsWith('BE') ? booking.be_invoice_no : `BE: ${booking.be_invoice_no}`}
+                                  {Boolean(booking.commercial_doc_no || booking.be_invoice_no) && (() => {
+                                    const isImportOp = booking.operation_type === 'Import' || String(booking.book_type || '').toLowerCase().includes('import');
+                                    const docPrefix = isImportOp ? 'BE' : 'SB';
+                                    const docVal = booking.commercial_doc_no || booking.be_invoice_no;
+                                    return (
+                                      <span
+                                        className="pro-tag tag-amber font-mono"
+                                        title={`${isImportOp ? 'Bill of Entry (BE)' : 'Shipping Bill (SB)'}: ${docVal}`}
+                                      >
+                                        <span className="pro-tag-text">
+                                          {docVal.startsWith('BE') || docVal.startsWith('SB') ? docVal : `${docPrefix}: ${docVal}`}
+                                        </span>
                                       </span>
-                                    </span>
-                                  )}
+                                    );
+                                  })()}
                                   {Boolean(Number(booking.declared_value) > 0) && (
                                     <span className="pro-tag tag-emerald font-mono" title="Declared Value">
                                       <span className="pro-tag-text">
@@ -741,6 +869,39 @@ export const BookingListPage = () => {
                                   <div className="pro-cutoff-pill" title={`Cutoff: ${cutoff.date} ${cutoff.time || ''}`}>
                                     <Clock size={11} className="cutoff-icon" />
                                     <span>Cutoff: <strong>{cutoff.date}</strong></span>
+                                  </div>
+                                )}
+                                {booking.booking_validation_date && (() => {
+                                  const valDate = new Date(booking.booking_validation_date);
+                                  const endOfVal = new Date(valDate);
+                                  endOfVal.setHours(23, 59, 59, 999);
+                                  const isExpired = endOfVal.getTime() < Date.now();
+                                  const fmt = valDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+                                  return (
+                                    <div
+                                      className="font-mono"
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        fontSize: '0.67rem',
+                                        fontWeight: 700,
+                                        padding: '2px 7px',
+                                        borderRadius: '5px',
+                                        marginTop: '3px',
+                                        background: isExpired ? '#FEF2F2' : '#ECFDF5',
+                                        color: isExpired ? '#DC2626' : '#059669',
+                                        border: `1px solid ${isExpired ? '#FECACA' : '#A7F3D0'}`,
+                                      }}
+                                      title={`Booking Validation Date: ${fmt} (${isExpired ? 'Expired' : 'Valid'})`}
+                                    >
+                                      <span>{isExpired ? '⚠ Expired:' : '✓ Valid till'} {fmt}</span>
+                                    </div>
+                                  );
+                                })()}
+                                {(booking.shipping_line_seal_no || booking.seal_no) && (
+                                  <div className="pro-tag tag-slate font-mono" style={{ marginTop: '3px', width: 'fit-content' }} title="Shipping Line Seal Number">
+                                    🔒 SL Seal: {booking.shipping_line_seal_no || booking.seal_no}
                                   </div>
                                 )}
                               </div>
@@ -873,6 +1034,25 @@ export const BookingListPage = () => {
                                   {booking.total_packages && (
                                     <span className="pro-tag tag-blue font-mono" title="Total Packages">
                                       {booking.total_packages} Pkgs
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="pro-tag-cluster mt-1 font-mono">
+                                  <span
+                                    className={`pro-tag ${booking.container_no || booking.container_allocation_status === 'Allocated' ? 'tag-emerald' : 'tag-amber'}`}
+                                    title="Container Number Allocation Status"
+                                  >
+                                    {booking.container_no ? `✓ ${booking.container_no}` : '⏳ Alloc: Pending'}
+                                  </span>
+                                  <span
+                                    className={`pro-tag ${(booking.container_category || 'IMP') === 'EX' ? 'tag-slate' : 'tag-blue'}`}
+                                    title={booking.container_category === 'EX' ? 'EX = Empty Container' : 'IMP = Loaded Container'}
+                                  >
+                                    {(booking.container_category || 'IMP') === 'EX' ? 'EX (Empty)' : 'IMP (Loaded)'}
+                                  </span>
+                                  {(Number(booking.payload_capacity) > 0 || Number(booking.tare_weight) > 0) && (
+                                    <span className="pro-tag tag-slate" title="Payload Capacity / Tare Weight">
+                                      {booking.payload_capacity ? `Pay:${booking.payload_capacity}T` : ''}{booking.payload_capacity && booking.tare_weight ? ' • ' : ''}{booking.tare_weight ? `Tare:${booking.tare_weight}T` : ''}
                                     </span>
                                   )}
                                 </div>

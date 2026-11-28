@@ -1,9 +1,15 @@
 import reportService from '../services/report.service.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 
+const getCompanyScope = (req) => {
+  const raw = req.headers['x-company-id'] || req.query.company;
+  return raw && raw !== 'undefined' && raw !== 'null' ? raw : undefined;
+};
+
 export const getBookingRegisterReport = async (req, res, next) => {
   try {
-    const data = await reportService.getBookingRegisterReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getBookingRegisterReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'Booking register report generated successfully');
   } catch (error) {
     next(error);
@@ -12,7 +18,8 @@ export const getBookingRegisterReport = async (req, res, next) => {
 
 export const getLRRegisterReport = async (req, res, next) => {
   try {
-    const data = await reportService.getLRRegisterReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getLRRegisterReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'LR movement register report generated successfully');
   } catch (error) {
     next(error);
@@ -21,7 +28,8 @@ export const getLRRegisterReport = async (req, res, next) => {
 
 export const getVehicleUtilizationReport = async (req, res, next) => {
   try {
-    const data = await reportService.getVehicleUtilizationReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getVehicleUtilizationReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'Vehicle utilization report generated successfully');
   } catch (error) {
     next(error);
@@ -30,7 +38,8 @@ export const getVehicleUtilizationReport = async (req, res, next) => {
 
 export const getDriverPerformanceReport = async (req, res, next) => {
   try {
-    const data = await reportService.getDriverPerformanceReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getDriverPerformanceReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'Driver performance report generated successfully');
   } catch (error) {
     next(error);
@@ -39,7 +48,8 @@ export const getDriverPerformanceReport = async (req, res, next) => {
 
 export const getCustomerRevenueReport = async (req, res, next) => {
   try {
-    const data = await reportService.getCustomerRevenueReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getCustomerRevenueReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'Customer revenue & volume report generated successfully');
   } catch (error) {
     next(error);
@@ -48,7 +58,8 @@ export const getCustomerRevenueReport = async (req, res, next) => {
 
 export const getShippingLineVolumeReport = async (req, res, next) => {
   try {
-    const data = await reportService.getShippingLineVolumeReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getShippingLineVolumeReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'Shipping line container volume report generated successfully');
   } catch (error) {
     next(error);
@@ -57,7 +68,8 @@ export const getShippingLineVolumeReport = async (req, res, next) => {
 
 export const getTripPnLReport = async (req, res, next) => {
   try {
-    const data = await reportService.getTripPnLReport(req.query);
+    const company = getCompanyScope(req);
+    const data = await reportService.getTripPnLReport({ ...req.query, ...(company ? { company } : {}) });
     return ApiResponse.success(res, data, 'Trip P&L report generated successfully');
   } catch (error) {
     next(error);
@@ -67,7 +79,7 @@ export const getTripPnLReport = async (req, res, next) => {
 export const getApproachingCutoffsReport = async (req, res, next) => {
   try {
     const hours = parseInt(req.query.hours, 10) || 48;
-    const data = await reportService.getApproachingCutoffsReport(hours);
+    const data = await reportService.getApproachingCutoffsReport(hours, getCompanyScope(req));
     return ApiResponse.success(res, data, 'Approaching cut-offs report generated successfully');
   } catch (error) {
     next(error);
@@ -76,7 +88,7 @@ export const getApproachingCutoffsReport = async (req, res, next) => {
 
 export const getPendingPODReport = async (req, res, next) => {
   try {
-    const data = await reportService.getPendingPODReport();
+    const data = await reportService.getPendingPODReport(getCompanyScope(req));
     return ApiResponse.success(res, data, 'Pending POD report generated successfully');
   } catch (error) {
     next(error);

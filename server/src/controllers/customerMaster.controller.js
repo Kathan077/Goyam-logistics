@@ -4,6 +4,38 @@ import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 
+/**
+ * Resolve & validate customer referral link within active company
+ */
+const resolveReferredBy = async (referredById, companyId, excludeCustomerId = null) => {
+  if (!referredById || String(referredById).trim() === '' || referredById === 'NONE') {
+    return { referred_by: null, referred_by_name: '' };
+  }
+
+  const cleanId = String(referredById).trim();
+  if (!mongoose.Types.ObjectId.isValid(cleanId)) {
+    throw ApiError.badRequest('Invalid Referred By customer ID.', ERROR_CODES.VALIDATION_ERROR);
+  }
+
+  if (excludeCustomerId && String(cleanId) === String(excludeCustomerId)) {
+    throw ApiError.badRequest('A customer cannot refer themselves.', ERROR_CODES.VALIDATION_ERROR);
+  }
+
+  const refCustomer = await CustomerMaster.findById(cleanId).select('_id name code company').lean();
+  if (!refCustomer) {
+    throw ApiError.badRequest('Referred By customer record not found.', ERROR_CODES.MASTER_NOT_FOUND);
+  }
+
+  if (companyId && refCustomer.company.toString() !== companyId.toString()) {
+    throw ApiError.badRequest('Referred By customer must belong to the same operating company.', ERROR_CODES.VALIDATION_ERROR);
+  }
+
+  return {
+    referred_by: refCustomer._id,
+    referred_by_name: refCustomer.name,
+  };
+};
+
 export const createCustomer = async (req, res, next) => {
   try {
     const rawCompanyId = req.headers['x-company-id'] || req.body.company;
@@ -28,13 +60,19 @@ export const createCustomer = async (req, res, next) => {
       );
     }
 
+    const referralData = await resolveReferredBy(req.body.referred_by, companyId);
+
     const customer = await CustomerMaster.create({
       ...req.body,
       name,
       code,
       company: companyId,
+      referred_by: referralData.referred_by,
+      referred_by_name: referralData.referred_by_name,
     });
-    return ApiResponse.created(res, customer, 'Customer created successfully');
+
+    const populated = await CustomerMaster.findById(customer._id).populate('referred_by', 'name code city phone');
+    return ApiResponse.created(res, populated, 'Customer created successfully');
   } catch (error) {
     next(error);
   }
@@ -83,7 +121,7 @@ export const getCustomerStats = async (req, res, next) => {
 export const getCustomers = async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 12));
+    const limit = Math.max(1, Math.min(500, parseInt(req.query.limit, 10) || 12));
     const skip = (page - 1) * limit;
 
     const match = {};
@@ -166,13 +204,31 @@ export const getCustomers = async (req, res, next) => {
           },
         },
         {
+          $lookup: {
+            from: 'customermasters',
+            localField: 'referred_by',
+            foreignField: '_id',
+            pipeline: [{ $project: { _id: 1, name: 1, code: 1, city: 1 } }],
+            as: 'referred_by_doc',
+          },
+        },
+        {
           $addFields: {
             bookingCount: { $size: '$bookings' },
+            referred_by_obj: { $arrayElemAt: ['$referred_by_doc', 0] },
+          },
+        },
+        {
+          $addFields: {
+            referred_by_name: {
+              $ifNull: ['$referred_by_obj.name', { $ifNull: ['$referred_by_name', ''] }],
+            },
           },
         },
         {
           $project: {
             bookings: 0,
+            referred_by_doc: 0,
             __v: 0,
           },
         },
@@ -193,7 +249,10 @@ export const getCustomers = async (req, res, next) => {
 
 export const getCustomerById = async (req, res, next) => {
   try {
-    const customer = await CustomerMaster.findById(req.params.id);
+    const customer = await CustomerMaster.findById(req.params.id).populate(
+      'referred_by',
+      'name code city phone'
+    );
     if (!customer) {
       throw ApiError.notFound('Customer not found.', ERROR_CODES.MASTER_NOT_FOUND);
     }
@@ -242,6 +301,12 @@ export const updateCustomer = async (req, res, next) => {
     // Prevent tampering with company assignment
     delete req.body.company;
 
+    if (Object.prototype.hasOwnProperty.call(req.body, 'referred_by')) {
+      const referralData = await resolveReferredBy(req.body.referred_by, customer.company, req.params.id);
+      req.body.referred_by = referralData.referred_by;
+      req.body.referred_by_name = referralData.referred_by_name;
+    }
+
     if (req.body.name || req.body.code) {
       const companyId = customer.company;
       const orConditions = [];
@@ -269,7 +334,7 @@ export const updateCustomer = async (req, res, next) => {
     const updatedCustomer = await CustomerMaster.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
       runValidators: true,
-    });
+    }).populate('referred_by', 'name code city phone');
     return ApiResponse.success(res, updatedCustomer, 'Customer updated successfully');
   } catch (error) {
     next(error);

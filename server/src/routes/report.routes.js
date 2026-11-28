@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import reportController from '../controllers/report.controller.js';
 import { authenticate } from '../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../middlewares/roleCheck.middleware.js';
+import { authorizeRoles, authorizeModule } from '../middlewares/roleCheck.middleware.js';
 import { USER_ROLES } from '../constants/roles.js';
 
 const router = Router();
 
-// Protect all reports with authentication
+// Protect all reports with authentication & reports module permission
 router.use(authenticate);
+router.use(authorizeModule('reports'));
 
 // Operational & Volume Reports
 router.get('/bookings', reportController.getBookingRegisterReport);

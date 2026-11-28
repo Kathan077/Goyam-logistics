@@ -68,6 +68,13 @@ export const lrService = {
   async adminUnlock(id) {
     return api.post(`/lrs/${id}/unlock`);
   },
+
+  /**
+   * Calculate Google Maps / Corridor multi-segment distance, shortest route & tolls
+   */
+  async calculateRoute(payload) {
+    return api.post('/routes/calculate', payload);
+  },
 };
 
 export default lrService;

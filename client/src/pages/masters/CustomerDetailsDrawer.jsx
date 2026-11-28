@@ -177,6 +177,20 @@ export const CustomerDetailsDrawer = ({
                       <span className="drawer-info-val-muted">—</span>
                     )}
                   </div>
+                  <div className="drawer-info-cell span-full">
+                    <span className="drawer-info-label">Referred By / Customer Reference</span>
+                    {customer.referred_by?.name || customer.referred_by_name ? (
+                      <div className="drawer-hub-badge" style={{ display: 'inline-flex', width: 'fit-content' }}>
+                        <User size={11} color="#EA580C" strokeWidth={2.4} />
+                        <span>
+                          {customer.referred_by?.name || customer.referred_by_name}
+                          {customer.referred_by?.code ? ` (${customer.referred_by.code})` : ''}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="drawer-info-val-muted">Direct Account (No Reference)</span>
+                    )}
+                  </div>
                 </div>
 
                 {customer.remarks && (

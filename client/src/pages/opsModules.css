@@ -1,0 +1,294 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   SHARED ENTERPRISE PRO CSS FOR INQUIRIES & PURCHASING MODULES
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Toolbar & Controls inside bookings-toolbar-card */
+.ops-filter-select {
+  height: 38px;
+  padding: 0 30px 0 12px;
+  border-radius: 10px;
+  border: 1.5px solid #CBD5E1;
+  background-color: #FFFFFF;
+  color: #0F172A;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  flex: 0 0 auto;
+}
+
+.ops-filter-select:hover {
+  border-color: #94A3B8;
+}
+
+.ops-filter-select:focus {
+  border-color: #EA580C;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.12);
+}
+
+/* Status Badge Pill */
+.ops-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: #F1F5F9;
+  color: #334155;
+  border: 1px solid #E2E8F0;
+  white-space: nowrap;
+}
+
+.ops-status-pill.is-blue   { background: #EFF6FF; color: #1D4ED8; border-color: #BFDBFE; }
+.ops-status-pill.is-amber  { background: #FFFBEB; color: #B45309; border-color: #FDE68A; }
+.ops-status-pill.is-green  { background: #ECFDF5; color: #047857; border-color: #A7F3D0; }
+.ops-status-pill.is-purple { background: #F5F3FF; color: #6D28D9; border-color: #DDD6FE; }
+.ops-status-pill.is-red    { background: #FEF2F2; color: #B91C1C; border-color: #FECACA; }
+
+/* Action Icon Buttons inside Table */
+.ops-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1.5px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ops-action-btn:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+  color: #0F172A;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.ops-action-btn.is-danger:hover {
+  background: #FEF2F2;
+  border-color: #FECACA;
+  color: #DC2626;
+}
+
+.ops-action-btn.is-primary:hover {
+  background: #FFF7ED;
+  border-color: #FED7AA;
+  color: #EA580C;
+}
+
+/* Modal Shell with White Soft Radial Gradient Header */
+.ops-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 1100;
+}
+
+.ops-modal-card {
+  background: #F8FAFC;
+  border-radius: 18px;
+  border: 1px solid #CBD5E1;
+  width: 96%;
+  max-width: 900px;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 25px 60px rgba(15, 23, 42, 0.28);
+  animation: opsModalIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes opsModalIn {
+  from { opacity: 0; transform: scale(0.97) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.ops-modal-header {
+  padding: 18px 24px;
+  background:
+    radial-gradient(circle at 88% 15%, rgba(249, 115, 22, 0.13) 0%, rgba(249, 115, 22, 0) 48%),
+    radial-gradient(circle at 16% 0%, rgba(14, 165, 233, 0.10) 0%, rgba(14, 165, 233, 0) 52%),
+    #FFFFFF;
+  border-bottom: 1.5px solid #E2E8F0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ops-modal-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+}
+
+.ops-modal-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 850;
+  color: #0F172A !important;
+  letter-spacing: -0.01em;
+}
+
+.ops-modal-subtitle {
+  margin: 2px 0 0 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #64748B;
+}
+
+.ops-modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid #E2E8F0;
+  background: #F1F5F9;
+  color: #475569;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ops-modal-close:hover {
+  background: #FEE2E2;
+  border-color: #FECACA;
+  color: #DC2626;
+}
+
+.ops-modal-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ops-section-box {
+  background: #FFFFFF;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.ops-input,
+.ops-select {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1.5px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #0F172A;
+  font-size: 0.82rem;
+  font-weight: 600;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ops-input:focus,
+.ops-select:focus {
+  border-color: #EA580C;
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.12);
+}
+
+.ops-label {
+  display: block;
+  font-size: 0.70rem;
+  font-weight: 800;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 5px;
+  white-space: nowrap;
+}
+
+.ops-modal-footer {
+  padding: 14px 22px;
+  background: #FFFFFF;
+  border-top: 1.5px solid #E2E8F0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.ops-btn-secondary {
+  padding: 8.5px 16px;
+  border-radius: 9px;
+  border: 1.5px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #475569;
+  font-size: 0.80rem;
+  font-weight: 750;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.14s ease;
+}
+
+.ops-btn-secondary:hover {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+.ops-btn-primary {
+  padding: 8.5px 20px;
+  border-radius: 9px;
+  border: none;
+  background: linear-gradient(135deg, #EA580C 0%, #C2410C 100%);
+  color: #FFFFFF;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25);
+  transition: all 0.14s ease;
+}
+
+.ops-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(234, 88, 12, 0.34);
+}
+
+.ops-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ops-error-banner {
+  background: #FEF2F2;
+  border: 1.5px solid #FECACA;
+  color: #DC2626;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.80rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+

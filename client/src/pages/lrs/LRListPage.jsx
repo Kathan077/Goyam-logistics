@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FileText,
   Search,
@@ -36,6 +36,7 @@ import LRStatusModal from './LRStatusModal';
 import PODUploadModal from './PODUploadModal';
 import CreateLRModal from './CreateLRModal';
 import LRInspectModal from './LRInspectModal';
+import { getFinancialYearOptions } from '../../utils/financialYear';
 import './lr.css';
 
 const STATUS_FILTERS = [
@@ -59,6 +60,8 @@ const getInitials = (name) => {
 
 export const LRListPage = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialSearchQuery = searchParams.get('search') || '';
   const { activeCompany, user } = useAuth();
 
   // State
@@ -69,9 +72,14 @@ export const LRListPage = () => {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   // Search & Filter
-  const [searchTerm, setSearchTerm] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearchQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearchQuery);
   const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [selectedFinYear, setSelectedFinYear] = useState('ALL');
+  const [selectedOpType, setSelectedOpType] = useState('ALL');
+  const [selectedLRCategory, setSelectedLRCategory] = useState('ALL');
+  const [selectedAllocStatus, setSelectedAllocStatus] = useState('ALL');
+  const [selectedContCategory, setSelectedContCategory] = useState('ALL');
 
   // Pagination
   const [page, setPage] = useState(1);
@@ -115,6 +123,11 @@ export const LRListPage = () => {
         page,
         limit,
         status: selectedStatus === 'ALL' ? undefined : selectedStatus,
+        financial_year: selectedFinYear === 'ALL' ? undefined : selectedFinYear,
+        operation_type: selectedOpType === 'ALL' ? undefined : selectedOpType,
+        lr_category: selectedLRCategory === 'ALL' ? undefined : selectedLRCategory,
+        allocation_status: selectedAllocStatus === 'ALL' ? undefined : selectedAllocStatus,
+        container_category: selectedContCategory === 'ALL' ? undefined : selectedContCategory,
         search: debouncedSearch.trim() || undefined,
         company: activeCompany?._id,
       };
@@ -169,7 +182,7 @@ export const LRListPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, selectedStatus, debouncedSearch, activeCompany]);
+  }, [page, limit, selectedStatus, selectedFinYear, selectedOpType, selectedLRCategory, selectedAllocStatus, selectedContCategory, debouncedSearch, activeCompany]);
 
   useEffect(() => {
     loadLRs();
@@ -307,33 +320,149 @@ export const LRListPage = () => {
           </div>
         </div>
 
-        {/* ── 3. FILTER & SEARCH DOCK ── */}
+        {/* ── 3. FILTER & SEARCH DOCK (PRO 2-ROW SEGMENTED DOCK) ── */}
         <div className="lr-filter-dock">
-          <div className="lr-search-input-wrap">
-            <Search size={16} color="#64748B" />
-            <input
-              type="text"
-              className="lr-search-input"
-              placeholder="Search by LR #, Booking #, Truck #, Container #, Driver..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
+          <div className="lr-toolbar-top">
+            <div className="lr-search-input-wrap">
+              <Search size={16} color="#64748B" />
+              <input
+                type="text"
+                className="lr-search-input"
+                placeholder="Search by LR #, Booking #, Truck #, Container #, Driver, Pickup/Drop..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
 
-          <div className="lr-status-pills">
-            {STATUS_FILTERS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                className={`btn-filter-pill ${selectedStatus === f.value ? 'active' : ''}`}
-                onClick={() => {
-                  setSelectedStatus(f.value);
+            <div className="lr-toolbar-selects">
+              <select
+                className="lr-filter-select font-mono"
+                value={selectedFinYear}
+                onChange={(e) => {
+                  setSelectedFinYear(e.target.value);
                   setPage(1);
                 }}
+                title="Filter by Financial Year"
               >
-                {f.label}
+                <option value="ALL">All Fin. Years</option>
+                {getFinancialYearOptions(selectedFinYear === 'ALL' ? '' : selectedFinYear).map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+
+              <select
+                className="lr-filter-select"
+                value={selectedOpType}
+                onChange={(e) => {
+                  setSelectedOpType(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Import (BE) or Export (SB)"
+              >
+                <option value="ALL">All Ops (BE/SB)</option>
+                <option value="Export">Export (SB)</option>
+                <option value="Import">Import (BE)</option>
+              </select>
+
+              <select
+                className="lr-filter-select"
+                value={selectedAllocStatus}
+                onChange={(e) => {
+                  setSelectedAllocStatus(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Container Allocation Status"
+              >
+                <option value="ALL">All Alloc.</option>
+                <option value="Pending">⏳ Pending Cont.</option>
+                <option value="Allocated">✓ Allocated</option>
+              </select>
+
+              <select
+                className="lr-filter-select"
+                value={selectedContCategory}
+                onChange={(e) => {
+                  setSelectedContCategory(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Container Category (EX Empty / IMP Loaded)"
+              >
+                <option value="ALL">All EX / IMP</option>
+                <option value="IMP">IMP (Loaded)</option>
+                <option value="EX">EX (Empty)</option>
+              </select>
+
+              <select
+                className="lr-filter-select"
+                value={selectedLRCategory}
+                onChange={(e) => {
+                  setSelectedLRCategory(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by LR Category (Standard / Shifter / Purchase / Hiring)"
+              >
+                <option value="ALL">All LR Types</option>
+                <option value="Standard">Standard LR</option>
+                <option value="Shifter LR">Shifter LR</option>
+                <option value="Purchase LR">Purchase LR</option>
+                <option value="Hiring LR">Hiring LR</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="lr-toolbar-bottom">
+            <div className="lr-status-pills">
+              {STATUS_FILTERS.map((f) => (
+                <button
+                  key={f.value}
+                  type="button"
+                  className={`btn-filter-pill ${selectedStatus === f.value ? 'active' : ''}`}
+                  onClick={() => {
+                    setSelectedStatus(f.value);
+                    setPage(1);
+                  }}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {(selectedStatus !== 'ALL' ||
+              selectedFinYear !== 'ALL' ||
+              selectedOpType !== 'ALL' ||
+              selectedAllocStatus !== 'ALL' ||
+              selectedContCategory !== 'ALL' ||
+              selectedLRCategory !== 'ALL' ||
+              searchTerm) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setSelectedStatus('ALL');
+                  setSelectedFinYear('ALL');
+                  setSelectedOpType('ALL');
+                  setSelectedAllocStatus('ALL');
+                  setSelectedContCategory('ALL');
+                  setSelectedLRCategory('ALL');
+                  setPage(1);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #FED7AA',
+                  background: '#FFF7ED',
+                  color: '#EA580C',
+                  fontSize: '0.75rem',
+                  fontWeight: 750,
+                  cursor: 'pointer'
+                }}
+              >
+                Reset Filters
               </button>
-            ))}
+            )}
           </div>
         </div>
 
@@ -448,17 +577,34 @@ export const LRListPage = () => {
                               </div>
 
                               <div className="lr-pro-block">
-                                <span className="lr-pro-label">Date &amp; FY</span>
+                                <span className="lr-pro-label">Dates, Category &amp; FY</span>
                                 <div className="lr-tag-cluster font-mono">
-                                  <span className="lr-tag tag-slate" title="Loading / LR Date">
+                                  <span className="lr-tag tag-slate" title="LR Issue Date">
                                     <Calendar size={10} style={{ display: 'inline', marginRight: '3px' }} />
-                                    {lr.lr_date
+                                    LR:{lr.lr_date
                                       ? new Date(lr.lr_date).toLocaleDateString('en-IN', {
                                           day: '2-digit',
                                           month: 'short'
                                         })
                                       : 'Recent'}
                                   </span>
+                                  {lr.loading_date && (
+                                    <span className="lr-tag tag-amber" title="Actual Loading Date">
+                                      Load:{new Date(lr.loading_date).toLocaleDateString('en-IN', {
+                                        day: '2-digit',
+                                        month: 'short'
+                                      })}
+                                    </span>
+                                  )}
+                                  {lr.lr_category && lr.lr_category !== 'Standard' && (
+                                    <span
+                                      className="lr-tag"
+                                      style={{ background: '#F3E8FF', color: '#7E22CE', border: '1px solid #D8B4FE', fontWeight: 700 }}
+                                      title={`LR Category: ${lr.lr_category}`}
+                                    >
+                                      {lr.lr_category}
+                                    </span>
+                                  )}
                                   {lr.financial_year && (
                                     <span className="lr-tag tag-slate" title="Financial Year">
                                       FY:{lr.financial_year}
@@ -467,6 +613,14 @@ export const LRListPage = () => {
                                   {lr.book_type && (
                                     <span className="lr-tag tag-blue" title="Book Type">
                                       {lr.book_type}
+                                    </span>
+                                  )}
+                                  {lr.operation_type && (
+                                    <span
+                                      className={`lr-tag ${lr.operation_type === 'Import' ? 'tag-blue' : 'tag-amber'}`}
+                                      title={lr.operation_type === 'Import' ? 'Import (BE - Bill of Entry)' : 'Export (SB - Shipping Bill)'}
+                                    >
+                                      {lr.operation_type === 'Import' ? 'IMP • BE' : 'EXP • SB'}
                                     </span>
                                   )}
                                 </div>
@@ -519,11 +673,19 @@ export const LRListPage = () => {
                                       <span className="pro-tag-text">Bill: Direct</span>
                                     </span>
                                   )}
-                                  {Boolean(lr.be_invoice_no) && (
-                                    <span className="lr-tag tag-amber font-mono" title={`BE Invoice: ${lr.be_invoice_no}`}>
-                                      <span className="pro-tag-text">BE:{lr.be_invoice_no}</span>
-                                    </span>
-                                  )}
+                                  {Boolean(lr.commercial_doc_no || lr.be_invoice_no) && (() => {
+                                    const isImp = lr.operation_type === 'Import' || String(lr.book_type || '').toLowerCase().includes('import');
+                                    const docPrefix = isImp ? 'BE' : 'SB';
+                                    const docVal = lr.commercial_doc_no || lr.be_invoice_no;
+                                    return (
+                                      <span
+                                        className="lr-tag tag-amber font-mono"
+                                        title={`${isImp ? 'BE (Bill of Entry)' : 'SB (Shipping Bill)'}: ${docVal}`}
+                                      >
+                                        <span className="pro-tag-text">{docPrefix}:{docVal}</span>
+                                      </span>
+                                    );
+                                  })()}
                                   {Boolean(Number(lr.declared_value) > 0) && (
                                     <span className="lr-tag tag-emerald font-mono" title="Declared Value">
                                       <span className="pro-tag-text">₹{Number(lr.declared_value).toLocaleString('en-IN')}</span>
@@ -594,19 +756,48 @@ export const LRListPage = () => {
                                   <div className="container-badge-wrap font-mono">
                                     <Boxes size={11} />
                                     <span className="container-code truncate">{primaryContainer.container_no}</span>
-                                    <span className="iso-badge">ISO</span>
+                                    <span className="iso-badge" style={{ background: '#DCFCE7', color: '#15803D' }}>ALLOC</span>
                                   </div>
                                 ) : (
-                                  <span className="cont-pending-text font-mono">Pending Assignment</span>
+                                  <span
+                                    className="lr-tag tag-amber font-mono"
+                                    style={{ width: 'fit-content', fontWeight: 800 }}
+                                    title="Container number awaited — click Edit to allocate"
+                                  >
+                                    ⏳ Pending Alloc.
+                                  </span>
                                 )}
                               </div>
 
                               <div className="lr-pro-block">
-                                <span className="lr-pro-label">Seal &amp; Specs</span>
+                                <span className="lr-pro-label">Cat, Seal &amp; Specs</span>
                                 <div className="cargo-meta-specs font-mono">
-                                  {primaryContainer.seal_no && (
-                                    <span className="seal-tag font-mono truncate" title={`Seal No: ${primaryContainer.seal_no}`}>
-                                      🔒 {primaryContainer.seal_no}
+                                  {(() => {
+                                    const cat = primaryContainer.container_category || lr.container_category || 'IMP';
+                                    return (
+                                      <span
+                                        className={`lr-tag ${cat === 'EX' ? 'tag-slate' : 'tag-blue'}`}
+                                        title={cat === 'EX' ? 'EX = Empty Container' : 'IMP = Loaded Container'}
+                                      >
+                                        {cat === 'EX' ? 'EX (Empty)' : 'IMP (Loaded)'}
+                                      </span>
+                                    );
+                                  })()}
+                                  {(primaryContainer.seal_no || lr.shipping_line_seal_no) && (
+                                    <span
+                                      className="seal-tag font-mono truncate"
+                                      title={`Shipping Line Seal No: ${lr.shipping_line_seal_no || primaryContainer.seal_no}`}
+                                    >
+                                      🔒 SL:{lr.shipping_line_seal_no || primaryContainer.seal_no}
+                                    </span>
+                                  )}
+                                  {(lr.e_seal_no || primaryContainer.e_seal_no) && (
+                                    <span
+                                      className="seal-tag font-mono truncate"
+                                      style={{ background: '#F0FDF4', color: '#15803D', borderColor: '#BBF7D0' }}
+                                      title={`Customs E-Seal No: ${lr.e_seal_no || primaryContainer.e_seal_no}`}
+                                    >
+                                      🔐 E:{lr.e_seal_no || primaryContainer.e_seal_no}
                                     </span>
                                   )}
                                   <span className="specs-pill">{primaryContainer.container_size || '20 ft'}</span>
@@ -615,8 +806,18 @@ export const LRListPage = () => {
                               </div>
 
                               <div className="lr-pro-block">
-                                <span className="lr-pro-label">Cargo &amp; Weight</span>
+                                <span className="lr-pro-label">Payload, Tare &amp; Cargo</span>
                                 <div className="cargo-meta-specs font-mono">
+                                  {(primaryContainer.payload_capacity > 0 || lr.payload_capacity > 0) && (
+                                    <span className="specs-pill" title="Payload Capacity">
+                                      Pay:{primaryContainer.payload_capacity || lr.payload_capacity}T
+                                    </span>
+                                  )}
+                                  {(primaryContainer.tare_weight > 0 || lr.tare_weight > 0) && (
+                                    <span className="specs-pill" title="Empty Tare Weight">
+                                      Tare:{primaryContainer.tare_weight || lr.tare_weight}T
+                                    </span>
+                                  )}
                                   {primaryContainer.cargo_weight ? (
                                     <span className="specs-weight">{primaryContainer.cargo_weight}T</span>
                                   ) : lr.actual_weight ? (
@@ -641,14 +842,34 @@ export const LRListPage = () => {
                           <td className="lr-col-route">
                             <div className="lr-pro-cell">
                               <div className="lr-pro-block">
-                                <span className="lr-pro-label">Transit Route</span>
+                                <span className="lr-pro-label">
+                                  Transit Route ({Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0 ? lr.pickup_locations.length : 1}P &rarr; {Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0 ? lr.drop_locations.length : 1}D)
+                                </span>
                                 <div className="route-flow-box">
-                                  <span className="route-stop origin" title={lr.from_location}>
-                                    {lr.from_location || 'Origin'}
+                                  <span
+                                    className="route-stop origin"
+                                    title={
+                                      Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
+                                        ? lr.pickup_locations.map(p => p.location).filter(Boolean).join(' + ')
+                                        : lr.from_location
+                                    }
+                                  >
+                                    {Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 1
+                                      ? `${lr.pickup_locations[0].location} (+${lr.pickup_locations.length - 1})`
+                                      : (lr.pickup_locations?.[0]?.location || lr.from_location || 'Origin')}
                                   </span>
                                   <ArrowRight size={11} className="route-arrow" />
-                                  <span className="route-stop destination" title={lr.to_location}>
-                                    {lr.to_location || 'Destination'}
+                                  <span
+                                    className="route-stop destination"
+                                    title={
+                                      Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
+                                        ? lr.drop_locations.map(d => d.location).filter(Boolean).join(' -> ')
+                                        : lr.to_location
+                                    }
+                                  >
+                                    {Array.isArray(lr.drop_locations) && lr.drop_locations.length > 1
+                                      ? `${lr.drop_locations[lr.drop_locations.length - 1].location} (+${lr.drop_locations.length - 1})`
+                                      : (lr.drop_locations?.[0]?.location || lr.to_location || 'Destination')}
                                   </span>
                                 </div>
                               </div>
@@ -684,9 +905,14 @@ export const LRListPage = () => {
                                   ) : (
                                     <span className="plan-tag">Recent</span>
                                   )}
-                                  {Boolean(lr.total_km) && Number(lr.total_km) > 0 && (
-                                    <span className="km-pill">
-                                      {lr.total_km} KM
+                                  {(Number(lr.total_distance_km || lr.total_km) > 0) && (
+                                    <span className="km-pill" title="Calculated Route Distance">
+                                      {lr.total_distance_km || lr.total_km} KM
+                                    </span>
+                                  )}
+                                  {Number(lr.toll_expense || lr.route_plan?.estimated_toll_inr) > 0 && (
+                                    <span className="plan-tag" title="Estimated Highway Toll Charges">
+                                      Toll:₹{(lr.toll_expense || lr.route_plan?.estimated_toll_inr).toLocaleString('en-IN')}
                                     </span>
                                   )}
                                 </div>

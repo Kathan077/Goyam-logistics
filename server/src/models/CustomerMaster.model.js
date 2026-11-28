@@ -99,6 +99,17 @@ const customerMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    referred_by: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      index: true,
+    },
+    referred_by_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     tds: {
       type: String,
       trim: true,

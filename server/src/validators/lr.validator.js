@@ -2,6 +2,8 @@ import { z } from 'zod';
 import {
   ALL_LR_STATUSES,
   LR_STATUS,
+  ALL_LR_CATEGORIES,
+  LR_CATEGORIES,
   ALL_TRUCK_SIZES,
   ALL_CONTAINER_SIZES,
   ALL_CONTAINER_TYPES,
@@ -13,24 +15,48 @@ import {
 /**
  * Zod validation schema for container row in an LR
  */
-export const lrContainerInputSchema = z.object({
-  container_no: z
-    .string({ required_error: 'Container number is required.' })
-    .trim()
-    .toUpperCase()
-    .min(11, 'Container number must be exactly 11 characters.')
-    .max(11, 'Container number must be exactly 11 characters.'),
-  container_size: z.enum(ALL_CONTAINER_SIZES, {
-    errorMap: () => ({ message: `Invalid container size. Allowed: ${ALL_CONTAINER_SIZES.join(', ')}` }),
-  }),
-  container_type: z
-    .enum(ALL_CONTAINER_TYPES)
-    .optional()
-    .default(CONTAINER_TYPES.DRY),
-  seal_no: z.string().trim().optional().default(''),
-  cargo_weight: z.number().min(0, 'Cargo weight cannot be negative.').optional().nullable(),
-  packages_description: z.string().trim().optional().default(''),
-});
+export const lrContainerInputSchema = z
+  .object({
+    container_no: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .optional()
+      .default(''),
+    allocation_status: z.enum(['Pending', 'Allocated']).optional().default('Allocated'),
+    container_size: z.enum(ALL_CONTAINER_SIZES, {
+      errorMap: () => ({ message: `Invalid container size. Allowed: ${ALL_CONTAINER_SIZES.join(', ')}` }),
+    }),
+    container_type: z
+      .enum(ALL_CONTAINER_TYPES)
+      .optional()
+      .default(CONTAINER_TYPES.DRY),
+    container_category: z.enum(['EX', 'IMP']).optional().default('IMP'),
+    payload_capacity: z.coerce.number().min(0, 'Payload capacity cannot be negative.').optional().default(0),
+    tare_weight: z.coerce.number().min(0, 'Tare weight cannot be negative.').optional().default(0),
+    seal_no: z.string().trim().optional().default(''),
+    e_seal_no: z.string().trim().toUpperCase().optional().default(''),
+    cargo_weight: z.number().min(0, 'Cargo weight cannot be negative.').optional().nullable(),
+    packages_description: z.string().trim().optional().default(''),
+  })
+  .superRefine((data, ctx) => {
+    const val = (data.container_no || '').trim();
+    if (val) {
+      if (!/^[A-Z]{4}\d{7}$/.test(val)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['container_no'],
+          message: 'Container number must be exactly 11 characters: 4 English letters (A-Z) followed by 7 digits (0-9), e.g. ABCD1234567.',
+        });
+      }
+    } else if (data.allocation_status !== 'Pending') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['container_no'],
+        message: 'Container number is required when allocation status is Allocated. Select Pending if awaited.',
+      });
+    }
+  });
 
 /**
  * Zod validation schema for intermediate route stops
@@ -94,11 +120,45 @@ export const createLRSchema = z
       .min(1, 'An LR must hold at least 1 container.')
       .max(2, 'An LR cannot hold more than 2 containers.'),
     planned_date: z.coerce.date({ required_error: 'Planned trip date is required.' }),
+    lr_date: z.coerce.date().optional().nullable(),
+    loading_date: z.coerce.date().optional().nullable(),
+    lr_category: z.enum(ALL_LR_CATEGORIES).optional().default(LR_CATEGORIES.STANDARD),
+    e_seal_no: z.string().trim().toUpperCase().optional().default(''),
+    shipping_line_seal_no: z.string().trim().toUpperCase().optional().default(''),
+    operation_type: z.enum(['Import', 'Export']).optional(),
+    commercial_doc_type: z.enum(['BE', 'SB']).optional(),
+    commercial_doc_no: z.string().trim().toUpperCase().optional(),
+    commercial_doc_date: z.coerce.date().optional().nullable(),
+    container_allocation_status: z.enum(['Pending', 'Allocated']).optional(),
+    container_category: z.enum(['EX', 'IMP']).optional(),
+    payload_capacity: z.coerce.number().min(0).optional(),
+    tare_weight: z.coerce.number().min(0).optional(),
     departure_date: z.coerce.date().optional().nullable(),
     from_location: z.string().trim().min(1, 'Origin location is required.'),
+    pickup_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().min(1),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional()
+      .default([]),
     via_stops: z.array(lrStopInputSchema).optional().default([]),
+    drop_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().min(1),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional()
+      .default([]),
     to_location: z.string().trim().min(1, 'Destination location is required.'),
     total_distance_km: z.number().min(0).optional().default(0),
+    route_plan: z.any().optional(),
 
     // Expenses (in INR, negative forbidden per SRS)
     freight_amount: z.number().min(0, 'Freight cannot be negative.').optional().default(0),

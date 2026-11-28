@@ -55,7 +55,9 @@ const userSchema = new mongoose.Schema(
     permissions: {
       modules: {
         dashboard: { type: Boolean, default: true },
+        inquiries: { type: Boolean, default: true },
         bookings: { type: Boolean, default: true },
+        purchasing: { type: Boolean, default: true },
         container_register: { type: Boolean, default: true },
         customers: { type: Boolean, default: true },
         vehicles: { type: Boolean, default: true },

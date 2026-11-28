@@ -7,7 +7,7 @@ import locationMasterController from '../controllers/locationMaster.controller.j
 import distanceMasterController from '../controllers/distanceMaster.controller.js';
 import expenseHeadMasterController from '../controllers/expenseHeadMaster.controller.js';
 import { authenticate } from '../middlewares/auth.middleware.js';
-import { authorizeRoles } from '../middlewares/roleCheck.middleware.js';
+import { authorizeRoles, authorizeModule } from '../middlewares/roleCheck.middleware.js';
 import { validateRequest } from '../middlewares/validateRequest.middleware.js';
 import {
   customerMasterSchema,
@@ -30,7 +30,8 @@ router.use(authenticate);
 // ==========================================
 router.post(
   '/customers',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE),
+  authorizeModule('customers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE, USER_ROLES.EMPLOYEE),
   validateRequest(customerMasterSchema),
   customerMasterController.createCustomer
 );
@@ -39,7 +40,8 @@ router.get('/customers/stats', customerMasterController.getCustomerStats);
 router.get('/customers/:id', customerMasterController.getCustomerById);
 router.put(
   '/customers/:id',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE),
+  authorizeModule('customers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE, USER_ROLES.EMPLOYEE),
   customerMasterController.updateCustomer
 );
 router.delete(
@@ -75,7 +77,8 @@ router.delete(
 // ==========================================
 router.post(
   '/vehicles',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('vehicles'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   validateRequest(vehicleMasterSchema),
   vehicleMasterController.createVehicle
 );
@@ -84,7 +87,8 @@ router.get('/vehicles/stats', vehicleMasterController.getVehicleStats);
 router.get('/vehicles/:id', vehicleMasterController.getVehicleById);
 router.put(
   '/vehicles/:id',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('vehicles'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   vehicleMasterController.updateVehicle
 );
 router.delete(
@@ -98,7 +102,8 @@ router.delete(
 // ==========================================
 router.post(
   '/drivers',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('drivers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   validateRequest(driverMasterSchema),
   driverMasterController.createDriver
 );
@@ -107,7 +112,8 @@ router.get('/drivers/stats', driverMasterController.getDriverStats);
 router.get('/drivers/:id', driverMasterController.getDriverById);
 router.put(
   '/drivers/:id',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('drivers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   driverMasterController.updateDriver
 );
 router.delete(
@@ -121,7 +127,8 @@ router.delete(
 // ==========================================
 router.post(
   '/locations',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('locations'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   validateRequest(locationMasterSchema),
   locationMasterController.createLocation
 );
@@ -129,7 +136,8 @@ router.get('/locations', locationMasterController.getLocations);
 router.get('/locations/:id', locationMasterController.getLocationById);
 router.put(
   '/locations/:id',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('locations'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   locationMasterController.updateLocation
 );
 router.delete(
@@ -144,7 +152,8 @@ router.delete(
 router.get('/distances/lookup', distanceMasterController.lookupDistance);
 router.post(
   '/distances',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('locations'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   validateRequest(distanceMasterSchema),
   distanceMasterController.createDistance
 );
@@ -152,7 +161,8 @@ router.get('/distances', distanceMasterController.getDistances);
 router.get('/distances/:id', distanceMasterController.getDistanceById);
 router.put(
   '/distances/:id',
-  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE),
+  authorizeModule('locations'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
   distanceMasterController.updateDistance
 );
 router.delete(

@@ -120,8 +120,12 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
 
       // Col 2
       metaX += colW;
-      doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('BOOKING NUMBER', metaX, y + 10);
-      doc.fontSize(10).font('Helvetica-Bold').fillColor(primaryColor).text(lr.booking_no, metaX, y + 22);
+      doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('BOOKING / LR CATEGORY', metaX, y + 10);
+      doc.fontSize(9.5).font('Helvetica-Bold').fillColor(primaryColor).text(
+        `${lr.booking_no} (${(lr.lr_category || 'Standard').toUpperCase()})`,
+        metaX,
+        y + 22
+      );
 
       doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('LIFECYCLE STATUS', metaX, y + 44);
       doc.fontSize(9).font('Helvetica-Bold').fillColor(accentColor).text((lr.status || 'CREATED').toUpperCase(), metaX, y + 56);
@@ -131,8 +135,12 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
       doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('SHIPPING LINE', metaX, y + 10);
       doc.fontSize(9).font('Helvetica').fillColor(primaryColor).text(lr.shipping_line_name || 'N/A', metaX, y + 22);
 
-      doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('PLANNED DATE', metaX, y + 44);
-      doc.fontSize(9).font('Helvetica').fillColor(primaryColor).text(formatISTDate(lr.planned_date), metaX, y + 56);
+      doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('LOADING DATE', metaX, y + 44);
+      doc.fontSize(9).font('Helvetica').fillColor(primaryColor).text(
+        formatISTDate(lr.loading_date || lr.planned_date),
+        metaX,
+        y + 56
+      );
 
       // Embedded QR Code on top right
       doc.rect(startX + pageWidth - 80, y, 80, 80).fill('#ffffff').stroke(borderColor);
@@ -223,12 +231,25 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
         const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
         doc.rect(startX, y, pageWidth, 22).fill(rowBg).stroke(borderColor);
 
-        doc.fontSize(9).font('Helvetica-Bold').fillColor(accentColor).text(item.container_no, colPos[0], y + 6);
-        doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(item.container_size || 'N/A', colPos[1], y + 6);
+        const contLabel = item.container_no ? item.container_no : 'PENDING ALLOC.';
+        const catTag = item.container_category || lr.container_category || 'IMP';
+        const weightSummary = [
+          item.cargo_weight ? `${item.cargo_weight}T Cargo` : '',
+          item.payload_capacity ? `Cap:${item.payload_capacity}T` : '',
+          item.tare_weight ? `Tare:${item.tare_weight}T` : '',
+        ].filter(Boolean).join(' ') || 'Not Stated';
+
+        const sealLabel = [
+          (item.seal_no || lr.shipping_line_seal_no) ? `SL:${item.seal_no || lr.shipping_line_seal_no}` : '',
+          (item.e_seal_no || lr.e_seal_no) ? `E:${item.e_seal_no || lr.e_seal_no}` : '',
+        ].filter(Boolean).join(' ') || 'None';
+
+        doc.fontSize(9).font('Helvetica-Bold').fillColor(item.container_no ? accentColor : '#D97706').text(contLabel, colPos[0], y + 6);
+        doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(`${item.container_size || 'N/A'} (${catTag})`, colPos[1], y + 6);
         doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(item.container_type || 'Dry', colPos[2], y + 6);
-        doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text(item.seal_no || 'None', colPos[3], y + 6);
-        doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(
-          item.cargo_weight ? `${item.cargo_weight} MT` : 'Not Stated',
+        doc.fontSize(7.5).font('Helvetica-Bold').fillColor(primaryColor).text(sealLabel, colPos[3], y + 6);
+        doc.fontSize(7.5).font('Helvetica').fillColor(primaryColor).text(
+          weightSummary,
           colPos[4],
           y + 6
         );
@@ -247,8 +268,15 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
       doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text('ROUTE & TRANSIT TIMELINE', startX + 8, y + 4);
 
       const rCol = pageWidth / 4;
-      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('FROM (ORIGIN)', startX + 8, y + 20);
-      doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text(lr.from_location, startX + 8, y + 32);
+      const pickupsStr = Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
+        ? lr.pickup_locations.map((p) => p.location).join(' + ')
+        : lr.from_location;
+      const dropsStr = Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
+        ? lr.drop_locations.map((d) => d.location).join(' + ')
+        : lr.to_location;
+
+      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('PICKUP LOCATION(S)', startX + 8, y + 20);
+      doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text(pickupsStr, startX + 8, y + 32, { width: rCol - 12 });
 
       const stopsStr = Array.isArray(lr.via_stops) && lr.via_stops.length > 0
         ? lr.via_stops.map((s) => s.location).join(' ➔ ')
@@ -256,11 +284,12 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
       doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('INTERMEDIATE STOPS', startX + rCol + 8, y + 20);
       doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(stopsStr, startX + rCol + 8, y + 32, { width: rCol * 2 - 16 });
 
-      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('DESTINATION & DISTANCE', startX + rCol * 3 + 8, y + 20);
+      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('DROP LOCATION(S) & DIST', startX + rCol * 3 + 8, y + 20);
       doc.fontSize(8).font('Helvetica-Bold').fillColor(accentColor).text(
-        `${lr.to_location} (${lr.total_distance_km || 0} KM)`,
+        `${dropsStr} (${lr.total_distance_km || 0} KM)`,
         startX + rCol * 3 + 8,
-        y + 32
+        y + 32,
+        { width: rCol - 12 }
       );
 
       y += 56;
