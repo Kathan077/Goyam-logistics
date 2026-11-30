@@ -6,10 +6,17 @@ import {
   AlertCircle,
   Calendar,
   Truck,
+  Users,
+  Ship,
   Clock,
   FileWarning,
   Archive,
   IndianRupee,
+  FileText,
+  Container,
+  TrendingUp,
+  RotateCcw,
+  CheckCircle2,
   X,
 } from 'lucide-react';
 import AppLayout from '../../components/layout/AppLayout';
@@ -17,18 +24,19 @@ import { useAuth } from '../../context/AuthContext';
 import reportService from '../../services/report.service';
 import '../bookings/booking.css';
 import '../opsModules.css';
+import './reports.css';
 
 const REPORT_TABS = [
-  { key: 'bookings', label: 'Bookings Register', financial: false },
-  { key: 'lrs', label: 'LR Register', financial: false },
-  { key: 'vehicles', label: 'Vehicle Utilization', financial: false },
-  { key: 'drivers', label: 'Driver Performance', financial: false },
-  { key: 'shipping-lines', label: 'Shipping Line Volume', financial: false },
-  { key: 'cutoffs', label: 'Approaching Cutoffs', financial: false },
-  { key: 'pending-pods', label: 'Pending PODs', financial: false },
-  { key: 'container-retention', label: 'Container Retention & Purge', financial: false },
-  { key: 'customers', label: 'Customer Revenue', financial: true },
-  { key: 'pnl', label: 'Trip P&L Statement', financial: true },
+  { key: 'bookings', label: 'Bookings Register', icon: FileText, financial: false },
+  { key: 'lrs', label: 'LR Register', icon: Container, financial: false },
+  { key: 'vehicles', label: 'Vehicle Utilization', icon: Truck, financial: false },
+  { key: 'drivers', label: 'Driver Performance', icon: Users, financial: false },
+  { key: 'shipping-lines', label: 'Shipping Line Volume', icon: Ship, financial: false },
+  { key: 'cutoffs', label: 'Approaching Cutoffs', icon: Clock, financial: false },
+  { key: 'pending-pods', label: 'Pending PODs', icon: FileWarning, financial: false },
+  { key: 'container-retention', label: 'Retention & Purge', icon: Archive, financial: false },
+  { key: 'customers', label: 'Customer Revenue', icon: TrendingUp, financial: true },
+  { key: 'pnl', label: 'Trip P&L Statement', icon: IndianRupee, financial: true },
 ];
 
 const formatCurrency = (val) =>
@@ -37,7 +45,18 @@ const formatCurrency = (val) =>
 const formatDate = (val) => {
   if (!val) return '—';
   const d = new Date(val);
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-IN');
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
+const getStatusPillClass = (status = '') => {
+  const s = String(status).toLowerCase();
+  if (['completed', 'delivered', 'closed'].includes(s)) return 'is-green';
+  if (['in progress', 'in transit', 'loaded'].includes(s)) return 'is-blue';
+  if (['confirmed', 'allocated'].includes(s)) return 'is-purple';
+  if (['cancelled'].includes(s)) return 'is-red';
+  return 'is-amber';
 };
 
 const downloadCSV = (filename, headers, rows) => {
@@ -73,6 +92,18 @@ export const ReportsOverviewPage = () => {
   const [containerCategory, setContainerCategory] = useState('');
   const [operationType, setOperationType] = useState('');
   const [cutoffHours, setCutoffHours] = useState('48');
+
+  const hasActiveFilters = Boolean(
+    fromDate || toDate || lrCategory || containerCategory || operationType
+  );
+
+  const clearFilters = () => {
+    setFromDate('');
+    setToDate('');
+    setLrCategory('');
+    setContainerCategory('');
+    setOperationType('');
+  };
 
   const fetchReport = useCallback(async () => {
     try {
@@ -145,6 +176,146 @@ export const ReportsOverviewPage = () => {
     return [];
   }, [reportData, activeReport]);
 
+  // Dynamic 4-card KPI Summary for the currently active report
+  const kpiCards = useMemo(() => {
+    if (activeReport === 'pnl' && reportData?.totals) {
+      const t = reportData.totals;
+      return [
+        {
+          caption: 'Total Gross Freight',
+          val: formatCurrency(t.totalFreight),
+          sub: `${rowsArray.length} active LRs`,
+          icon: IndianRupee,
+          tone: 'icon-blue',
+        },
+        {
+          caption: 'Total Operating Cost',
+          val: formatCurrency(t.totalExpenses),
+          sub: 'Fuel, Toll, Hire, Misc',
+          icon: Truck,
+          tone: 'icon-amber',
+        },
+        {
+          caption: 'Net Operating Profit',
+          val: formatCurrency(t.netProfit),
+          sub: `Margin ${Number(t.marginPercent || 0).toFixed(1)}%`,
+          icon: TrendingUp,
+          tone: 'icon-emerald',
+        },
+        {
+          caption: 'Avg Profit / Trip',
+          val: formatCurrency(rowsArray.length ? (t.netProfit || 0) / rowsArray.length : 0),
+          sub: 'Per LR yield',
+          icon: BarChart3,
+          tone: 'icon-orange',
+        },
+      ];
+    }
+
+    if (activeReport === 'bookings') {
+      const totalCont = rowsArray.reduce((a, r) => a + (Number(r.totalQuantity) || 0), 0);
+      const assignedCont = rowsArray.reduce((a, r) => a + (Number(r.totalAssigned) || 0), 0);
+      const completed = rowsArray.filter((r) => r.status === 'Completed').length;
+      const inProgress = rowsArray.filter((r) => r.status === 'In Progress').length;
+      return [
+        {
+          caption: 'Total Bookings',
+          val: rowsArray.length,
+          sub: `${inProgress} in transit`,
+          icon: FileText,
+          tone: 'icon-orange',
+        },
+        {
+          caption: 'Total Containers',
+          val: totalCont,
+          sub: `${assignedCont} dispatched`,
+          icon: Container,
+          tone: 'icon-blue',
+        },
+        {
+          caption: 'Completed Bookings',
+          val: completed,
+          sub: 'All containers closed',
+          icon: CheckCircle2,
+          tone: 'icon-emerald',
+        },
+        {
+          caption: 'Pending Assignment',
+          val: Math.max(0, totalCont - assignedCont),
+          sub: 'Awaiting LR dispatch',
+          icon: Clock,
+          tone: 'icon-amber',
+        },
+      ];
+    }
+
+    if (activeReport === 'lrs') {
+      const totalKm = rowsArray.reduce((a, r) => a + (Number(r.total_distance_km) || 0), 0);
+      const totalToll = rowsArray.reduce((a, r) => a + (Number(r.toll_expense) || 0), 0);
+      const delivered = rowsArray.filter((r) => ['Delivered', 'Closed'].includes(r.status)).length;
+      return [
+        {
+          caption: 'Total LRs',
+          val: rowsArray.length,
+          sub: 'Filtered dispatches',
+          icon: FileText,
+          tone: 'icon-orange',
+        },
+        {
+          caption: 'Delivered / Closed',
+          val: delivered,
+          sub: 'Completed journeys',
+          icon: CheckCircle2,
+          tone: 'icon-emerald',
+        },
+        {
+          caption: 'Total Corridor KM',
+          val: `${Math.round(totalKm).toLocaleString('en-IN')} km`,
+          sub: 'Combined route distance',
+          icon: Truck,
+          tone: 'icon-blue',
+        },
+        {
+          caption: 'Total Toll Spend',
+          val: formatCurrency(totalToll),
+          sub: 'Logged toll charges',
+          icon: IndianRupee,
+          tone: 'icon-amber',
+        },
+      ];
+    }
+
+    if (activeReport === 'shipping-lines') {
+      const tot20 = rowsArray.reduce((a, r) => a + (Number(r.size20Count) || 0), 0);
+      const tot40 = rowsArray.reduce((a, r) => a + (Number(r.size40Count) || 0), 0);
+      const pending = rowsArray.reduce((a, r) => a + (Number(r.pendingAllocationCount) || 0), 0);
+      const total = rowsArray.reduce((a, r) => a + (Number(r.totalContainers) || 0), 0);
+      return [
+        { caption: 'Shipping Lines', val: rowsArray.length, sub: 'Active carriers', icon: Ship, tone: 'icon-orange' },
+        { caption: 'Total Containers', val: total, sub: `${tot20}x 20ft • ${tot40}x 40ft`, icon: Container, tone: 'icon-blue' },
+        { caption: 'Allocated Ready', val: Math.max(0, total - pending), sub: 'Container # assigned', icon: CheckCircle2, tone: 'icon-emerald' },
+        { caption: 'Pending Allocation', val: pending, sub: 'Container # awaited', icon: Clock, tone: 'icon-amber' },
+      ];
+    }
+
+    return [
+      {
+        caption: 'Active Report Records',
+        val: rowsArray.length,
+        sub: REPORT_TABS.find((t) => t.key === activeReport)?.label || 'Report',
+        icon: BarChart3,
+        tone: 'icon-orange',
+      },
+      {
+        caption: 'Active Company Scope',
+        val: activeCompany?.code || 'ALL',
+        sub: activeCompany?.name || 'All Companies',
+        icon: Ship,
+        tone: 'icon-blue',
+      },
+    ];
+  }, [activeReport, reportData, rowsArray, activeCompany]);
+
   const handleExportCSV = () => {
     if (!rowsArray.length) return;
     const timestamp = new Date().toISOString().slice(0, 10);
@@ -154,13 +325,30 @@ export const ReportsOverviewPage = () => {
       case 'bookings':
         return downloadCSV(
           filename,
-          ['Booking #', 'Date', 'Customer', 'Shipping Line', 'Booking Ref', 'Destination', 'Assigned / Total', 'Status'],
+          [
+            'Booking #',
+            'Date',
+            'FY',
+            'Customer',
+            'Shipping Line',
+            'Booking Ref',
+            'Ops / Commercial Doc',
+            'Line Seal',
+            'Validity Date',
+            'Destination',
+            'Assigned / Total',
+            'Status',
+          ],
           rowsArray.map((r) => [
             r.booking_no,
             formatDate(r.booking_date),
+            r.financial_year || '',
             r.customerName || r.customer_name,
             r.shippingLineName || r.shipping_line_name,
             r.shipping_line_booking_ref_no,
+            `${r.operation_type || ''} ${r.commercial_doc_type || ''} ${r.commercial_doc_no || ''}`.trim(),
+            r.shipping_line_seal_no || '',
+            formatDate(r.booking_validation_date),
             r.destination,
             `${r.totalAssigned ?? 0}/${r.totalQuantity ?? 0}`,
             r.status,
@@ -169,17 +357,42 @@ export const ReportsOverviewPage = () => {
       case 'lrs':
         return downloadCSV(
           filename,
-          ['LR #', 'Date', 'Category', 'EX/IMP', 'Ops', 'Booking #', 'Customer', 'Vehicle', 'Route', 'Status'],
+          [
+            'LR #',
+            'LR Date',
+            'Loading Date',
+            'FY',
+            'Category',
+            'EX/IMP',
+            'Ops / Doc',
+            'Line Seal',
+            'E-Seal',
+            'Payload / Tare (MT)',
+            'Booking #',
+            'Customer',
+            'Vehicle',
+            'Route',
+            'Distance (KM)',
+            'Toll (INR)',
+            'Status',
+          ],
           rowsArray.map((r) => [
             r.lr_no,
             formatDate(r.lr_date),
-            r.lr_category,
-            r.container_category,
-            r.operation_type,
+            formatDate(r.loading_date),
+            r.financial_year || '',
+            r.lr_category || 'Standard',
+            r.container_category || '',
+            `${r.operation_type || ''} ${r.commercial_doc_type || ''} ${r.commercial_doc_no || ''}`.trim(),
+            r.shipping_line_seal_no || '',
+            r.e_seal_no || '',
+            `${r.payload_capacity ?? 0}/${r.tare_weight ?? 0}`,
             r.booking_no || 'Direct',
             r.customer_name || r.customer?.name,
             r.vehicle_number,
             `${r.from_location || ''} -> ${r.to_location || ''}`,
+            r.total_distance_km || 0,
+            r.toll_expense || 0,
             r.status,
           ])
         );
@@ -305,7 +518,7 @@ export const ReportsOverviewPage = () => {
   return (
     <AppLayout>
       <div className="bookings-page-shell">
-        <div className="bookings-action-header">
+        <div className="bookings-action-header reports-action-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             <div className="bookings-header-icon-box">
               <BarChart3 size={22} />
@@ -328,8 +541,8 @@ export const ReportsOverviewPage = () => {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <button type="button" className="btn-refresh-bookings" onClick={fetchReport}>
-              <RefreshCw size={15} />
+            <button type="button" className="btn-refresh-bookings" onClick={fetchReport} disabled={loading}>
+              <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
               <span>Refresh</span>
             </button>
             <button
@@ -344,56 +557,25 @@ export const ReportsOverviewPage = () => {
           </div>
         </div>
 
-        {activeReport === 'pnl' && reportData?.totals && (
-          <div className="bookings-kpi-ribbon">
-            <div className="bookings-kpi-card">
-              <div className="kpi-icon-pill icon-blue">
-                <IndianRupee size={20} />
-              </div>
-              <div className="kpi-content">
-                <span className="kpi-caption">Total Gross Freight</span>
-                <div className="kpi-num-row">
-                  <span className="kpi-main-num">
-                    {formatCurrency(reportData.totals.totalFreight)}
-                  </span>
+        <div className="bookings-kpi-ribbon">
+          {kpiCards.map((card, idx) => {
+            const IconComp = card.icon;
+            return (
+              <div className="bookings-kpi-card" key={idx}>
+                <div className={`kpi-icon-pill ${card.tone}`}>
+                  <IconComp size={20} />
                 </div>
-                <span className="kpi-footer-sub">Active LR billing</span>
-              </div>
-            </div>
-
-            <div className="bookings-kpi-card">
-              <div className="kpi-icon-pill icon-amber">
-                <Truck size={20} />
-              </div>
-              <div className="kpi-content">
-                <span className="kpi-caption">Total Operating Cost</span>
-                <div className="kpi-num-row">
-                  <span className="kpi-main-num">
-                    {formatCurrency(reportData.totals.totalExpenses)}
-                  </span>
+                <div className="kpi-content">
+                  <span className="kpi-caption">{card.caption}</span>
+                  <div className="kpi-num-row">
+                    <span className="kpi-main-num">{card.val}</span>
+                  </div>
+                  <span className="kpi-footer-sub">{card.sub}</span>
                 </div>
-                <span className="kpi-footer-sub">Fuel, Toll, Hire, Misc</span>
               </div>
-            </div>
-
-            <div className="bookings-kpi-card">
-              <div className="kpi-icon-pill icon-emerald">
-                <BarChart3 size={20} />
-              </div>
-              <div className="kpi-content">
-                <span className="kpi-caption">Net Operating Profit</span>
-                <div className="kpi-num-row">
-                  <span className="kpi-main-num">
-                    {formatCurrency(reportData.totals.netProfit)}
-                  </span>
-                </div>
-                <span className="kpi-footer-sub">
-                  Margin: {Number(reportData.totals.marginPercent || 0).toFixed(1)}%
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
+            );
+          })}
+        </div>
 
         {errorMsg && (
           <div className="ops-error-banner" style={{ justifyContent: 'space-between' }}>
@@ -412,104 +594,126 @@ export const ReportsOverviewPage = () => {
         )}
 
         <div className="bookings-toolbar-card">
-          <div className="status-filter-pills" style={{ marginBottom: '12px', flexWrap: 'wrap' }}>
-            {visibleTabs.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                className={`filter-pill-btn ${activeReport === t.key ? 'active' : ''}`}
-                onClick={() => setActiveReport(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="reports-nav-grid">
+            {visibleTabs.map((t) => {
+              const TabIcon = t.icon;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  className={`reports-nav-tab ${activeReport === t.key ? 'active' : ''}`}
+                  onClick={() => setActiveReport(t.key)}
+                >
+                  <TabIcon size={15} />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="toolbar-top-row" style={{ flexWrap: 'wrap', gap: '10px' }}>
-            {['bookings', 'lrs', 'vehicles', 'drivers', 'customers', 'pnl'].includes(
-              activeReport
-            ) && (
-              <>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <Calendar size={14} color="#64748b" />
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>From:</span>
-                  <input
-                    type="date"
-                    className="ops-filter-select"
-                    value={fromDate}
-                    onChange={(e) => setFromDate(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>To:</span>
-                  <input
-                    type="date"
-                    className="ops-filter-select"
-                    value={toDate}
-                    onChange={(e) => setToDate(e.target.value)}
-                  />
-                </div>
-              </>
-            )}
+          <div className="reports-filter-strip">
+            <div className="reports-filter-controls">
+              {['bookings', 'lrs', 'vehicles', 'drivers', 'customers', 'pnl'].includes(
+                activeReport
+              ) && (
+                <>
+                  <label className="reports-date-chip">
+                    <Calendar size={14} color="#EA580C" />
+                    <span className="reports-date-label">From</span>
+                    <input
+                      type="date"
+                      className="reports-date-input"
+                      value={fromDate}
+                      onChange={(e) => setFromDate(e.target.value)}
+                    />
+                  </label>
+                  <label className="reports-date-chip">
+                    <Calendar size={14} color="#EA580C" />
+                    <span className="reports-date-label">To</span>
+                    <input
+                      type="date"
+                      className="reports-date-input"
+                      value={toDate}
+                      onChange={(e) => setToDate(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
 
-            {activeReport === 'lrs' && (
-              <>
-                <select
-                  className="ops-filter-select"
-                  value={lrCategory}
-                  onChange={(e) => setLrCategory(e.target.value)}
-                >
-                  <option value="">All LR Categories</option>
-                  <option value="Standard">Standard</option>
-                  <option value="Shifter LR">Shifter LR</option>
-                  <option value="Purchase LR">Purchase LR</option>
-                  <option value="Hiring LR">Hiring LR</option>
-                </select>
-                <select
-                  className="ops-filter-select"
-                  value={containerCategory}
-                  onChange={(e) => setContainerCategory(e.target.value)}
-                >
-                  <option value="">All EX / IMP</option>
-                  <option value="EX">EX (Empty)</option>
-                  <option value="IMP">IMP (Loaded)</option>
-                </select>
-                <select
-                  className="ops-filter-select"
-                  value={operationType}
-                  onChange={(e) => setOperationType(e.target.value)}
-                >
-                  <option value="">All Operations (Import / Export)</option>
-                  <option value="Import">Import (BE)</option>
-                  <option value="Export">Export (SB)</option>
-                </select>
-              </>
-            )}
+              {activeReport === 'lrs' && (
+                <>
+                  <select
+                    className="reports-select-clean"
+                    value={lrCategory}
+                    onChange={(e) => setLrCategory(e.target.value)}
+                  >
+                    <option value="">All LR Categories</option>
+                    <option value="Standard">Standard</option>
+                    <option value="Shifter LR">Shifter LR</option>
+                    <option value="Purchase LR">Purchase LR</option>
+                    <option value="Hiring LR">Hiring LR</option>
+                  </select>
+                  <select
+                    className="reports-select-clean"
+                    value={containerCategory}
+                    onChange={(e) => setContainerCategory(e.target.value)}
+                  >
+                    <option value="">All EX / IMP</option>
+                    <option value="EX">EX (Empty)</option>
+                    <option value="IMP">IMP (Loaded)</option>
+                  </select>
+                  <select
+                    className="reports-select-clean"
+                    value={operationType}
+                    onChange={(e) => setOperationType(e.target.value)}
+                  >
+                    <option value="">All Operations (Import / Export)</option>
+                    <option value="Import">Import (BE)</option>
+                    <option value="Export">Export (SB)</option>
+                  </select>
+                </>
+              )}
 
-            {activeReport === 'cutoffs' && (
-              <select
-                className="ops-filter-select"
-                value={cutoffHours}
-                onChange={(e) => setCutoffHours(e.target.value)}
-              >
-                <option value="24">Next 24 Hours</option>
-                <option value="48">Next 48 Hours</option>
-                <option value="72">Next 72 Hours</option>
-                <option value="168">Next 7 Days</option>
-              </select>
-            )}
+              {activeReport === 'cutoffs' && (
+                <select
+                  className="reports-select-clean"
+                  value={cutoffHours}
+                  onChange={(e) => setCutoffHours(e.target.value)}
+                >
+                  <option value="24">Next 24 Hours</option>
+                  <option value="48">Next 48 Hours</option>
+                  <option value="72">Next 72 Hours</option>
+                  <option value="168">Next 7 Days</option>
+                </select>
+              )}
+
+              {hasActiveFilters && (
+                <button type="button" className="reports-clear-btn" onClick={clearFilters}>
+                  <RotateCcw size={13} />
+                  <span>Clear Filters</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         <div className="bookings-table-card">
           <div className="table-responsive-wrapper">
             {loading ? (
-              <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>
-                Generating report...
+              <div className="rep-empty-state">
+                <div className="rep-empty-icon">
+                  <RefreshCw size={20} className="animate-spin" />
+                </div>
+                <strong style={{ color: '#0F172A' }}>Generating report...</strong>
+                <span style={{ fontSize: '0.80rem' }}>Fetching records for {activeCompany?.name || 'workspace'}</span>
               </div>
             ) : rowsArray.length === 0 ? (
-              <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>
-                No records found for this report & filter selection.
+              <div className="rep-empty-state">
+                <div className="rep-empty-icon">
+                  <BarChart3 size={20} />
+                </div>
+                <strong style={{ color: '#0F172A' }}>No records found</strong>
+                <span style={{ fontSize: '0.80rem' }}>Try adjusting date range or report filters above.</span>
               </div>
             ) : (
               <>
@@ -517,10 +721,11 @@ export const ReportsOverviewPage = () => {
                   <table className="bookings-data-table">
                     <thead>
                       <tr>
-                        <th>Booking #</th>
-                        <th>Date</th>
+                        <th>Booking # / FY</th>
+                        <th>Date & Validity</th>
                         <th>Customer</th>
-                        <th>Shipping Line / Ref</th>
+                        <th>Shipping Line & Ref</th>
+                        <th>Ops / Doc (BE/SB)</th>
                         <th>Destination</th>
                         <th>Containers</th>
                         <th>Status</th>
@@ -529,16 +734,54 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r.booking_no}</strong></td>
-                          <td>{formatDate(r.booking_date)}</td>
-                          <td>{r.customerName || r.customer_name || '—'}</td>
                           <td>
-                            {r.shippingLineName || r.shipping_line_name || '—'}
-                            {r.shipping_line_booking_ref_no ? ` (${r.shipping_line_booking_ref_no})` : ''}
+                            <div className="rep-doc-id">{r.booking_no}</div>
+                            {r.financial_year && <span className="rep-fy-tag">FY {r.financial_year}</span>}
                           </td>
-                          <td>{r.destination || '—'}</td>
-                          <td>{r.totalAssigned ?? 0} / {r.totalQuantity ?? 0}</td>
-                          <td><span className="ops-status-pill is-blue">{r.status}</span></td>
+                          <td>
+                            <div className="rep-num" style={{ fontWeight: 600 }}>{formatDate(r.booking_date)}</div>
+                            {r.booking_validation_date && (
+                              <div className="rep-sub-meta">Valid till {formatDate(r.booking_validation_date)}</div>
+                            )}
+                          </td>
+                          <td style={{ fontWeight: 600, color: '#0F172A' }}>
+                            {r.customerName || r.customer_name || '—'}
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 600, color: '#1E293B' }}>
+                              {r.shippingLineName || r.shipping_line_name || '—'}
+                            </div>
+                            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                              {r.shipping_line_booking_ref_no && (
+                                <span className="rep-ref-badge">{r.shipping_line_booking_ref_no}</span>
+                              )}
+                              {r.shipping_line_seal_no && (
+                                <span className="rep-ref-badge">Seal: {r.shipping_line_seal_no}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            {r.commercial_doc_type || r.operation_type ? (
+                              <span className="ops-status-pill is-purple">
+                                {`${r.operation_type || ''} ${r.commercial_doc_type || ''} ${
+                                  r.commercial_doc_no || ''
+                                }`.trim()}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td style={{ fontWeight: 500 }}>{r.destination || '—'}</td>
+                          <td>
+                            <span className="rep-ratio-pill">
+                              {r.totalAssigned ?? 0} / {r.totalQuantity ?? 0}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`ops-status-pill ${getStatusPillClass(r.status)}`}>
+                              {r.status}
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -549,35 +792,74 @@ export const ReportsOverviewPage = () => {
                   <table className="bookings-data-table">
                     <thead>
                       <tr>
-                        <th>LR #</th>
-                        <th>Date</th>
-                        <th>Category & Ops</th>
+                        <th>LR # / FY</th>
+                        <th>LR & Loading Date</th>
+                        <th>Category, EX/IMP & Seals</th>
                         <th>Booking #</th>
-                        <th>Customer</th>
-                        <th>Vehicle</th>
-                        <th>Corridor</th>
+                        <th>Customer & Vehicle</th>
+                        <th>Corridor & Route KM</th>
                         <th>Status</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rowsArray.map((r) => (
                         <tr key={r._id}>
-                          <td><strong>{r.lr_no}</strong></td>
-                          <td>{formatDate(r.lr_date)}</td>
                           <td>
-                            <span className="ops-status-pill is-blue">
-                              {r.lr_category || 'Standard'}
-                            </span>{' '}
-                            {r.container_category ? (
-                              <span className="ops-status-pill is-amber">{r.container_category}</span>
-                            ) : null}{' '}
-                            {r.operation_type || ''}
+                            <div className="rep-doc-id">{r.lr_no}</div>
+                            {r.financial_year && <span className="rep-fy-tag">FY {r.financial_year}</span>}
                           </td>
-                          <td>{r.booking_no || 'Direct'}</td>
-                          <td>{r.customer_name || r.customer?.name || '—'}</td>
-                          <td>{r.vehicle_number || '—'}</td>
-                          <td>{r.from_location || '—'} → {r.to_location || '—'}</td>
-                          <td><span className="ops-status-pill is-green">{r.status}</span></td>
+                          <td>
+                            <div className="rep-num" style={{ fontWeight: 600 }}>LR: {formatDate(r.lr_date)}</div>
+                            <div className="rep-sub-meta">Load: {formatDate(r.loading_date)}</div>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
+                              <span className="ops-status-pill is-blue">
+                                {r.lr_category || 'Standard'}
+                              </span>
+                              {r.container_category && (
+                                <span className="ops-status-pill is-amber">{r.container_category}</span>
+                              )}
+                              {r.operation_type && (
+                                <span className="rep-fy-tag" style={{ marginTop: 0 }}>{r.operation_type}</span>
+                              )}
+                            </div>
+                            {(r.e_seal_no || r.shipping_line_seal_no || r.payload_capacity || r.tare_weight) && (
+                              <div className="rep-sub-meta">
+                                {r.e_seal_no ? `E-Seal: ${r.e_seal_no} ` : ''}
+                                {r.shipping_line_seal_no ? `Line Seal: ${r.shipping_line_seal_no} ` : ''}
+                                {(r.payload_capacity || r.tare_weight)
+                                  ? `• Pay ${r.payload_capacity || 0}T / Tare ${r.tare_weight || 0}T`
+                                  : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className="rep-ref-badge">{r.booking_no || 'Direct'}</span>
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 600, color: '#0F172A' }}>
+                              {r.customer_name || r.customer?.name || '—'}
+                            </div>
+                            <div className="rep-sub-meta">{r.vehicle_number || '—'}</div>
+                          </td>
+                          <td>
+                            <div className="rep-corridor">
+                              <span>{r.from_location || '—'}</span>
+                              <span className="rep-corridor-arrow">→</span>
+                              <span>{r.to_location || '—'}</span>
+                            </div>
+                            {r.total_distance_km > 0 && (
+                              <div className="rep-sub-meta">
+                                {r.total_distance_km} km • Toll {formatCurrency(r.toll_expense || 0)}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`ops-status-pill ${getStatusPillClass(r.status)}`}>
+                              {r.status}
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -600,13 +882,15 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r._id || 'Unassigned'}</strong></td>
+                          <td><span className="rep-doc-id">{r._id || 'Unassigned'}</span></td>
                           <td>{r.vehicle_type || '—'} {r.truck_size ? `(${r.truck_size})` : ''}</td>
-                          <td>{r.tripCount ?? 0}</td>
-                          <td>{Number(r.totalDistanceKm || 0).toLocaleString('en-IN')} km</td>
-                          <td>{formatCurrency(r.totalFreight)}</td>
-                          <td>{formatCurrency(r.totalExpenses)}</td>
-                          <td><strong>{formatCurrency(r.netProfit)}</strong></td>
+                          <td className="rep-num">{r.tripCount ?? 0}</td>
+                          <td className="rep-num">{Number(r.totalDistanceKm || 0).toLocaleString('en-IN')} km</td>
+                          <td className="rep-num">{formatCurrency(r.totalFreight)}</td>
+                          <td className="rep-num">{formatCurrency(r.totalExpenses)}</td>
+                          <td className="rep-num" style={{ color: Number(r.netProfit) >= 0 ? '#047857' : '#B91C1C' }}>
+                            {formatCurrency(r.netProfit)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -629,13 +913,20 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r.driverName || '—'}</strong></td>
-                          <td>{r.driver_mobile || '—'} • {r.driver_licence_number || '—'}</td>
-                          <td>{r.tripCount ?? 0}</td>
-                          <td>{Number(r.totalDistanceKm || 0).toLocaleString('en-IN')} km</td>
-                          <td>{r.deliveredCount ?? 0}</td>
-                          <td>{formatCurrency(r.totalAdvances)}</td>
-                          <td><strong>{Number(r.completionRate || 0).toFixed(1)}%</strong></td>
+                          <td style={{ fontWeight: 700, color: '#0F172A' }}>{r.driverName || '—'}</td>
+                          <td>
+                            <div>{r.driver_mobile || '—'}</div>
+                            {r.driver_licence_number && <span className="rep-ref-badge">{r.driver_licence_number}</span>}
+                          </td>
+                          <td className="rep-num">{r.tripCount ?? 0}</td>
+                          <td className="rep-num">{Number(r.totalDistanceKm || 0).toLocaleString('en-IN')} km</td>
+                          <td className="rep-num">{r.deliveredCount ?? 0}</td>
+                          <td className="rep-num">{formatCurrency(r.totalAdvances)}</td>
+                          <td>
+                            <span className="ops-status-pill is-green">
+                              {Number(r.completionRate || 0).toFixed(1)}%
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -658,13 +949,15 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r.shippingLineName || 'Direct / Unspecified'}</strong></td>
-                          <td>{r.size20Count ?? 0}</td>
-                          <td>{r.size40Count ?? 0}</td>
-                          <td>{r.exEmptyCount ?? 0}</td>
-                          <td>{r.impLoadedCount ?? 0}</td>
-                          <td>{r.pendingAllocationCount ?? 0}</td>
-                          <td><strong>{r.totalContainers ?? 0}</strong></td>
+                          <td style={{ fontWeight: 700, color: '#0F172A' }}>
+                            {r.shippingLineName || 'Direct / Unspecified'}
+                          </td>
+                          <td className="rep-num">{r.size20Count ?? 0}</td>
+                          <td className="rep-num">{r.size40Count ?? 0}</td>
+                          <td className="rep-num">{r.exEmptyCount ?? 0}</td>
+                          <td className="rep-num">{r.impLoadedCount ?? 0}</td>
+                          <td className="rep-num" style={{ color: '#B45309' }}>{r.pendingAllocationCount ?? 0}</td>
+                          <td><span className="rep-ratio-pill">{r.totalContainers ?? 0}</span></td>
                         </tr>
                       ))}
                     </tbody>
@@ -687,17 +980,25 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r.booking_no}</strong></td>
-                          <td>{r.customer_name || '—'}</td>
+                          <td><span className="rep-doc-id">{r.booking_no}</span></td>
+                          <td style={{ fontWeight: 600 }}>{r.customer_name || '—'}</td>
                           <td>{r.shipping_line_name || '—'}</td>
-                          <td>{formatDate(r.cutoff_datetime)}</td>
+                          <td className="rep-num">{formatDate(r.cutoff_datetime)}</td>
                           <td>
                             <span className="ops-status-pill is-amber">
                               <Clock size={12} /> {r.hoursRemaining} hrs
                             </span>
                           </td>
-                          <td>{r.pendingContainers ?? 0} / {r.totalContainers ?? 0}</td>
-                          <td>{r.status}</td>
+                          <td>
+                            <span className="rep-ratio-pill">
+                              {r.pendingContainers ?? 0} / {r.totalContainers ?? 0}
+                            </span>
+                          </td>
+                          <td>
+                            <span className={`ops-status-pill ${getStatusPillClass(r.status)}`}>
+                              {r.status}
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -720,17 +1021,24 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r) => (
                         <tr key={r._id}>
-                          <td><strong>{r.lr_no}</strong></td>
-                          <td>{r.booking_no || 'Direct'}</td>
-                          <td>{r.customer_name || '—'}</td>
-                          <td>{r.vehicle_number || '—'} • {r.driver_name || '—'}</td>
-                          <td>{formatDate(r.delivery_date)}</td>
+                          <td><span className="rep-doc-id">{r.lr_no}</span></td>
+                          <td><span className="rep-ref-badge">{r.booking_no || 'Direct'}</span></td>
+                          <td style={{ fontWeight: 600 }}>{r.customer_name || '—'}</td>
+                          <td>
+                            <div>{r.vehicle_number || '—'}</div>
+                            <div className="rep-sub-meta">{r.driver_name || '—'}</div>
+                          </td>
+                          <td className="rep-num">{formatDate(r.delivery_date)}</td>
                           <td>
                             <span className="ops-status-pill is-amber">
                               <FileWarning size={12} /> {r.daysElapsed} days
                             </span>
                           </td>
-                          <td>{r.status}</td>
+                          <td>
+                            <span className={`ops-status-pill ${getStatusPillClass(r.status)}`}>
+                              {r.status}
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -754,24 +1062,28 @@ export const ReportsOverviewPage = () => {
                       <tbody>
                         {rowsArray.map((r) => (
                           <tr key={r._id}>
-                            <td><strong>{r.container_no}</strong></td>
-                            <td>{r.lr_no}</td>
-                            <td>{r.booking_no || 'Direct'}</td>
-                            <td>{formatDate(r.effective_date)}</td>
-                            <td>{formatDate(r.removal_date)}</td>
-                            <td>{r.daysRemaining} days ({r.retention_days}d policy)</td>
-                            <td><span className="ops-status-pill is-blue">{r.tripStatus}</span></td>
+                            <td><span className="rep-doc-id">{r.container_no}</span></td>
+                            <td><span className="rep-ref-badge">{r.lr_no}</span></td>
+                            <td><span className="rep-ref-badge">{r.booking_no || 'Direct'}</span></td>
+                            <td className="rep-num">{formatDate(r.effective_date)}</td>
+                            <td className="rep-num">{formatDate(r.removal_date)}</td>
+                            <td className="rep-num">{r.daysRemaining} days ({r.retention_days}d policy)</td>
+                            <td>
+                              <span className={`ops-status-pill ${getStatusPillClass(r.tripStatus)}`}>
+                                {r.tripStatus}
+                              </span>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                     {Array.isArray(reportData?.recentPurges) && reportData.recentPurges.length > 0 && (
-                      <div style={{ padding: '16px', borderTop: '1px solid #e2e8f0' }}>
-                        <h4 style={{ margin: '0 0 8px', fontSize: '14px', color: '#0f172a' }}>
-                          <Archive size={14} style={{ verticalAlign: 'middle', marginRight: '6px' }} />
+                      <div style={{ padding: '16px 20px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+                        <h4 style={{ margin: '0 0 8px', fontSize: '0.82rem', fontWeight: 800, color: '#0F172A' }}>
+                          <Archive size={14} style={{ verticalAlign: 'middle', marginRight: '6px', color: '#6D28D9' }} />
                           Recent Purge Executions
                         </h4>
-                        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                           {reportData.recentPurges.map((p, idx) => (
                             <span key={p._id || idx} className="ops-status-pill is-purple">
                               {formatDate(p.run_date)} — Purged {p.purged_count ?? 0} containers
@@ -799,13 +1111,19 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r.customerName || '—'}</strong></td>
-                          <td>{r.totalLRs ?? 0}</td>
-                          <td>{r.containerCount ?? 0}</td>
-                          <td>{formatCurrency(r.totalFreight)}</td>
-                          <td>{formatCurrency(r.totalExpenses)}</td>
-                          <td><strong>{formatCurrency(r.netProfit)}</strong></td>
-                          <td>{Number(r.profitMargin || 0).toFixed(1)}%</td>
+                          <td style={{ fontWeight: 700, color: '#0F172A' }}>{r.customerName || '—'}</td>
+                          <td className="rep-num">{r.totalLRs ?? 0}</td>
+                          <td className="rep-num">{r.containerCount ?? 0}</td>
+                          <td className="rep-num">{formatCurrency(r.totalFreight)}</td>
+                          <td className="rep-num">{formatCurrency(r.totalExpenses)}</td>
+                          <td className="rep-num" style={{ color: Number(r.netProfit) >= 0 ? '#047857' : '#B91C1C' }}>
+                            {formatCurrency(r.netProfit)}
+                          </td>
+                          <td>
+                            <span className="ops-status-pill is-green">
+                              {Number(r.profitMargin || 0).toFixed(1)}%
+                            </span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -828,16 +1146,17 @@ export const ReportsOverviewPage = () => {
                     <tbody>
                       {rowsArray.map((r, i) => (
                         <tr key={r._id || i}>
-                          <td><strong>{r.lr_no}</strong></td>
-                          <td>{formatDate(r.lr_date)}</td>
-                          <td>{r.customer_name || '—'}</td>
-                          <td>{r.vehicle_number || '—'}</td>
-                          <td>{formatCurrency(r.freight_amount)}</td>
-                          <td>{formatCurrency(r.totalExpenses)}</td>
-                          <td>
-                            <strong style={{ color: Number(r.netProfit) >= 0 ? '#15803d' : '#b91c1c' }}>
-                              {formatCurrency(r.netProfit)}
-                            </strong>
+                          <td><span className="rep-doc-id">{r.lr_no}</span></td>
+                          <td className="rep-num">{formatDate(r.lr_date)}</td>
+                          <td style={{ fontWeight: 600 }}>{r.customer_name || '—'}</td>
+                          <td><span className="rep-ref-badge">{r.vehicle_number || '—'}</span></td>
+                          <td className="rep-num">{formatCurrency(r.freight_amount)}</td>
+                          <td className="rep-num">{formatCurrency(r.totalExpenses)}</td>
+                          <td
+                            className="rep-num"
+                            style={{ color: Number(r.netProfit) >= 0 ? '#047857' : '#B91C1C' }}
+                          >
+                            {formatCurrency(r.netProfit)}
                           </td>
                         </tr>
                       ))}

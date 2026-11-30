@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { ContainerRegister } from '../models/ContainerRegister.model.js';
 import { LR } from '../models/LR.model.js';
 import { Booking } from '../models/Booking.model.js';
@@ -36,17 +37,17 @@ export const getContainerRegister = async (req, res, next) => {
     }
 
     // Fetch all matching container records
-    const [rawEntries, totalRecords] = await Promise.all([
+    const [rawEntries] = await Promise.all([
       ContainerRegister.find(filter)
         .populate({
           path: 'lr',
           select:
-            'lr_no vehicle_number truck_size driver_name driver_mobile status planned_date departure_date transporter_name container_lines containers payload_capacity tare_weight container_category container_allocation_status shipping_line_seal_no e_seal_no operation_type lr_category',
+            'lr_no company vehicle_number truck_size driver_name driver_mobile status planned_date departure_date transporter_name container_lines containers payload_capacity tare_weight container_category container_allocation_status shipping_line_seal_no e_seal_no operation_type lr_category',
         })
         .populate({
           path: 'booking',
           select:
-            'booking_no customer consignor consignee shipping_line port pod container_status commodity container_category payload_capacity tare_weight shipping_line_seal_no operation_type',
+            'booking_no company customer consignor consignee shipping_line port pod container_status commodity container_category payload_capacity tare_weight shipping_line_seal_no operation_type',
           populate: [
             { path: 'customer', select: 'name phone' },
             { path: 'shipping_line', select: 'name code' },
@@ -54,13 +55,22 @@ export const getContainerRegister = async (req, res, next) => {
         })
         .sort({ effective_date: -1 })
         .lean(),
-      ContainerRegister.countDocuments(filter),
     ]);
+
+    const companyScope = req.headers['x-company-id'] || req.query.company;
+    const scopedEntries =
+      companyScope && mongoose.Types.ObjectId.isValid(companyScope)
+        ? rawEntries.filter(
+            (e) =>
+              String(e.lr?.company || '') === String(companyScope) ||
+              String(e.booking?.company || '') === String(companyScope)
+          )
+        : rawEntries;
 
     const now = Date.now();
 
     // Map each entry to calculate dynamic retention days & risk status
-    const enriched = rawEntries.map((entry) => {
+    const enriched = scopedEntries.map((entry) => {
       const effDate = entry.effective_date ? new Date(entry.effective_date).getTime() : now;
       const daysElapsed = Math.max(0, Math.floor((now - effDate) / (1000 * 60 * 60 * 24)));
       const retentionDays = entry.retention_days || 30;

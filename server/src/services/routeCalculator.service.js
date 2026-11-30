@@ -2,7 +2,9 @@ import envConfig from '../config/env.js';
 import { DistanceMaster } from '../models/DistanceMaster.model.js';
 import { ApiError } from '../utils/customError.js';
 
-// Built-in freight corridor reference matrix used when GOOGLE_MAPS_API_KEY is absent
+const geocodeCache = new Map();
+
+// Built-in freight corridor reference matrix used when live geocoding/API is unavailable or for corridor toll estimates
 const CORRIDOR_REFERENCE = [
   { a: 'sanand', b: 'changodar', km: 18, tolls: [], toll_inr: 0 },
   { a: 'sanand', b: 'ahmedabad', km: 28, tolls: [], toll_inr: 0 },
@@ -151,6 +153,138 @@ const parseGoogleRoutesResponse = (routesJson, stopsChain) => {
   return parsed;
 };
 
+const resolveSegmentTollEstimate = async (from, to, km) => {
+  const masterRecord = await DistanceMaster.findDistanceBetween(from, to).catch(() => null);
+  if (masterRecord && masterRecord.toll_charges > 0) {
+    return {
+      estimated_toll_inr: Math.round(masterRecord.toll_charges),
+      toll_plazas: [`NH Highway Toll (${from} - ${to})`],
+      toll_source: 'DISTANCE_MASTER',
+    };
+  }
+
+  const ref = lookupReferenceCorridor(from, to);
+  if (ref) {
+    return {
+      estimated_toll_inr: Math.round(ref.toll_inr),
+      toll_plazas: ref.tolls,
+      toll_source: 'CORRIDOR_REFERENCE',
+    };
+  }
+
+  const plazaCount = km >= 220 ? 3 : km >= 110 ? 2 : km >= 45 ? 1 : 0;
+  const estToll = plazaCount > 0 ? Math.round(km * 3.1) : 0;
+  const shortFrom = from.split(/[\s,]+/)[0] || from;
+  const shortTo = to.split(/[\s,]+/)[0] || to;
+  const plazas = Array.from(
+    { length: plazaCount },
+    (_, idx) => `${shortFrom}-${shortTo} NH Plaza ${idx + 1}`
+  );
+  return {
+    estimated_toll_inr: estToll,
+    toll_plazas: plazas,
+    toll_source: 'ESTIMATED',
+  };
+};
+
+const geocodeIndiaPlace = async (placeName) => {
+  const key = placeName.trim().toLowerCase();
+  if (!key) return null;
+  if (geocodeCache.has(key)) return geocodeCache.get(key);
+
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=${encodeURIComponent(
+    placeName.trim()
+  )}`;
+  const res = await fetch(url, {
+    headers: { 'User-Agent': 'GoyamLogisticsERP/1.0' },
+    signal: AbortSignal.timeout(4500),
+  });
+  if (!res.ok) return null;
+  const arr = await res.json();
+  if (!Array.isArray(arr) || arr.length === 0) return null;
+
+  const coords = {
+    lat: Number(arr[0].lat),
+    lon: Number(arr[0].lon),
+    display_name: arr[0].display_name || placeName,
+  };
+  geocodeCache.set(key, coords);
+  return coords;
+};
+
+const calculateOsrmRoutes = async (stopsChain) => {
+  const coords = [];
+  for (const stop of stopsChain) {
+    const pt = await geocodeIndiaPlace(stop);
+    if (!pt || Number.isNaN(pt.lat) || Number.isNaN(pt.lon)) {
+      return [];
+    }
+    coords.push(pt);
+  }
+
+  const coordStr = coords.map((c) => `${c.lon},${c.lat}`).join(';');
+  const alternativesParam = stopsChain.length === 2 ? 'true' : 'false';
+  const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=false&alternatives=${alternativesParam}`;
+
+  const osrmRes = await fetch(osrmUrl, { signal: AbortSignal.timeout(5000) });
+  if (!osrmRes.ok) return [];
+  const osrmJson = await osrmRes.json();
+  const rawRoutes = Array.isArray(osrmJson?.routes) ? osrmJson.routes : [];
+  if (rawRoutes.length === 0) return [];
+
+  const parsed = [];
+  for (let rIdx = 0; rIdx < rawRoutes.length; rIdx += 1) {
+    const route = rawRoutes[rIdx];
+    const legs = Array.isArray(route.legs) ? route.legs : [];
+    const segments = [];
+
+    for (let lIdx = 0; lIdx < legs.length; lIdx += 1) {
+      const leg = legs[lIdx];
+      const km = Math.round(((Number(leg.distance || 0)) / 1000) * 10) / 10;
+      const mins = Number(leg.duration || 0) / 60;
+      const fromLabel = stopsChain[lIdx] || `Stop ${lIdx + 1}`;
+      const toLabel = stopsChain[lIdx + 1] || `Stop ${lIdx + 2}`;
+      const tollData = await resolveSegmentTollEstimate(fromLabel, toLabel, km);
+
+      segments.push({
+        from: fromLabel,
+        to: toLabel,
+        distance_km: km,
+        duration_text: formatDurationText(mins),
+        estimated_toll_inr: tollData.estimated_toll_inr,
+        toll_plazas: tollData.toll_plazas,
+        source: 'OPENSTREETMAP_OSRM',
+      });
+    }
+
+    const totalKm = Math.round(segments.reduce((sum, s) => sum + s.distance_km, 0) * 10) / 10;
+    const totalToll = Math.round(segments.reduce((sum, s) => sum + s.estimated_toll_inr, 0));
+    const totalMins = Number(route.duration || 0) / 60;
+    const allPlazas = Array.from(new Set(segments.flatMap((s) => s.toll_plazas)));
+    const summaryText = route.legs?.map((l) => l.summary).filter(Boolean).join(' -> ');
+
+    parsed.push({
+      route_label: summaryText
+        ? `Highway via ${summaryText}`
+        : rIdx === 0
+        ? `Shortest Highway Route (${stopsChain.join(' -> ')})`
+        : `Alternate Highway Route ${rIdx + 1}`,
+      provider: 'OPENSTREETMAP_OSRM',
+      is_shortest: false,
+      total_distance_km: totalKm,
+      total_duration_text: formatDurationText(totalMins),
+      estimated_toll_inr: totalToll,
+      toll_plaza_count: allPlazas.length,
+      toll_plazas: allPlazas,
+      segments,
+    });
+  }
+
+  parsed.sort((a, b) => a.total_distance_km - b.total_distance_km);
+  if (parsed[0]) parsed[0].is_shortest = true;
+  return parsed;
+};
+
 export const calculateRoutePlan = async ({ origin, destination, intermediates = [] }) => {
   const cleanOrigin = String(origin || '').trim();
   const cleanDest = String(destination || '').trim();
@@ -165,7 +299,7 @@ export const calculateRoutePlan = async ({ origin, destination, intermediates = 
   const stopsChain = [cleanOrigin, ...cleanIntermediates, cleanDest];
   let routes = [];
   let provider = 'FALLBACK_ESTIMATE';
-  let notice = 'Google Maps API key not configured — calculated via DistanceMaster & corridor estimator.';
+  let notice = 'Calculated via DistanceMaster & built-in corridor estimator.';
 
   if (envConfig.googleMapsApiKey) {
     try {
@@ -190,6 +324,7 @@ export const calculateRoutePlan = async ({ origin, destination, intermediates = 
           languageCode: 'en-IN',
           units: 'METRIC',
         }),
+        signal: AbortSignal.timeout(6000),
       });
 
       if (googleRes.ok) {
@@ -201,10 +336,24 @@ export const calculateRoutePlan = async ({ origin, destination, intermediates = 
           notice = 'Live route distances & toll estimates retrieved via Google Maps Routes API.';
         }
       } else {
-        notice = `Google Maps API returned ${googleRes.status} — using fallback corridor calculation.`;
+        notice = `Google Maps API returned ${googleRes.status} — trying free OSRM live routing.`;
       }
     } catch (err) {
       notice = `Google Maps request fallback (${err.message}).`;
+    }
+  }
+
+  if (routes.length === 0) {
+    try {
+      const osrmRoutes = await calculateOsrmRoutes(stopsChain);
+      if (osrmRoutes.length > 0) {
+        routes = osrmRoutes;
+        provider = 'OPENSTREETMAP_OSRM';
+        notice =
+          'Live road distances retrieved via free OpenStreetMap OSRM (zero billing required); tolls are estimated per highway corridor.';
+      }
+    } catch (err) {
+      // Fall through cleanly to local DistanceMaster/corridor fallback
     }
   }
 

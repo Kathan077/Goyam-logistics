@@ -32,6 +32,9 @@ export const getBookingRegisterReport = async (filters = {}) => {
   if (filters.status) {
     match.status = filters.status;
   }
+  if (filters.financial_year && filters.financial_year !== 'ALL') {
+    match.financial_year = filters.financial_year;
+  }
 
   const results = await Booking.aggregate([
     { $match: match },
@@ -56,11 +59,20 @@ export const getBookingRegisterReport = async (filters = {}) => {
         booking_no: 1,
         booking_date: 1,
         status: 1,
+        financial_year: 1,
+        operation_type: 1,
+        commercial_doc_type: 1,
+        commercial_doc_no: 1,
+        booking_validation_date: 1,
+        shipping_line_seal_no: 1,
+        container_allocation_status: 1,
         shipping_line_booking_ref_no: 1,
         customerName: { $arrayElemAt: ['$customerDetails.name', 0] },
         shippingLineName: { $arrayElemAt: ['$shippingLineDetails.name', 0] },
         consignor: 1,
         consignee: 1,
+        pickup_location: 1,
+        loading_location: 1,
         destination: 1,
         cutoff_datetime: 1,
         container_lines: 1,
@@ -495,14 +507,24 @@ export const getPendingPODReport = async (companyId = undefined) => {
  * Report 10: Container Retention Register & Purge Log Report
  * Active containers currently held under retention, days until removal, and historical purge logs
  */
-export const getContainerRetentionReport = async () => {
-  const [activeContainers, recentPurges] = await Promise.all([
+export const getContainerRetentionReport = async (company = null) => {
+  const [rawContainers, recentPurges] = await Promise.all([
     ContainerRegister.find()
-      .populate('lr', 'status vehicle_number')
+      .populate('lr', 'status vehicle_number company')
+      .populate('booking', 'company')
       .sort({ removal_date: 1 })
       .lean(),
     PurgeLog.find().sort({ run_date: -1 }).limit(10).lean(),
   ]);
+
+  const activeContainers =
+    company && mongoose.Types.ObjectId.isValid(company)
+      ? rawContainers.filter(
+          (c) =>
+            String(c.lr?.company || '') === String(company) ||
+            String(c.booking?.company || '') === String(company)
+        )
+      : rawContainers;
 
   const now = new Date();
   const enhancedContainers = activeContainers.map((c) => {

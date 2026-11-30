@@ -18,6 +18,7 @@ import {
 import AppLayout from '../../components/layout/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import { locationService, distanceService } from '../../services/master.service';
+import lrService from '../../services/lr.service';
 import '../bookings/booking.css';
 import '../opsModules.css';
 
@@ -78,6 +79,8 @@ export const LocationsPage = () => {
   const [locationForm, setLocationForm] = useState(EMPTY_LOCATION_FORM);
   const [distanceForm, setDistanceForm] = useState(EMPTY_DISTANCE_FORM);
   const [saving, setSaving] = useState(false);
+  const [calculatingRoute, setCalculatingRoute] = useState(false);
+  const [routeCalcHint, setRouteCalcHint] = useState('');
 
   useEffect(() => {
     if (routeLocation.pathname.includes('/distances')) {
@@ -271,6 +274,50 @@ export const LocationsPage = () => {
       loadDistances();
     } catch (err) {
       setErrorMsg(err.message || 'Failed to toggle route status.');
+    }
+  };
+
+  const handleAutoCalculateDistance = async () => {
+    const origin = distanceForm.from_location.trim();
+    const destination = distanceForm.to_location.trim();
+    if (!origin || !destination) {
+      setErrorMsg('Enter both From Origin Location and To Destination Location to calculate.');
+      return;
+    }
+    try {
+      setCalculatingRoute(true);
+      setErrorMsg('');
+      setRouteCalcHint('');
+      const res = await lrService.calculateRoute({ origin, destination });
+      const data = res?.data || res;
+      const shortest = data?.recommended_route || data?.routes?.[0];
+      if (!shortest) {
+        setErrorMsg('Could not fetch route estimate.');
+        return;
+      }
+      const hrsMatch = String(shortest.total_duration_text || '').match(/(\d+)\s*hr(?:\s*(\d+)\s*min)?/i);
+      const minsMatch = String(shortest.total_duration_text || '').match(/^(\d+)\s*min/i);
+      let estHours = '';
+      if (hrsMatch) {
+        estHours = String(
+          Math.round((Number(hrsMatch[1] || 0) + Number(hrsMatch[2] || 0) / 60) * 10) / 10
+        );
+      } else if (minsMatch) {
+        estHours = String(Math.round((Number(minsMatch[1] || 0) / 60) * 10) / 10);
+      }
+      setDistanceForm((prev) => ({
+        ...prev,
+        distance_km: String(shortest.total_distance_km || prev.distance_km || ''),
+        toll_charges: String(shortest.estimated_toll_inr ?? prev.toll_charges ?? '0'),
+        estimated_duration_hours: estHours || prev.estimated_duration_hours,
+      }));
+      setRouteCalcHint(
+        `${data.provider || 'ROUTE_API'}: ${shortest.total_distance_km} km, Toll ₹${shortest.estimated_toll_inr} (${shortest.toll_plaza_count ?? 0} plazas)`
+      );
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to calculate distance.');
+    } finally {
+      setCalculatingRoute(false);
     }
   };
 
@@ -881,6 +928,34 @@ export const LocationsPage = () => {
                         }
                         placeholder="e.g. 6.5"
                       />
+                    </div>
+                    <div
+                      style={{
+                        gridColumn: '1 / -1',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                        paddingTop: '4px',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="ops-btn-secondary"
+                        onClick={handleAutoCalculateDistance}
+                        disabled={calculatingRoute}
+                      >
+                        <Navigation size={14} />
+                        <span>
+                          {calculatingRoute ? 'Calculating...' : 'Auto-Calculate KM & Toll'}
+                        </span>
+                      </button>
+                      {routeCalcHint && (
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: '#047857' }}>
+                          {routeCalcHint}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

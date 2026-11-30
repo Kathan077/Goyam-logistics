@@ -14,7 +14,7 @@ import { Booking } from '../models/Booking.model.js';
 import { LR } from '../models/LR.model.js';
 import { ContainerRegister } from '../models/ContainerRegister.model.js';
 import { LocationMaster } from '../models/LocationMaster.model.js';
-import { DistanceMaster } from '../models/DistanceMaster. model.js';
+import { DistanceMaster } from '../models/DistanceMaster.model.js';
 
 const assert = (cond, msg) => {
   if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`);
@@ -314,6 +314,20 @@ async function runQABugfixTests() {
     assert(
       isoBookingsRes.ok && Array.isArray(isoBookingsJson.data) && isoBookingsJson.data.length === 0,
       'Reports bookings isolated strictly to active x-company-id'
+    );
+
+    const isoCrRes = await fetch(`${baseUrl}/container-register`, { headers: isolatedHeaders });
+    const isoCrJson = await isoCrRes.json();
+    assert(
+      isoCrRes.ok && Array.isArray(isoCrJson.data) && isoCrJson.data.length === 0,
+      'ContainerRegister isolated strictly to active x-company-id'
+    );
+
+    const isoCrReportRes = await fetch(`${baseUrl}/reports/container-retention`, { headers: isolatedHeaders });
+    const isoCrReportJson = await isoCrReportRes.json();
+    assert(
+      isoCrReportRes.ok && Array.isArray(isoCrReportJson.data?.activeContainers) && isoCrReportJson.data.activeContainers.length === 0,
+      'Container Retention report isolated strictly to active x-company-id'
     );
 
     const lrReportRes = await fetch(

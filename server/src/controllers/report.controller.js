@@ -97,7 +97,7 @@ export const getPendingPODReport = async (req, res, next) => {
 
 export const getContainerRetentionReport = async (req, res, next) => {
   try {
-    const data = await reportService.getContainerRetentionReport();
+    const data = await reportService.getContainerRetentionReport(getCompanyScope(req));
     return ApiResponse.success(res, data, 'Container retention & purge report generated successfully');
   } catch (error) {
     next(error);

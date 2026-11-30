@@ -150,6 +150,19 @@ const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
                     </strong>
                   </>
                 )}
+                {lr.financial_year && (
+                  <>
+                    {' • '}
+                    FY: <strong>{lr.financial_year}</strong>
+                  </>
+                )}
+                {lr.commercial_doc_type && (
+                  <>
+                    {' • '}
+                    {lr.commercial_doc_type}:{' '}
+                    <strong>{lr.commercial_doc_no || '—'}</strong>
+                  </>
+                )}
               </p>
             </div>
           </div>

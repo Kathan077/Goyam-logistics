@@ -273,8 +273,10 @@
 }
 
 /* ── 3. View Mode Switcher in Toolbar ── */
+.bookings-toolbar-card.drivers-toolbar-container,
 .drivers-toolbar-container {
   display: flex;
+  flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -292,13 +294,13 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .drivers-search-wrapper {
   position: relative;
-  min-width: 200px;
-  max-width: 280px;
+  min-width: 230px;
+  max-width: 290px;
   flex: 1;
 }
 
@@ -392,6 +394,7 @@
   border-radius: 12px;
   border: 1px solid #E2E8F0;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .btn-view-toggle {
