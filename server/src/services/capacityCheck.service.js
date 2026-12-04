@@ -13,7 +13,8 @@ export const parseLengthFeet = (sizeString) => {
   const clean = sizeString.trim().toLowerCase();
   if (clean.includes('40')) return 40;
   if (clean.includes('20')) return 20;
-  return 0;
+  const numMatch = clean.match(/(\d+(?:\.\d+)?)/);
+  return numMatch ? parseFloat(numMatch[1]) : 0;
 };
 
 /**
@@ -24,7 +25,7 @@ export const parseLengthFeet = (sizeString) => {
  * - 20 ft Truck: [20ft] Accepted, [20ft+20ft] Declined, [40ft] Declined
  * - 40 ft Truck: [40ft] Accepted, [20ft+20ft] Accepted, [40ft+20ft] Declined, [40ft+40ft] Declined
  *
- * @param {string} truckSize '20 ft' or '40 ft'
+ * @param {string} truckSize '20 ft' or '40 ft' or custom manual size
  * @param {Array<object|string>} containers Container rows or size strings
  * @returns {{ isValid: boolean, capacityFt: number, usedFt: number, remainingFt: number, error: string|null, metricsDisplay: string }}
  */
@@ -32,13 +33,23 @@ export const checkTruckCapacity = (truckSize, containers = []) => {
   const capacityFt = parseLengthFeet(truckSize);
 
   if (!capacityFt) {
+    if (!truckSize || !String(truckSize).trim()) {
+      return {
+        isValid: false,
+        capacityFt: 0,
+        usedFt: 0,
+        remainingFt: 0,
+        error: `Invalid truck size: '${truckSize}'. Truck size is required.`,
+        metricsDisplay: 'Capacity: 0 ft | Used: 0 ft | Remaining: 0 ft',
+      };
+    }
     return {
-      isValid: false,
+      isValid: !Array.isArray(containers) || containers.length <= 2,
       capacityFt: 0,
       usedFt: 0,
       remainingFt: 0,
-      error: `Invalid truck size: '${truckSize}'. Allowed sizes are 20 ft or 40 ft.`,
-      metricsDisplay: 'Capacity: 0 ft | Used: 0 ft | Remaining: 0 ft',
+      error: Array.isArray(containers) && containers.length > 2 ? 'An LR truck cannot carry more than 2 containers.' : null,
+      metricsDisplay: `Custom Truck: ${String(truckSize).trim()}`,
     };
   }
 

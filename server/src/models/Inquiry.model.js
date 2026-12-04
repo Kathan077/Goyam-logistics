@@ -91,12 +91,12 @@ const inquirySchema = new mongoose.Schema(
     },
     container_size: {
       type: String,
-      enum: [CONTAINER_SIZES.FT_20, CONTAINER_SIZES.FT_40, '40 ft HC'],
+      trim: true,
       default: CONTAINER_SIZES.FT_20,
     },
     container_type: {
       type: String,
-      enum: ALL_CONTAINER_TYPES,
+      trim: true,
       default: CONTAINER_TYPES.DRY,
     },
     container_category: {

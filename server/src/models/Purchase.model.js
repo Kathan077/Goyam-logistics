@@ -22,7 +22,7 @@ const purchaseItemSchema = new mongoose.Schema(
     quantity: { type: Number, required: true, min: [0.01, 'Quantity must be greater than 0.'] },
     unit: { type: String, trim: true, default: 'Nos' },
     rate: { type: Number, required: true, min: [0, 'Rate cannot be negative.'] },
-    gst_percent: { type: Number, default: 18, min: 0, max: 28 },
+    gst_percent: { type: Number, default: 18, min: 0, max: 100 },
     line_total: { type: Number, default: 0, min: 0 },
   },
   { _id: false }
@@ -84,10 +84,7 @@ const purchaseSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      enum: {
-        values: ALL_PURCHASE_CATEGORIES,
-        message: '{VALUE} is not a valid purchase category.',
-      },
+      trim: true,
       default: PURCHASE_CATEGORIES.SPARE_PARTS,
       index: true,
     },

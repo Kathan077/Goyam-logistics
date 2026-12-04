@@ -19,6 +19,7 @@ import AppLayout from '../../components/layout/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import { locationService, distanceService } from '../../services/master.service';
 import lrService from '../../services/lr.service';
+import SelectWithOther from '../../components/common/SelectWithOther';
 import '../bookings/booking.css';
 import '../opsModules.css';
 
@@ -750,17 +751,19 @@ export const LocationsPage = () => {
                     </div>
                     <div>
                       <label className="ops-label">Terminal Type *</label>
-                      <select
+                      <SelectWithOther
                         className="ops-select"
                         value={locationForm.type}
                         onChange={(e) => setLocationForm({ ...locationForm, type: e.target.value })}
+                        inputPlaceholder="e.g. Warehouse / Weighbridge"
+                        required
                       >
                         {LOCATION_TYPES.map((t) => (
                           <option key={t.value} value={t.value}>
                             {t.label}
                           </option>
                         ))}
-                      </select>
+                      </SelectWithOther>
                     </div>
                     <div>
                       <label className="ops-label">City *</label>

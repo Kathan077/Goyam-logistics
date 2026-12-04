@@ -21,13 +21,17 @@ import {
   ExternalLink,
   Calendar,
   Layers,
-  Power
+  Power,
+  User,
+  Building2
 } from 'lucide-react';
 import AppLayout from '../../components/layout/AppLayout';
 import vehicleService from '../../services/vehicle.service';
+import driverService from '../../services/driver.service';
 import { useAuth } from '../../context/AuthContext';
 import VehicleFormModal from './VehicleFormModal';
 import VehicleDetailsDrawer from './VehicleDetailsDrawer';
+import DriverDetailsDrawer from './DriverDetailsDrawer';
 import CreateLRModal from '../lrs/CreateLRModal';
 import './vehicles.css';
 
@@ -71,7 +75,27 @@ export const VehiclesPage = () => {
   const [vehicleToEdit, setVehicleToEdit] = useState(null);
   const [drawerVehicle, setDrawerVehicle] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [linkedDriverDrawer, setLinkedDriverDrawer] = useState(null);
+  const [isDriverDrawerOpen, setIsDriverDrawerOpen] = useState(false);
   const [isLRModalOpen, setIsLRModalOpen] = useState(false);
+
+  const handleInspectDriver = async (drvRef) => {
+    const drvId = typeof drvRef === 'object' ? drvRef?._id : drvRef;
+    if (!drvId) return;
+    try {
+      const res = await driverService.getDriverById(drvId);
+      const drv = res?.data || res;
+      if (drv) {
+        setLinkedDriverDrawer(drv);
+        setIsDriverDrawerOpen(true);
+      }
+    } catch (err) {
+      if (typeof drvRef === 'object' && drvRef?.name) {
+        setLinkedDriverDrawer(drvRef);
+        setIsDriverDrawerOpen(true);
+      }
+    }
+  };
   const [copiedId, setCopiedId] = useState(null);
 
   // Debounce search input
@@ -666,19 +690,40 @@ export const VehiclesPage = () => {
                       </div>
                     </td>
 
-                    {/* Transporter & Fleet */}
+                    {/* Transporter, Company Ownership & Linked Driver */}
                     <td>
                       <div className="vehicle-meta-stack">
                         <span className="vehicle-carrier-name">
-                          {v.type === 'Market' ? (v.transporter_name || 'Market Attached Carrier') : 'Goyam Dedicated Fleet'}
+                          {v.owner_company_name ||
+                            (v.type === 'Market'
+                              ? v.transporter_name || 'Market Attached Carrier'
+                              : 'Goyam Dedicated Fleet')}
                         </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span className={`badge-fleet-type ${v.type === 'Own' ? 'own' : 'market'}`} style={{ width: 'fit-content' }}>
-                            {v.type === 'Own' ? 'Own Fleet' : 'Market Hired'}
-                          </span>
-                          <span className="vehicle-carrier-sub">
-                            {v.type === 'Own' ? 'In-House Asset' : 'Vendor Attached'}
-                          </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          {v.owner_company_code ? (
+                            <span className="company-owner-pill font-mono">
+                              <Building2 size={11} />
+                              <span>{v.owner_company_code}</span>
+                            </span>
+                          ) : (
+                            <span className={`badge-fleet-type ${v.type === 'Own' ? 'own' : 'market'}`} style={{ width: 'fit-content' }}>
+                              {v.type === 'Own' ? 'Own Fleet' : 'Market Hired'}
+                            </span>
+                          )}
+                          {(v.assigned_driver || v.assigned_driver_name) && (
+                            <button
+                              type="button"
+                              className="linked-partner-chip"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleInspectDriver(v.assigned_driver);
+                              }}
+                              title="Click to inspect linked driver profile"
+                            >
+                              <User size={11} />
+                              <span>{v.assigned_driver?.name || v.assigned_driver_name}</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -772,10 +817,35 @@ export const VehiclesPage = () => {
                   </span>
                 </div>
 
-                <div className="vehicle-card-specs">
-                  <span className={`badge-fleet-type ${v.type === 'Own' ? 'own' : 'market'}`}>
-                    {v.type === 'Own' ? 'Own Goyam Fleet' : `Market • ${v.transporter_name || 'Carrier'}`}
-                  </span>
+                <div className="vehicle-card-specs" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  {v.owner_company_name ? (
+                    <span className="company-owner-pill">
+                      <Building2 size={11} />
+                      <span>
+                        {v.owner_company_name}
+                        {v.owner_company_code ? ` (${v.owner_company_code})` : ''}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className={`badge-fleet-type ${v.type === 'Own' ? 'own' : 'market'}`}>
+                      {v.type === 'Own' ? 'Own Goyam Fleet' : `Market • ${v.transporter_name || 'Carrier'}`}
+                    </span>
+                  )}
+
+                  {(v.assigned_driver || v.assigned_driver_name) && (
+                    <button
+                      type="button"
+                      className="linked-partner-chip"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleInspectDriver(v.assigned_driver);
+                      }}
+                      title="Inspect linked driver"
+                    >
+                      <User size={11} />
+                      <span>{v.assigned_driver?.name || v.assigned_driver_name}</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Compliance Box */}
@@ -908,6 +978,25 @@ export const VehiclesPage = () => {
           }}
           onCreateLR={(v) => {
             setIsLRModalOpen(true);
+          }}
+          onInspectDriver={(drvRef) => {
+            setIsDrawerOpen(false);
+            handleInspectDriver(drvRef);
+          }}
+        />
+
+        <DriverDetailsDrawer
+          isOpen={isDriverDrawerOpen}
+          onClose={() => setIsDriverDrawerOpen(false)}
+          driver={linkedDriverDrawer}
+          onInspectVehicle={(vehRef) => {
+            const vid = typeof vehRef === 'object' ? vehRef?._id : vehRef;
+            const found = vehicles.find((item) => item._id === vid);
+            setIsDriverDrawerOpen(false);
+            if (found) {
+              setDrawerVehicle(found);
+              setIsDrawerOpen(true);
+            }
           }}
         />
 

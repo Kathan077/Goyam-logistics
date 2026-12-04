@@ -65,6 +65,74 @@ export const createBookingSchema = z
     pickup_location: z.string().trim().optional(),
     loading_location: z.string().trim().optional(),
     destination: z.string().trim().optional(),
+    empty_start_location: z.string().trim().optional(),
+    empty_container_pickup_location: z.string().trim().optional(),
+    loaded_pickup_location: z.string().trim().optional(),
+    loaded_container_drop_location: z.string().trim().optional(),
+    pickup_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    drop_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    via_stops: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          distance_km: z.coerce.number().min(0).optional().default(0),
+          sequence: z.coerce.number().int().min(1).optional().default(1),
+        })
+      )
+      .optional(),
+    total_distance_km: z.coerce.number().min(0).optional(),
+    toll_expense: z.coerce.number().min(0).optional(),
+    route_plan: z.any().optional(),
+    empty_start_location: z.string().trim().optional().default(''),
+    empty_container_pickup_location: z.string().trim().optional().default(''),
+    loaded_pickup_location: z.string().trim().optional().default(''),
+    loaded_container_drop_location: z.string().trim().optional().default(''),
+    pickup_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    drop_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    via_stops: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          distance_km: z.coerce.number().min(0).optional().default(0),
+          sequence: z.coerce.number().int().min(1).optional().default(1),
+        })
+      )
+      .optional(),
+    total_distance_km: z.coerce.number().min(0).optional(),
+    toll_expense: z.coerce.number().min(0).optional(),
+    route_plan: z.any().optional(),
     cutoff_datetime: z.coerce.date().optional(),
     vessel_name: z.string().trim().optional().default(''),
     voyage_no: z.string().trim().optional().default(''),
@@ -107,6 +175,74 @@ export const updateBookingSchema = z
     pickup_location: z.string().trim().optional(),
     loading_location: z.string().trim().optional(),
     destination: z.string().trim().optional(),
+    empty_start_location: z.string().trim().optional(),
+    empty_container_pickup_location: z.string().trim().optional(),
+    loaded_pickup_location: z.string().trim().optional(),
+    loaded_container_drop_location: z.string().trim().optional(),
+    pickup_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    drop_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    via_stops: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          distance_km: z.coerce.number().min(0).optional().default(0),
+          sequence: z.coerce.number().int().min(1).optional().default(1),
+        })
+      )
+      .optional(),
+    total_distance_km: z.coerce.number().min(0).optional(),
+    toll_expense: z.coerce.number().min(0).optional(),
+    route_plan: z.any().optional(),
+    empty_start_location: z.string().trim().optional().default(''),
+    empty_container_pickup_location: z.string().trim().optional().default(''),
+    loaded_pickup_location: z.string().trim().optional().default(''),
+    loaded_container_drop_location: z.string().trim().optional().default(''),
+    pickup_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    drop_locations: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          address: z.string().trim().optional().default(''),
+          notes: z.string().trim().optional().default(''),
+        })
+      )
+      .optional(),
+    via_stops: z
+      .array(
+        z.object({
+          location: z.string().trim().optional().default(''),
+          distance_km: z.coerce.number().min(0).optional().default(0),
+          sequence: z.coerce.number().int().min(1).optional().default(1),
+        })
+      )
+      .optional(),
+    total_distance_km: z.coerce.number().min(0).optional(),
+    toll_expense: z.coerce.number().min(0).optional(),
+    route_plan: z.any().optional(),
     cutoff_datetime: z.coerce.date().optional(),
     vessel_name: z.string().trim().optional(),
     voyage_no: z.string().trim().optional(),

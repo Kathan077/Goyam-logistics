@@ -24,11 +24,10 @@ export const lrContainerInputSchema = z
       .optional()
       .default(''),
     allocation_status: z.enum(['Pending', 'Allocated']).optional().default('Allocated'),
-    container_size: z.enum(ALL_CONTAINER_SIZES, {
-      errorMap: () => ({ message: `Invalid container size. Allowed: ${ALL_CONTAINER_SIZES.join(', ')}` }),
-    }),
+    container_size: z.string().trim().min(1, 'Container size is required.'),
     container_type: z
-      .enum(ALL_CONTAINER_TYPES)
+      .string()
+      .trim()
       .optional()
       .default(CONTAINER_TYPES.DRY),
     container_category: z.enum(['EX', 'IMP']).optional().default('IMP'),
@@ -80,6 +79,8 @@ export const otherExpenseInputSchema = z.object({
  */
 export const createLRSchema = z
   .object({
+    company: z.string().trim().optional().nullable(),
+    lr_no: z.string().trim().toUpperCase().optional().default(''),
     booking: z
       .string({ required_error: 'Linked booking ID is required.' })
       .trim()
@@ -94,9 +95,7 @@ export const createLRSchema = z
       .toUpperCase()
       .min(4, 'Vehicle number must be at least 4 characters.')
       .max(20, 'Vehicle number cannot exceed 20 characters.'),
-    truck_size: z.enum(ALL_TRUCK_SIZES, {
-      errorMap: () => ({ message: `Invalid truck size. Allowed: ${ALL_TRUCK_SIZES.join(', ')}` }),
-    }),
+    truck_size: z.string().trim().min(1, 'Truck size is required.'),
     transporter_name: z.string().trim().optional().default(''),
     driver: z.string().trim().optional().nullable(),
     driver_name: z
@@ -122,7 +121,8 @@ export const createLRSchema = z
     planned_date: z.coerce.date({ required_error: 'Planned trip date is required.' }),
     lr_date: z.coerce.date().optional().nullable(),
     loading_date: z.coerce.date().optional().nullable(),
-    lr_category: z.enum(ALL_LR_CATEGORIES).optional().default(LR_CATEGORIES.STANDARD),
+    lr_category: z.string().trim().optional().default(LR_CATEGORIES.STANDARD),
+    lr_stage: z.string().trim().optional().default('Full Round Trip'),
     e_seal_no: z.string().trim().toUpperCase().optional().default(''),
     shipping_line_seal_no: z.string().trim().toUpperCase().optional().default(''),
     operation_type: z.enum(['Import', 'Export']).optional(),
@@ -134,7 +134,11 @@ export const createLRSchema = z
     payload_capacity: z.coerce.number().min(0).optional(),
     tare_weight: z.coerce.number().min(0).optional(),
     departure_date: z.coerce.date().optional().nullable(),
-    from_location: z.string().trim().min(1, 'Origin location is required.'),
+    empty_start_location: z.string().trim().optional().default(''),
+    empty_container_pickup_location: z.string().trim().optional().default(''),
+    loaded_pickup_location: z.string().trim().optional().default(''),
+    loaded_container_drop_location: z.string().trim().optional().default(''),
+    from_location: z.string().trim().optional().default(''),
     pickup_locations: z
       .array(
         z.object({
@@ -156,7 +160,10 @@ export const createLRSchema = z
       )
       .optional()
       .default([]),
-    to_location: z.string().trim().min(1, 'Destination location is required.'),
+    to_location: z.string().trim().optional().default(''),
+    destination: z.string().trim().optional().default(''),
+    port: z.string().trim().optional().default(''),
+    pod: z.string().trim().optional().default(''),
     total_distance_km: z.number().min(0).optional().default(0),
     route_plan: z.any().optional(),
 

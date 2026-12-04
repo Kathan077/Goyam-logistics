@@ -1,4 +1,6 @@
 import lrService from '../services/lr.service.js';
+import { Booking } from '../models/Booking.model.js';
+import { peekNextSequence } from '../services/numberSequence.service.js';
 import { generateLRPdf } from '../services/pdfGenerator.service.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
@@ -186,10 +188,39 @@ export const adminLockLR = async (req, res, next) => {
   }
 };
 
+/**
+ * Read-only preview of the next per-company LR Number (does not consume sequence)
+ */
+export const getNextLRNumberPreview = async (req, res, next) => {
+  try {
+    const rawCompanyId = req.headers['x-company-id'] || req.query.company;
+    let companyId =
+      rawCompanyId && rawCompanyId !== 'undefined' && rawCompanyId !== 'null'
+        ? rawCompanyId
+        : null;
+
+    if (req.query.booking_id) {
+      const bookingDoc = await Booking.findById(req.query.booking_id).select('company').lean();
+      if (bookingDoc?.company) companyId = bookingDoc.company;
+    }
+
+    const next_lr_no = await peekNextSequence('LR', 'LR', companyId);
+
+    return ApiResponse.success(
+      res,
+      { next_lr_no, mode: 'AUTO' },
+      'Next LR number preview fetched'
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   createLR,
   getLRs,
   getLRStats,
+  getNextLRNumberPreview,
   getLRById,
   updateLR,
   updateLRStatus,

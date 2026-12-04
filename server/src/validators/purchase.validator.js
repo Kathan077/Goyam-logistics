@@ -9,7 +9,7 @@ const purchaseItemInputSchema = z.object({
   quantity: z.coerce.number().min(0.01, 'Quantity must be greater than 0.'),
   unit: z.string().trim().optional().default('Nos'),
   rate: z.coerce.number().min(0, 'Rate cannot be negative.'),
-  gst_percent: z.coerce.number().min(0).max(28).optional().default(18),
+  gst_percent: z.coerce.number().min(0).max(100).optional().default(18),
 });
 
 export const createPurchaseSchema = z
@@ -22,7 +22,7 @@ export const createPurchaseSchema = z
     vendor_phone: z.string().trim().optional().default(''),
     bill_no: z.string().trim().toUpperCase().optional().default(''),
     bill_date: z.coerce.date().optional().nullable(),
-    category: z.enum(ALL_PURCHASE_CATEGORIES).optional().default('Spare Parts'),
+    category: z.string().trim().min(1).optional().default('Spare Parts'),
     vehicle_number: z.string().trim().toUpperCase().optional().default(''),
     items: z.array(purchaseItemInputSchema).optional().default([]),
     total_amount: z.coerce.number().min(0).optional().default(0),
@@ -41,7 +41,7 @@ export const updatePurchaseSchema = z
     vendor_phone: z.string().trim().optional(),
     bill_no: z.string().trim().toUpperCase().optional(),
     bill_date: z.coerce.date().optional().nullable(),
-    category: z.enum(ALL_PURCHASE_CATEGORIES).optional(),
+    category: z.string().trim().min(1).optional(),
     vehicle_number: z.string().trim().toUpperCase().optional(),
     items: z.array(purchaseItemInputSchema).optional(),
     total_amount: z.coerce.number().min(0).optional(),

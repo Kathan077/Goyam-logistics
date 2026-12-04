@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import { Booking } from '../models/Booking.model.js';
 import { LR } from '../models/LR.model.js';
 import { Setting } from '../models/Setting.model.js';
+import { ShippingLineMaster } from '../models/ShippingLineMaster.model.js';
+import { CustomerMaster } from '../models/CustomerMaster.model.js';
 import {
   BOOKING_STATUS,
   LR_STATUS,
@@ -12,9 +14,17 @@ import {
 import { ROLES } from '../constants/roles.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { ApiError } from '../utils/customError.js';
-import { getNextBookingNumber, getNextLRNumber } from './numberSequence.service.js';
+import {
+  getNextBookingNumber,
+  getNextLRNumber,
+  getNextEntryNumber,
+  getDefaultFinYearString,
+  isAutoSequenceInput,
+  saveWithAutoSequenceRetry,
+} from './numberSequence.service.js';
 import { registerContainersForLR } from './containerRegister.service.js';
 import { validateIsoContainer } from '../utils/isoContainerValidator.js';
+import { normalizeMovementFields } from '../utils/routeMovementSync.js';
 
 /**
  * Check for duplicate Shipping Line Booking Reference Number
@@ -32,7 +42,7 @@ export const checkDuplicateShippingLineRef = async (
   excludeBookingId = null,
   companyId = null
 ) => {
-  if (!shippingLineId || !refNo) {
+  if (!shippingLineId || !refNo || !mongoose.Types.ObjectId.isValid(String(shippingLineId))) {
     return { isDuplicate: false, existingBooking: null, action: 'NONE' };
   }
 
@@ -71,6 +81,46 @@ export const checkDuplicateShippingLineRef = async (
  * @returns {Promise<{ booking: object, warning?: string }>}
  */
 export const createBooking = async (bookingData, userId) => {
+  // 0. Allow custom/Other manual Shipping Line or Customer names cleanly by resolving or creating Master record
+  if (bookingData.shipping_line && !mongoose.Types.ObjectId.isValid(String(bookingData.shipping_line))) {
+    const manualLineName = String(bookingData.shipping_line).trim();
+    if (manualLineName) {
+      let lineDoc = await ShippingLineMaster.findOne({
+        name: new RegExp(`^${manualLineName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      });
+      if (!lineDoc) {
+        const cleanCode = manualLineName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'SL';
+        lineDoc = await ShippingLineMaster.create({
+          name: manualLineName,
+          code: `${cleanCode}-${Date.now().toString().slice(-3)}`,
+          isActive: true,
+        });
+      }
+      bookingData.shipping_line = lineDoc._id.toString();
+      if (!bookingData.shipping_line_name) bookingData.shipping_line_name = lineDoc.name;
+    }
+  }
+
+  if (bookingData.customer && !mongoose.Types.ObjectId.isValid(String(bookingData.customer)) && bookingData.company) {
+    const manualCustName = String(bookingData.customer).trim();
+    if (manualCustName) {
+      let custDoc = await CustomerMaster.findOne({
+        company: bookingData.company,
+        name: new RegExp(`^${manualCustName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+      });
+      if (!custDoc) {
+        custDoc = await CustomerMaster.create({
+          company: bookingData.company,
+          name: manualCustName,
+          code: `${manualCustName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'C'}${Date.now().toString().slice(-3)}`,
+          isActive: true,
+        });
+      }
+      bookingData.customer = custDoc._id.toString();
+      if (!bookingData.customer_name) bookingData.customer_name = custDoc.name;
+    }
+  }
+
   // 1. Check duplicate shipping line reference number (company-isolated)
   const duplicateCheck = await checkDuplicateShippingLineRef(
     bookingData.shipping_line,
@@ -105,14 +155,7 @@ export const createBooking = async (bookingData, userId) => {
     bookingData.container_no = cCheck.containerNumber;
   }
 
-  // 2. Generate unique atomic booking sequence number: BK-YYYY-XXXXX
-  const booking_no = await getNextBookingNumber();
-
-  // 3. Determine status and locking
-  const requestedStatus = bookingData.status || BOOKING_STATUS.DRAFT;
-  const is_locked = requestedStatus === BOOKING_STATUS.CONFIRMED;
-
-  // 4. Ensure container_lines array exists
+  // 2. Ensure container_lines array exists
   let container_lines = bookingData.container_lines;
   if (!Array.isArray(container_lines) || container_lines.length === 0) {
     container_lines = [
@@ -124,40 +167,64 @@ export const createBooking = async (bookingData, userId) => {
     ];
   }
 
-  // 5. Ensure sequential Entry No if not provided (honors manual financial_year if selected)
-  let entry_no = bookingData.entry_no;
-  if (!entry_no) {
-    const d = bookingData.loading_date ? new Date(bookingData.loading_date) : new Date();
-    const year = d.getFullYear();
-    const month = d.getMonth() + 1;
-    const startYr = month >= 4 ? year : year - 1;
-    const endYr = startYr + 1;
-    const finYear = bookingData.financial_year?.trim() || `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
-    const count = (await Booking.countDocuments()) + 1;
-    entry_no = `B/${finYear}/${String(count).padStart(5, '0')}`;
+  // 3. Determine status and locking
+  const requestedStatus = bookingData.status || BOOKING_STATUS.DRAFT;
+  const is_locked = requestedStatus === BOOKING_STATUS.CONFIRMED;
+
+  // 4. Generate atomic per-company Entry No if auto/blank (replaces race-prone countDocuments)
+  const loadingRefDate = bookingData.loading_date ? new Date(bookingData.loading_date) : new Date();
+  const finYear = bookingData.financial_year?.trim() || getDefaultFinYearString(loadingRefDate);
+  const entry_no = isAutoSequenceInput(bookingData.entry_no)
+    ? await getNextEntryNumber(bookingData.company, finYear)
+    : bookingData.entry_no.trim().toUpperCase();
+
+  // 5. Construct booking payload & save with atomic per-company Booking Number (+ collision retry guard)
+  const normalizedRoute = normalizeMovementFields(bookingData);
+  const isAutoBookingNo = isAutoSequenceInput(bookingData.booking_no);
+
+  let savedBooking;
+  if (isAutoBookingNo) {
+    savedBooking = await saveWithAutoSequenceRetry({
+      uniqueField: 'booking_no',
+      generateNextFn: () => getNextBookingNumber(bookingData.company),
+      buildDocument: (generatedBookingNo) =>
+        new Booking({
+          ...bookingData,
+          ...normalizedRoute,
+          booking_no: generatedBookingNo,
+          entry_no,
+          container_lines,
+          mail_received_datetime: bookingData.mail_received_datetime || loadingRefDate,
+          cutoff_datetime: bookingData.cutoff_datetime || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+          shipping_line_booking_ref_no:
+            bookingData.shipping_line_booking_ref_no?.trim()?.toUpperCase() ||
+            `REF-${generatedBookingNo}`,
+          status: requestedStatus,
+          is_locked,
+          created_by: userId,
+          updated_by: userId,
+        }),
+    });
+  } else {
+    const manualBookingNo = bookingData.booking_no.trim().toUpperCase();
+    const newBooking = new Booking({
+      ...bookingData,
+      ...normalizedRoute,
+      booking_no: manualBookingNo,
+      entry_no,
+      container_lines,
+      mail_received_datetime: bookingData.mail_received_datetime || loadingRefDate,
+      cutoff_datetime: bookingData.cutoff_datetime || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      shipping_line_booking_ref_no:
+        bookingData.shipping_line_booking_ref_no?.trim()?.toUpperCase() ||
+        `REF-${manualBookingNo}`,
+      status: requestedStatus,
+      is_locked,
+      created_by: userId,
+      updated_by: userId,
+    });
+    savedBooking = await newBooking.save();
   }
-
-  // 6. Construct booking payload with transport ERP fields
-  const newBooking = new Booking({
-    ...bookingData,
-    booking_no,
-    entry_no,
-    container_lines,
-    mail_received_datetime: bookingData.mail_received_datetime || (bookingData.loading_date ? new Date(bookingData.loading_date) : new Date()),
-    cutoff_datetime: bookingData.cutoff_datetime || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
-    shipping_line_booking_ref_no:
-      bookingData.shipping_line_booking_ref_no?.trim()?.toUpperCase() ||
-      `REF-${booking_no}`,
-    pickup_location: bookingData.pickup_location || bookingData.from_location || 'Origin Port CFS',
-    loading_location: bookingData.loading_location || bookingData.to_location || bookingData.from_location || 'Sanand Industrial GIDC',
-    destination: bookingData.destination || bookingData.to_location || 'Mundra Terminal 2',
-    status: requestedStatus,
-    is_locked,
-    created_by: userId,
-    updated_by: userId,
-  });
-
-  const savedBooking = await newBooking.save();
 
   // If initial LR/trip details provided, automatically create the linked LR document
   if (bookingData.lr_no || bookingData.vehicle_number || bookingData.container_no) {
@@ -170,90 +237,96 @@ export const createBooking = async (bookingData, userId) => {
       const payloadCap = Number(bookingData.payload_capacity) || 0;
       const tareWt = Number(bookingData.tare_weight) || 0;
 
-      const initialLR = new LR({
-        lr_no: bookingData.lr_no?.trim() || (await getNextLRNumber()) || `LR-${Date.now().toString().slice(-6)}`,
-        lr_date: bookingData.lr_date ? new Date(bookingData.lr_date) : new Date(),
-        loading_date: bookingData.loading_date ? new Date(bookingData.loading_date) : null,
-        lr_category: bookingData.lr_category || 'Standard',
-        financial_year: savedBooking.financial_year || bookingData.financial_year || '',
-        book_type: savedBooking.book_type || bookingData.book_type || 'Container Export',
-        operation_type: savedBooking.operation_type || bookingData.operation_type || 'Export',
-        commercial_doc_type: savedBooking.commercial_doc_type || 'SB',
-        commercial_doc_no: savedBooking.commercial_doc_no || savedBooking.be_invoice_no || '',
-        commercial_doc_date: savedBooking.commercial_doc_date || null,
-        shipping_line_seal_no: savedBooking.shipping_line_seal_no || bookingData.seal_no || '',
-        e_seal_no: bookingData.e_seal_no?.trim()?.toUpperCase() || '',
-        entry_no: savedBooking.entry_no || bookingData.entry_no || '',
-        company: savedBooking.company || bookingData.company,
-        booking: savedBooking._id,
-        booking_no: savedBooking.booking_no,
-        customer: savedBooking.customer,
-        customer_name: bookingData.customer_name || 'Customer',
-        shipping_line: savedBooking.shipping_line,
-        shipping_line_name: bookingData.shipping_line_name || 'Shipping Line',
-        consignor: bookingData.consignor?.trim() || savedBooking.consignor?.trim() || bookingData.customer_name || 'Shipper',
-        consignee: bookingData.consignee?.trim() || savedBooking.consignee?.trim() || bookingData.customer_name || 'Consignee',
+      const buildInitialLRDoc = (resolvedLrNo) =>
+        new LR({
+          lr_no: resolvedLrNo,
+          lr_date: bookingData.lr_date ? new Date(bookingData.lr_date) : new Date(),
+          loading_date: bookingData.loading_date ? new Date(bookingData.loading_date) : null,
+          lr_category: bookingData.lr_category || 'Standard',
+          financial_year: savedBooking.financial_year || bookingData.financial_year || '',
+          book_type: savedBooking.book_type || bookingData.book_type || 'Container Export',
+          operation_type: savedBooking.operation_type || bookingData.operation_type || 'Export',
+          commercial_doc_type: savedBooking.commercial_doc_type || 'SB',
+          commercial_doc_no: savedBooking.commercial_doc_no || savedBooking.be_invoice_no || '',
+          commercial_doc_date: savedBooking.commercial_doc_date || null,
+          shipping_line_seal_no: savedBooking.shipping_line_seal_no || bookingData.seal_no || '',
+          e_seal_no: bookingData.e_seal_no?.trim()?.toUpperCase() || '',
+          entry_no: savedBooking.entry_no || bookingData.entry_no || '',
+          company: savedBooking.company || bookingData.company,
+          booking: savedBooking._id,
+          booking_no: savedBooking.booking_no,
+          customer: savedBooking.customer,
+          customer_name: bookingData.customer_name || 'Customer',
+          shipping_line: savedBooking.shipping_line,
+          shipping_line_name: bookingData.shipping_line_name || 'Shipping Line',
+          consignor: bookingData.consignor?.trim() || savedBooking.consignor?.trim() || bookingData.customer_name || 'Shipper',
+          consignee: bookingData.consignee?.trim() || savedBooking.consignee?.trim() || bookingData.customer_name || 'Consignee',
 
-        vehicle_type: VEHICLE_TYPES.OWN,
-        vehicle: bookingData.vehicle || null,
-        vehicle_number: bookingData.vehicle_number?.trim()?.toUpperCase() || 'UNASSIGNED',
-        truck_size: bookingData.truck_size || containerSize || '20 ft',
-        transporter_name: bookingData.transporter_name || '',
+          vehicle_type: VEHICLE_TYPES.OWN,
+          vehicle: bookingData.vehicle || null,
+          vehicle_number: bookingData.vehicle_number?.trim()?.toUpperCase() || 'UNASSIGNED',
+          truck_size: bookingData.truck_size || containerSize || '20 ft',
+          transporter_name: bookingData.transporter_name || '',
 
-        driver: bookingData.driver || null,
-        driver_name: bookingData.driver_name?.trim() || 'Driver',
-        driver_mobile: bookingData.driver_mobile?.trim() || '0000000000',
-        driver_licence_number: bookingData.driver_license?.trim() || 'DL-PENDING',
-        driver_licence_expiry: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+          driver: bookingData.driver || null,
+          driver_name: bookingData.driver_name?.trim() || 'Driver',
+          driver_mobile: bookingData.driver_mobile?.trim() || '0000000000',
+          driver_licence_number: bookingData.driver_license?.trim() || 'DL-PENDING',
+          driver_licence_expiry: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
 
-        containers: [
-          {
-            container_no: containerNo,
-            allocation_status: initAllocStatus,
-            container_size: containerSize,
-            container_type: containerType,
-            container_category: containerCategory,
-            payload_capacity: payloadCap,
-            tare_weight: tareWt,
-            seal_no: bookingData.shipping_line_seal_no?.trim()?.toUpperCase() || bookingData.seal_no?.trim() || '',
-            cargo_weight: parseFloat(bookingData.actual_weight) || null,
-            packages_description: bookingData.particulars || bookingData.commodity || '',
-          },
-        ],
-        planned_date: bookingData.loading_date ? new Date(bookingData.loading_date) : new Date(),
-        from_location: bookingData.pickup_location || bookingData.from_location || 'Origin Port CFS',
-        to_location: bookingData.destination || bookingData.to_location || 'Destination Hub',
+          containers: [
+            {
+              container_no: containerNo,
+              allocation_status: initAllocStatus,
+              container_size: containerSize,
+              container_type: containerType,
+              container_category: containerCategory,
+              payload_capacity: payloadCap,
+              tare_weight: tareWt,
+              seal_no: bookingData.shipping_line_seal_no?.trim()?.toUpperCase() || bookingData.seal_no?.trim() || '',
+              cargo_weight: parseFloat(bookingData.actual_weight) || null,
+              packages_description: bookingData.particulars || bookingData.commodity || '',
+            },
+          ],
+          planned_date: bookingData.loading_date ? new Date(bookingData.loading_date) : new Date(),
+          ...normalizedRoute,
 
-        freight_amount: parseFloat(bookingData.truck_freight) || 0,
-        truck_freight: parseFloat(bookingData.truck_freight) || 0,
-        driver_advance: parseFloat(bookingData.driver_advance) || 0,
-        fuel_expense: parseFloat(bookingData.diesel_amount) || 0,
-        diesel_amount: parseFloat(bookingData.diesel_amount) || 0,
-        diesel_ltr: parseFloat(bookingData.diesel_ltr) || 0,
-        diesel_rate: parseFloat(bookingData.diesel_rate) || 0,
-        fuel_pump: bookingData.fuel_pump || '',
-        diesel_slip_no: bookingData.diesel_slip_no || '',
-        balance_freight: parseFloat(bookingData.balance_freight) || 0,
+          freight_amount: parseFloat(bookingData.truck_freight) || 0,
+          truck_freight: parseFloat(bookingData.truck_freight) || 0,
+          driver_advance: parseFloat(bookingData.driver_advance) || 0,
+          fuel_expense: parseFloat(bookingData.diesel_amount) || 0,
+          diesel_amount: parseFloat(bookingData.diesel_amount) || 0,
+          diesel_ltr: parseFloat(bookingData.diesel_ltr) || 0,
+          diesel_rate: parseFloat(bookingData.diesel_rate) || 0,
+          fuel_pump: bookingData.fuel_pump || '',
+          diesel_slip_no: bookingData.diesel_slip_no || '',
+          balance_freight: parseFloat(bookingData.balance_freight) || 0,
 
-        detention_charge: parseFloat(bookingData.detention_charge) || 0,
-        extra_charge: parseFloat(bookingData.extra_charge) || 0,
-        loading_charge: parseFloat(bookingData.loading_charge) || 0,
-        handling_charge: parseFloat(bookingData.handling_charge) || 0,
-        washing_charge: parseFloat(bookingData.washing_charge) || 0,
-        weighment_charge: parseFloat(bookingData.weighment_charge) || 0,
-        repair_charge: parseFloat(bookingData.repair_charge) || 0,
-        kb_amount: parseFloat(bookingData.kb_amount) || 0,
+          detention_charge: parseFloat(bookingData.detention_charge) || 0,
+          extra_charge: parseFloat(bookingData.extra_charge) || 0,
+          loading_charge: parseFloat(bookingData.loading_charge) || 0,
+          handling_charge: parseFloat(bookingData.handling_charge) || 0,
+          washing_charge: parseFloat(bookingData.washing_charge) || 0,
+          weighment_charge: parseFloat(bookingData.weighment_charge) || 0,
+          repair_charge: parseFloat(bookingData.repair_charge) || 0,
+          kb_amount: parseFloat(bookingData.kb_amount) || 0,
 
-        voucher_slips: bookingData.voucher_slips || {},
-        charges_breakdown: bookingData.charges_breakdown || [],
-        billing_party_name: bookingData.billing_party_name || '',
-        company_account: bookingData.company_account || '',
+          voucher_slips: bookingData.voucher_slips || {},
+          charges_breakdown: bookingData.charges_breakdown || [],
+          billing_party_name: bookingData.billing_party_name || '',
+          company_account: bookingData.company_account || '',
 
-        status: 'Created',
-        created_by: userId,
-      });
+          status: 'Created',
+          created_by: userId,
+        });
 
-      await initialLR.save();
+      const initialLR = isAutoSequenceInput(bookingData.lr_no)
+        ? await saveWithAutoSequenceRetry({
+            uniqueField: 'lr_no',
+            generateNextFn: () => getNextLRNumber(savedBooking.company || bookingData.company),
+            buildDocument: buildInitialLRDoc,
+          })
+        : await buildInitialLRDoc(bookingData.lr_no.trim().toUpperCase()).save();
       await syncBookingContainerAssignments(savedBooking._id);
 
       if (bookingData.container_no?.trim()) {
@@ -515,6 +588,16 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     'pickup_location',
     'loading_location',
     'destination',
+    'empty_start_location',
+    'empty_container_pickup_location',
+    'loaded_pickup_location',
+    'loaded_container_drop_location',
+    'pickup_locations',
+    'drop_locations',
+    'via_stops',
+    'total_distance_km',
+    'toll_expense',
+    'route_plan',
     'cutoff_datetime',
     'vessel_name',
     'voyage_no',
@@ -761,30 +844,54 @@ export const syncBookingContainerAssignments = async (bookingId) => {
   const activeLRs = await LR.find({
     booking: booking._id,
     status: { $ne: LR_STATUS.CANCELLED },
-  }).select('status containers');
+  }).select('status lr_stage containers');
 
   if (booking.status === BOOKING_STATUS.DRAFT && activeLRs.length === 0) {
     return booking;
   }
 
-  // Count assigned containers by size across all active LRs
+  // Count assigned containers by size across active LRs without double-counting Repositioning LR + Final LR pairs
   const assignedBySize = {
     [CONTAINER_SIZES.SIZE_20]: 0,
     [CONTAINER_SIZES.SIZE_40]: 0,
     '40 ft HC': 0,
   };
 
-  for (const lr of activeLRs) {
-    if (Array.isArray(lr.containers)) {
-      for (const c of lr.containers) {
-        const sz = c.container_size;
-        if (assignedBySize[sz] !== undefined) {
-          assignedBySize[sz] += 1;
-        } else if (sz === CONTAINER_SIZES.SIZE_40 || sz === '40 ft HC') {
-          assignedBySize[CONTAINER_SIZES.SIZE_40] += 1;
+  const primaryLRs = activeLRs.filter((lr) => lr.lr_stage !== 'Repositioning LR');
+  const repoLRs = activeLRs.filter((lr) => lr.lr_stage === 'Repositioning LR');
+
+  const countContainersFor = (lrList) => {
+    for (const lr of lrList) {
+      if (Array.isArray(lr.containers)) {
+        for (const c of lr.containers) {
+          const sz = c.container_size;
+          if (assignedBySize[sz] !== undefined) {
+            assignedBySize[sz] += 1;
+          } else if (sz === CONTAINER_SIZES.SIZE_40 || sz === '40 ft HC') {
+            assignedBySize[CONTAINER_SIZES.SIZE_40] += 1;
+          }
         }
       }
     }
+  };
+
+  if (primaryLRs.length > 0) {
+    countContainersFor(primaryLRs);
+    // Only include Repositioning LR containers that don't yet have a Final/Full LR for the same container_no
+    const primaryContNos = new Set(
+      primaryLRs.flatMap((lr) => (lr.containers || []).map((c) => String(c.container_no || '').trim().toUpperCase()).filter(Boolean))
+    );
+    const unmatchedRepoLRs = repoLRs
+      .map((lr) => ({
+        ...lr.toObject?.() || lr,
+        containers: (lr.containers || []).filter((c) => {
+          const cn = String(c.container_no || '').trim().toUpperCase();
+          return cn && !primaryContNos.has(cn);
+        }),
+      }));
+    countContainersFor(unmatchedRepoLRs);
+  } else {
+    countContainersFor(repoLRs);
   }
 
   // Distribute assigned quantities into container_lines
@@ -826,8 +933,18 @@ export const syncBookingContainerAssignments = async (bookingId) => {
     booking.is_locked = true;
   }
 
-  await booking.save();
-  return booking;
+  // Atomic update avoids Mongoose __v VersionError when multiple LRs sync concurrently
+  return await Booking.findByIdAndUpdate(
+    booking._id,
+    {
+      $set: {
+        container_lines: booking.container_lines,
+        status: booking.status,
+        is_locked: booking.is_locked,
+      },
+    },
+    { new: true }
+  );
 };
 
 /**
@@ -1117,17 +1234,14 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
   }
 
-  // 1. Generate or use provided LR number
-  let lr_no = lrData.lr_no?.trim();
-  if (!lr_no) {
-    const nextSeq = await getNextLRNumber();
-    lr_no = nextSeq || `LR-${Date.now().toString().slice(-6)}`;
-  }
-
-  // Check if LR number already exists in LR collection
-  const existingLR = await LR.findOne({ lr_no });
-  if (existingLR) {
-    throw new ApiError(400, `LR number '${lr_no}' already exists in system.`);
+  // 1. Validate manual override upfront or defer to atomic per-company generator
+  const isAutoLR = isAutoSequenceInput(lrData.lr_no);
+  const manualLrNo = isAutoLR ? '' : lrData.lr_no.trim().toUpperCase();
+  if (!isAutoLR) {
+    const existingLR = await LR.findOne({ lr_no: manualLrNo }).select('_id').lean();
+    if (existingLR) {
+      throw new ApiError(400, `LR number '${manualLrNo}' already exists in system.`);
+    }
   }
 
   // 2. Prepare & validate container object (Supports Pending without number OR strict 4A+7N Allocated)
@@ -1169,28 +1283,7 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
   const payloadCap = Number(lrData.payload_capacity ?? lrData.containers?.[0]?.payload_capacity) || 0;
   const tareWt = Number(lrData.tare_weight ?? lrData.containers?.[0]?.tare_weight) || 0;
 
-  const sanitizeStops = (arr, fallbackLoc) => {
-    if (Array.isArray(arr) && arr.length > 0) {
-      const cleaned = arr
-        .map((item) =>
-          typeof item === 'string'
-            ? { location: item.trim(), address: '', notes: '' }
-            : {
-                location: String(item?.location || '').trim(),
-                address: String(item?.address || '').trim(),
-                notes: String(item?.notes || '').trim(),
-              }
-        )
-        .filter((item) => item.location);
-      if (cleaned.length > 0) return cleaned;
-    }
-    return fallbackLoc && String(fallbackLoc).trim() ? [{ location: String(fallbackLoc).trim(), address: '', notes: '' }] : [];
-  };
-
-  const pickupLocations = sanitizeStops(lrData.pickup_locations, lrData.from_location || booking.pickup_location || 'Origin Port CFS');
-  const dropLocations = sanitizeStops(lrData.drop_locations, lrData.to_location || booking.destination || 'Destination Hub');
-  const resolvedFromLoc = pickupLocations[0]?.location || lrData.from_location || booking.pickup_location || 'Origin Port CFS';
-  const resolvedToLoc = dropLocations[dropLocations.length - 1]?.location || lrData.to_location || booking.destination || 'Destination Hub';
+  const normalizedRoute = normalizeMovementFields(lrData, booking);
   const eSealVal = (lrData.e_seal_no || lrData.containers?.[0]?.e_seal_no || '').trim().toUpperCase();
 
   const containerItem = {
@@ -1234,109 +1327,132 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
   const explicitLRDate = lrData.lr_date ? new Date(lrData.lr_date) : new Date();
   const explicitLoadingDate = lrData.loading_date ? new Date(lrData.loading_date) : explicitLRDate;
 
-  // 3. Create LR document in MongoDB
-  const newLR = new LR({
-    lr_no,
-    lr_date: explicitLRDate,
-    loading_date: explicitLoadingDate,
-    lr_category: lrData.lr_category || 'Standard',
-    financial_year: lrData.financial_year?.trim() || booking.financial_year || '',
-    book_type: lrData.book_type || booking.book_type || 'Container Export',
-    operation_type: lrData.operation_type || booking.operation_type || 'Export',
-    commercial_doc_type: (lrData.operation_type || booking.operation_type) === 'Import' ? 'BE' : 'SB',
-    commercial_doc_no: lrData.commercial_doc_no || lrData.be_invoice_no || booking.commercial_doc_no || booking.be_invoice_no || '',
-    commercial_doc_date: lrData.commercial_doc_date || booking.commercial_doc_date || null,
-    shipping_line_seal_no: lrData.shipping_line_seal_no || lrData.seal_no || booking.shipping_line_seal_no || booking.seal_no || '',
-    e_seal_no: eSealVal,
-    entry_no: lrData.entry_no || booking.entry_no || '',
-    sailing_date: lrData.sailing_date || booking.sailing_date || null,
-    be_invoice_no: lrData.be_invoice_no || booking.be_invoice_no || '',
-    declared_value: parseFloat(lrData.declared_value) || booking.declared_value || 0,
-    particulars: lrData.particulars || lrData.commodity || booking.particulars || '',
-    container_status: containerCategory === 'EX' ? 'Empty' : (lrData.container_status || 'Loaded'),
-    container_allocation_status: allocationStatus,
-    container_category: containerCategory,
-    payload_capacity: payloadCap,
-    tare_weight: tareWt,
-    company: booking.company,
-    booking: booking._id,
-    booking_no: booking.booking_no,
-    customer: booking.customer,
-    customer_name: lrData.customer_name || 'Customer',
-    shipping_line: booking.shipping_line,
-    shipping_line_name: lrData.shipping_line_name || 'Shipping Line',
-    consignor: lrData.consignor || booking.consignor || lrData.customer_name || 'Shipper',
-    consignee: lrData.consignee || booking.consignee || lrData.customer_name || 'Self',
+  // 3. Create LR document in MongoDB (atomic per-company LR sequence when auto)
+  const effectiveCompanyId = booking.company || lrData.company || null;
+  const buildLRDocument = (resolvedLrNo) =>
+    new LR({
+      lr_no: resolvedLrNo,
+      lr_date: explicitLRDate,
+      loading_date: explicitLoadingDate,
+      lr_category: lrData.lr_category || 'Standard',
+      lr_stage: lrData.lr_stage || 'Full Round Trip',
+      financial_year: lrData.financial_year?.trim() || booking.financial_year || '',
+      book_type: lrData.book_type || booking.book_type || 'Container Export',
+      operation_type: lrData.operation_type || booking.operation_type || 'Export',
+      commercial_doc_type: (lrData.operation_type || booking.operation_type) === 'Import' ? 'BE' : 'SB',
+      commercial_doc_no: lrData.commercial_doc_no || lrData.be_invoice_no || booking.commercial_doc_no || booking.be_invoice_no || '',
+      commercial_doc_date: lrData.commercial_doc_date || booking.commercial_doc_date || null,
+      shipping_line_seal_no: lrData.shipping_line_seal_no || lrData.seal_no || booking.shipping_line_seal_no || booking.seal_no || '',
+      e_seal_no: eSealVal,
+      entry_no: lrData.entry_no || booking.entry_no || '',
+      sailing_date: lrData.sailing_date || booking.sailing_date || null,
+      be_invoice_no: lrData.be_invoice_no || booking.be_invoice_no || '',
+      declared_value: parseFloat(lrData.declared_value) || booking.declared_value || 0,
+      particulars: lrData.particulars || lrData.commodity || booking.particulars || '',
+      container_status: containerCategory === 'EX' ? 'Empty' : (lrData.container_status || 'Loaded'),
+      container_allocation_status: allocationStatus,
+      container_category: containerCategory,
+      payload_capacity: payloadCap,
+      tare_weight: tareWt,
+      company: effectiveCompanyId,
+      booking: booking._id,
+      booking_no: booking.booking_no,
+      customer: booking.customer,
+      customer_name: lrData.customer_name || 'Customer',
+      shipping_line: booking.shipping_line,
+      shipping_line_name: lrData.shipping_line_name || 'Shipping Line',
+      consignor: lrData.consignor || booking.consignor || lrData.customer_name || 'Shipper',
+      consignee: lrData.consignee || booking.consignee || lrData.customer_name || 'Self',
 
-    vehicle_type: (lrData.vehicle_type?.toLowerCase() === 'market' || (lrData.transporter_name && !lrData.transporter_name.toLowerCase().includes('own'))) ? VEHICLE_TYPES.MARKET : VEHICLE_TYPES.OWN,
-    vehicle: lrData.vehicle || null,
-    vehicle_number: vehicleNumber,
-    truck_size: lrData.truck_size || containerSize || '20 ft',
-    transporter_name: lrData.transporter_name || booking.transporter_name || '',
+      vehicle_type: (lrData.vehicle_type?.toLowerCase() === 'market' || (lrData.transporter_name && !lrData.transporter_name.toLowerCase().includes('own'))) ? VEHICLE_TYPES.MARKET : VEHICLE_TYPES.OWN,
+      vehicle: lrData.vehicle || null,
+      vehicle_number: vehicleNumber,
+      truck_size: lrData.truck_size || containerSize || '20 ft',
+      transporter_name: lrData.transporter_name || booking.transporter_name || '',
 
-    driver: lrData.driver || null,
-    driver_name: driverName,
-    driver_mobile: driverMobile,
-    driver_licence_number: driverLicense,
-    driver_licence_expiry: driverExpiry,
+      driver: lrData.driver || null,
+      driver_name: driverName,
+      driver_mobile: driverMobile,
+      driver_licence_number: driverLicense,
+      driver_licence_expiry: driverExpiry,
 
-    containers: [containerItem],
-    planned_date: lrData.planned_date ? new Date(lrData.planned_date) : (lrData.loading_date ? new Date(lrData.loading_date) : (lrData.lr_date ? new Date(lrData.lr_date) : new Date())),
-    pickup_locations: pickupLocations,
-    drop_locations: dropLocations,
-    from_location: resolvedFromLoc,
-    to_location: resolvedToLoc,
-    via_stops: Array.isArray(lrData.via_stops) ? lrData.via_stops : [],
-    total_distance_km: parseFloat(lrData.total_distance_km) || parseFloat(lrData.route_plan?.total_distance_km) || 0,
-    toll_expense: parseFloat(lrData.toll_expense) || parseFloat(lrData.route_plan?.estimated_toll_inr) || 0,
-    route_plan: lrData.route_plan || undefined,
+      containers: [containerItem],
+      planned_date: lrData.planned_date ? new Date(lrData.planned_date) : (lrData.loading_date ? new Date(lrData.loading_date) : (lrData.lr_date ? new Date(lrData.lr_date) : new Date())),
+      empty_start_location: normalizedRoute.empty_start_location,
+      empty_container_pickup_location: normalizedRoute.empty_container_pickup_location,
+      loaded_pickup_location: normalizedRoute.loaded_pickup_location,
+      loaded_container_drop_location: normalizedRoute.loaded_container_drop_location,
+      pickup_locations: normalizedRoute.pickup_locations,
+      drop_locations: normalizedRoute.drop_locations,
+      from_location: normalizedRoute.from_location,
+      to_location: normalizedRoute.to_location,
+      via_stops: Array.isArray(lrData.via_stops) && lrData.via_stops.length > 0
+        ? lrData.via_stops
+        : (Array.isArray(booking.via_stops) ? booking.via_stops : []),
+      total_distance_km:
+        parseFloat(lrData.total_distance_km) ||
+        parseFloat(lrData.route_plan?.total_distance_km) ||
+        parseFloat(booking.total_distance_km) ||
+        parseFloat(booking.route_plan?.total_distance_km) ||
+        0,
+      toll_expense:
+        lrData.toll_expense !== undefined && lrData.toll_expense !== ''
+          ? parseFloat(lrData.toll_expense) || 0
+          : (parseFloat(lrData.route_plan?.estimated_toll_inr) || parseFloat(booking.toll_expense) || parseFloat(booking.route_plan?.estimated_toll_inr) || 0),
+      route_plan: lrData.route_plan || booking.route_plan || undefined,
+      port: lrData.port || booking.port || '',
+      pod: lrData.pod || booking.pod || '',
+      destination: normalizedRoute.destination,
 
-    freight_amount: parseFloat(lrData.truck_freight) || 0,
-    truck_freight: parseFloat(lrData.truck_freight) || 0,
-    driver_advance: parseFloat(lrData.driver_advance) || 0,
-    fuel_expense: parseFloat(lrData.diesel_amount) || 0,
-    diesel_amount: parseFloat(lrData.diesel_amount) || 0,
-    diesel_ltr: parseFloat(lrData.diesel_ltr) || 0,
-    diesel_rate: parseFloat(lrData.diesel_rate) || 0,
-    fuel_pump: lrData.fuel_pump || '',
-    diesel_slip_no: lrData.diesel_slip_no || '',
-    balance_freight: parseFloat(lrData.balance_freight) || 0,
+      freight_amount: parseFloat(lrData.truck_freight) || 0,
+      truck_freight: parseFloat(lrData.truck_freight) || 0,
+      driver_advance: parseFloat(lrData.driver_advance) || 0,
+      fuel_expense: parseFloat(lrData.diesel_amount) || 0,
+      diesel_amount: parseFloat(lrData.diesel_amount) || 0,
+      diesel_ltr: parseFloat(lrData.diesel_ltr) || 0,
+      diesel_rate: parseFloat(lrData.diesel_rate) || 0,
+      fuel_pump: lrData.fuel_pump || '',
+      diesel_slip_no: lrData.diesel_slip_no || '',
+      balance_freight: parseFloat(lrData.balance_freight) || 0,
 
-    detention_charge: parseFloat(lrData.detention_charge) || 0,
-    extra_charge: parseFloat(lrData.extra_charge) || 0,
-    loading_charge: parseFloat(lrData.loading_charge) || 0,
-    handling_charge: parseFloat(lrData.handling_charge) || 0,
-    washing_charge: parseFloat(lrData.washing_charge) || 0,
-    weighment_charge: parseFloat(lrData.weighment_charge) || 0,
-    repair_charge: parseFloat(lrData.repair_charge) || 0,
-    kb_amount: parseFloat(lrData.kb_amount) || 0,
+      detention_charge: parseFloat(lrData.detention_charge) || 0,
+      extra_charge: parseFloat(lrData.extra_charge) || 0,
+      loading_charge: parseFloat(lrData.loading_charge) || 0,
+      handling_charge: parseFloat(lrData.handling_charge) || 0,
+      washing_charge: parseFloat(lrData.washing_charge) || 0,
+      weighment_charge: parseFloat(lrData.weighment_charge) || 0,
+      repair_charge: parseFloat(lrData.repair_charge) || 0,
+      kb_amount: parseFloat(lrData.kb_amount) || 0,
 
-    voucher_slips: lrData.voucher_slips || {},
-    charges_breakdown: lrData.charges_breakdown || [],
-    billing_party_name: lrData.billing_party_name || booking.billing_party_name || '',
-    company_account: lrData.company_account || booking.company_account || '',
+      voucher_slips: lrData.voucher_slips || {},
+      charges_breakdown: lrData.charges_breakdown || [],
+      billing_party_name: lrData.billing_party_name || booking.billing_party_name || '',
+      company_account: lrData.company_account || booking.company_account || '',
 
-    status: lrData.status || 'Created',
-    created_by: userId,
-  });
+      status: lrData.status || 'Created',
+      created_by: userId,
+    });
 
-  const savedLR = await newLR.save();
+  const savedLR = isAutoLR
+    ? await saveWithAutoSequenceRetry({
+        uniqueField: 'lr_no',
+        generateNextFn: () => getNextLRNumber(effectiveCompanyId),
+        buildDocument: buildLRDocument,
+      })
+    : await buildLRDocument(manualLrNo).save();
 
-  // If this is the first LR and booking had no lr_no, update booking snapshot
-  if (!booking.lr_no) {
-    booking.lr_no = savedLR.lr_no;
-  }
-  if (!booking.vehicle_number) {
-    booking.vehicle_number = vehicleNumber;
-  }
-  if (!booking.container_no) {
-    booking.container_no = containerNo;
-  }
+  // Atomically sync first LR snapshot onto booking (no __v VersionError under parallel LRs)
+  const bookingSnapshotPatch = {};
+  if (!booking.lr_no) bookingSnapshotPatch.lr_no = savedLR.lr_no;
+  if (!booking.vehicle_number) bookingSnapshotPatch.vehicle_number = vehicleNumber;
+  if (!booking.container_no && containerNo) bookingSnapshotPatch.container_no = containerNo;
   if (booking.status === BOOKING_STATUS.DRAFT) {
-    booking.status = BOOKING_STATUS.IN_PROGRESS;
-    booking.is_locked = true;
+    bookingSnapshotPatch.status = BOOKING_STATUS.IN_PROGRESS;
+    bookingSnapshotPatch.is_locked = true;
   }
-  await booking.save();
+  if (Object.keys(bookingSnapshotPatch).length > 0) {
+    await Booking.findByIdAndUpdate(booking._id, { $set: bookingSnapshotPatch });
+  }
 
   // Sync container line assignments
   await syncBookingContainerAssignments(booking._id);
@@ -1352,6 +1468,7 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
         plannedDate: savedLR.planned_date,
         departureDate: savedLR.departure_date,
         user: userId,
+        allowSameBooking: Boolean(savedLR.lr_stage && savedLR.lr_stage !== 'Full Round Trip'),
       });
     } catch (regErr) {
       console.warn('Could not register container for new LR:', regErr.message);

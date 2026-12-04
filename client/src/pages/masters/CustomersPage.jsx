@@ -26,13 +26,15 @@ import {
   X,
   ExternalLink,
   CreditCard,
-  FileText
+  FileText,
+  Download
 } from 'lucide-react';
 import AppLayout from '../../components/layout/AppLayout';
 import customerService from '../../services/customer.service';
 import { useAuth } from '../../context/AuthContext';
 import CustomerFormModal from './CustomerFormModal';
 import CustomerDetailsDrawer from './CustomerDetailsDrawer';
+import { triggerBlobPdfDownload } from '../../utils/customerDocUtils';
 import './customers.css';
 
 export const CustomersPage = () => {
@@ -171,6 +173,20 @@ export const CustomersPage = () => {
       loadStats();
     } catch (err) {
       alert('Failed to update status: ' + (err.message || 'Server error'));
+    }
+  };
+
+  // Download pre-filled Customer KYC PDF directly from row/card
+  const handleDownloadKycPdf = async (cust, e) => {
+    if (e) e.stopPropagation();
+    try {
+      const blob = await customerService.downloadKycPdf(cust._id);
+      const safeTag = String(cust.code || cust.name || 'CUSTOMER')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 30);
+      triggerBlobPdfDownload(blob, `KYC_FORM_${safeTag}.pdf`);
+    } catch (err) {
+      alert('Failed to download KYC PDF: ' + (err.message || 'Server error'));
     }
   };
 
@@ -514,13 +530,15 @@ export const CustomersPage = () => {
                                     <MapPin size={11} />
                                     <span>{c.city || 'Office Hub'}</span>
                                   </span>
-                                  {(c.referred_by_name || c.referred_by?.name) && (
+                                  {(c.ref_company_name || c.referred_by_name || c.referred_by?.name) && (
                                     <span
                                       className="customer-code-pill font-mono"
                                       style={{ background: '#FFF7ED', color: '#C2410C', borderColor: '#FDBA74' }}
-                                      title={`Referred By: ${c.referred_by?.name || c.referred_by_name}`}
+                                      title={`Referred By: ${c.ref_company_name || c.referred_by?.name || c.referred_by_name}${c.ref_type ? ` • ${c.ref_type}` : ''}${c.ref_person_name ? ` • ${c.ref_person_name}` : ''}${c.ref_person_designation ? ` (${c.ref_person_designation})` : ''}`}
                                     >
-                                      Ref: {c.referred_by?.name || c.referred_by_name}
+                                      Ref: {c.ref_company_name || c.referred_by?.name || c.referred_by_name}
+                                      {c.ref_type ? ` • ${c.ref_type}` : ''}
+                                      {c.ref_person_name ? ` (${c.ref_person_name})` : ''}
                                     </span>
                                   )}
                                 </div>
@@ -533,6 +551,25 @@ export const CustomersPage = () => {
                             <div className="contact-meta-group">
                               <span className="contact-person-name" title={c.contact_person || 'Representative'}>
                                 {c.contact_person || 'Not Assigned'}
+                                {Array.isArray(c.contact_persons) && c.contact_persons.filter((p) => p.name || p.mobile).length > 1 && (
+                                  <span
+                                    style={{
+                                      marginLeft: '6px',
+                                      fontSize: '0.66rem',
+                                      background: '#F1F5F9',
+                                      color: '#475569',
+                                      padding: '1px 5px',
+                                      borderRadius: '4px',
+                                      fontWeight: 700,
+                                    }}
+                                    title={c.contact_persons
+                                      .filter((p) => p.name || p.mobile)
+                                      .map((p) => `${p.designation || p.slot_label}: ${p.name}${p.mobile ? ` (${p.mobile})` : ''}`)
+                                      .join(' | ')}
+                                  >
+                                    +{c.contact_persons.filter((p) => p.name || p.mobile).length - 1} roles
+                                  </span>
+                                )}
                               </span>
                               <div className="contact-details-sub">
                                 {(c.contact_no || c.phone) && (
@@ -643,6 +680,14 @@ export const CustomersPage = () => {
                               <button
                                 type="button"
                                 className="btn-action-icon action-view"
+                                onClick={(e) => handleDownloadKycPdf(c, e)}
+                                title="Download Customer KYC Form PDF"
+                              >
+                                <Download size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-action-icon action-view"
                                 onClick={() => handleOpenDrawer(c)}
                                 title="View Customer Profile"
                               >
@@ -744,13 +789,15 @@ export const CustomersPage = () => {
                             <span>{c.city ? `${c.city}${c.state ? `, ${c.state}` : ''}` : c.state}</span>
                           </span>
                         )}
-                        {(c.referred_by_name || c.referred_by?.name) && (
+                        {(c.ref_company_name || c.referred_by_name || c.referred_by?.name) && (
                           <span
                             className="customer-code-pill font-mono"
                             style={{ background: '#FFF7ED', color: '#C2410C', borderColor: '#FDBA74' }}
-                            title={`Referred By: ${c.referred_by?.name || c.referred_by_name}`}
+                            title={`Referred By: ${c.ref_company_name || c.referred_by?.name || c.referred_by_name}${c.ref_type ? ` • ${c.ref_type}` : ''}${c.ref_person_name ? ` • ${c.ref_person_name}` : ''}${c.ref_person_designation ? ` (${c.ref_person_designation})` : ''}`}
                           >
-                            Ref: {c.referred_by?.name || c.referred_by_name}
+                            Ref: {c.ref_company_name || c.referred_by?.name || c.referred_by_name}
+                            {c.ref_type ? ` • ${c.ref_type}` : ''}
+                            {c.ref_person_name ? ` (${c.ref_person_name})` : ''}
                           </span>
                         )}
                       </div>
@@ -864,6 +911,14 @@ export const CustomersPage = () => {
                     </span>
 
                     <div className="row-actions-group">
+                      <button
+                        type="button"
+                        className="btn-action-icon action-view"
+                        onClick={(e) => handleDownloadKycPdf(c, e)}
+                        title="Download KYC Form PDF"
+                      >
+                        <Download size={16} />
+                      </button>
                       <button
                         type="button"
                         className="btn-action-icon action-view"

@@ -14,7 +14,11 @@ import {
 import { ROLES } from '../constants/roles.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { ApiError } from '../utils/customError.js';
-import { getNextLRNumber } from './numberSequence.service.js';
+import {
+  getNextLRNumber,
+  isAutoSequenceInput,
+  saveWithAutoSequenceRetry,
+} from './numberSequence.service.js';
 import {
   assertTruckCapacity,
   assertNoDuplicateContainersOnLR,
@@ -28,6 +32,7 @@ import {
 } from './containerRegister.service.js';
 import { syncBookingContainerAssignments } from './booking.service.js';
 import { logAuditEvent } from '../middlewares/auditLogger.middleware.js';
+import { normalizeMovementFields } from '../utils/routeMovementSync.js';
 
 /**
  * Create a new Lorry Receipt (LR)
@@ -107,7 +112,12 @@ export const createLR = async (lrData, userId) => {
   }
 
   // 5. Check container availability in active ContainerRegister for allocated container numbers
-  const availability = await validateContainersAvailability(allocatedNumbers);
+  const allowSameBookingStage = lrData.lr_stage && lrData.lr_stage !== 'Full Round Trip';
+  const availability = await validateContainersAvailability(
+    allocatedNumbers,
+    null,
+    allowSameBookingStage ? booking._id : null
+  );
 
   if (!availability.isAvailable) {
     throw new ApiError(
@@ -117,14 +127,21 @@ export const createLR = async (lrData, userId) => {
     );
   }
 
-  // 6. Auto-fetch distance from DistanceMaster if not provided or 0
-  let calculatedDistance = Number(lrData.total_distance_km) || 0;
-  let standardToll = 0;
+  const normalizedRoute = normalizeMovementFields(lrData, booking);
 
-  if (calculatedDistance === 0 && lrData.from_location && lrData.to_location) {
+  // 6. Auto-inherit route plan from Booking or fetch distance from DistanceMaster
+  let calculatedDistance =
+    Number(lrData.total_distance_km) ||
+    Number(lrData.route_plan?.total_distance_km) ||
+    Number(booking.total_distance_km) ||
+    Number(booking.route_plan?.total_distance_km) ||
+    0;
+  let standardToll = Number(booking.toll_expense) || Number(booking.route_plan?.estimated_toll_inr) || 0;
+
+  if (calculatedDistance === 0 && normalizedRoute.from_location && normalizedRoute.to_location) {
     const standardDistanceDoc = await DistanceMaster.findDistanceBetween(
-      lrData.from_location,
-      lrData.to_location
+      normalizedRoute.from_location,
+      normalizedRoute.to_location
     );
     if (standardDistanceDoc) {
       calculatedDistance = standardDistanceDoc.distance_km;
@@ -132,8 +149,16 @@ export const createLR = async (lrData, userId) => {
     }
   }
 
-  // 7. Generate unique LR number: LR-YYYY-XXXXX
-  const lr_no = await getNextLRNumber();
+  // 7. Determine manual LR override or generate atomic per-company LR number: <COMP>-LR-YYYY-XXXXX
+  const effectiveCompanyId = lrData.company || booking.company || null;
+  const isAutoLR = isAutoSequenceInput(lrData.lr_no);
+  const manualLrNo = isAutoLR ? '' : lrData.lr_no.trim().toUpperCase();
+  if (!isAutoLR) {
+    const duplicate = await LR.findOne({ lr_no: manualLrNo }).select('_id').lean();
+    if (duplicate) {
+      throw new ApiError(400, `LR number '${manualLrNo}' already exists.`);
+    }
+  }
 
   // 8. Construct LR entity
   const initialStatus = lrData.status || LR_STATUS.CREATED;
@@ -153,44 +178,56 @@ export const createLR = async (lrData, userId) => {
     booking.operation_type ||
     (String(lrData.book_type || booking.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export');
 
-  const newLR = new LR({
-    ...lrData,
-    lr_no,
-    lr_date: lrData.lr_date ? new Date(lrData.lr_date) : new Date(),
-    loading_date: lrData.loading_date ? new Date(lrData.loading_date) : (lrData.lr_date ? new Date(lrData.lr_date) : new Date()),
-    financial_year: lrData.financial_year || booking.financial_year || '',
-    book_type: lrData.book_type || booking.book_type || 'Container Export',
-    operation_type: effectiveOperationType,
-    commercial_doc_type: effectiveOperationType === 'Import' ? 'BE' : 'SB',
-    commercial_doc_no: lrData.commercial_doc_no || lrData.be_invoice_no || booking.commercial_doc_no || booking.be_invoice_no || '',
-    commercial_doc_date: lrData.commercial_doc_date || booking.commercial_doc_date || null,
-    shipping_line_seal_no: lrData.shipping_line_seal_no || lrData.containers?.[0]?.seal_no || booking.shipping_line_seal_no || booking.seal_no || '',
-    company: lrData.company || booking.company,
-    booking: booking._id,
-    booking_no: booking.booking_no,
-    customer: booking.customer._id || booking.customer,
-    customer_name: booking.customer.name || 'Unknown Customer',
-    shipping_line: booking.shipping_line._id || booking.shipping_line,
-    shipping_line_name: booking.shipping_line.name || 'Unknown Shipping Line',
-    consignor: lrData.consignor?.trim() || booking.consignor?.trim() || booking.customer?.name || 'Shipper',
-    consignee: lrData.consignee?.trim() || booking.consignee?.trim() || booking.customer?.name || 'Consignee',
-    total_distance_km: calculatedDistance,
-    toll_expense: lrData.toll_expense !== undefined ? lrData.toll_expense : standardToll,
-    status: initialStatus,
-    is_locked: initialStatus === LR_STATUS.CLOSED,
-    status_history: [
-      {
-        status: initialStatus,
-        changed_at: new Date(),
-        changed_by: userId,
-        notes: 'LR Created',
-      },
-    ],
-    created_by: userId,
-    updated_by: userId,
-  });
+  const buildLRDoc = (resolvedLrNo) =>
+    new LR({
+      ...lrData,
+      ...normalizedRoute,
+      lr_no: resolvedLrNo,
+      lr_date: lrData.lr_date ? new Date(lrData.lr_date) : new Date(),
+      loading_date: lrData.loading_date ? new Date(lrData.loading_date) : (lrData.lr_date ? new Date(lrData.lr_date) : new Date()),
+      financial_year: lrData.financial_year || booking.financial_year || '',
+      book_type: lrData.book_type || booking.book_type || 'Container Export',
+      operation_type: effectiveOperationType,
+      commercial_doc_type: effectiveOperationType === 'Import' ? 'BE' : 'SB',
+      commercial_doc_no: lrData.commercial_doc_no || lrData.be_invoice_no || booking.commercial_doc_no || booking.be_invoice_no || '',
+      commercial_doc_date: lrData.commercial_doc_date || booking.commercial_doc_date || null,
+      shipping_line_seal_no: lrData.shipping_line_seal_no || lrData.containers?.[0]?.seal_no || booking.shipping_line_seal_no || booking.seal_no || '',
+      company: effectiveCompanyId,
+      booking: booking._id,
+      booking_no: booking.booking_no,
+      customer: booking.customer._id || booking.customer,
+      customer_name: booking.customer.name || 'Unknown Customer',
+      shipping_line: booking.shipping_line._id || booking.shipping_line,
+      shipping_line_name: booking.shipping_line.name || 'Unknown Shipping Line',
+      consignor: lrData.consignor?.trim() || booking.consignor?.trim() || booking.customer?.name || 'Shipper',
+      consignee: lrData.consignee?.trim() || booking.consignee?.trim() || booking.customer?.name || 'Consignee',
+      total_distance_km: calculatedDistance,
+      toll_expense: lrData.toll_expense !== undefined ? lrData.toll_expense : standardToll,
+      via_stops: Array.isArray(lrData.via_stops) && lrData.via_stops.length > 0 ? lrData.via_stops : (booking.via_stops || []),
+      route_plan: lrData.route_plan || booking.route_plan || undefined,
+      port: lrData.port || booking.port || '',
+      pod: lrData.pod || booking.pod || '',
+      status: initialStatus,
+      is_locked: initialStatus === LR_STATUS.CLOSED,
+      status_history: [
+        {
+          status: initialStatus,
+          changed_at: new Date(),
+          changed_by: userId,
+          notes: 'LR Created',
+        },
+      ],
+      created_by: userId,
+      updated_by: userId,
+    });
 
-  const savedLR = await newLR.save();
+  const savedLR = isAutoLR
+    ? await saveWithAutoSequenceRetry({
+        uniqueField: 'lr_no',
+        generateNextFn: () => getNextLRNumber(effectiveCompanyId),
+        buildDocument: buildLRDoc,
+      })
+    : await buildLRDoc(manualLrNo).save();
 
   // 9. Register containers into active ContainerRegister
   await registerContainersForLR({
@@ -202,6 +239,7 @@ export const createLR = async (lrData, userId) => {
     plannedDate: savedLR.planned_date,
     departureDate: savedLR.departure_date,
     user: userId,
+    allowSameBooking: allowSameBookingStage,
   });
 
   // 10. Synchronize Booking assigned containers counter & status
@@ -395,14 +433,22 @@ export const updateLR = async (lrId, updateData, userRole, userId) => {
     'lr_date',
     'loading_date',
     'lr_category',
+    'lr_stage',
     'planned_date',
     'departure_date',
     'delivery_date',
+    'empty_start_location',
+    'empty_container_pickup_location',
+    'loaded_pickup_location',
+    'loaded_container_drop_location',
     'from_location',
     'pickup_locations',
     'via_stops',
     'drop_locations',
     'to_location',
+    'destination',
+    'port',
+    'pod',
     'total_distance_km',
     'freight_amount',
     'truck_freight',

@@ -1965,6 +1965,257 @@
   grid-template-columns: 1fr 1.15fr;
 }
 
+.form-grid-referral-4 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 8px;
+}
+
+.contact-persons-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.contact-persons-header-row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.05fr) 28px;
+  gap: 7px;
+  padding: 0 8px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #64748B;
+  text-transform: uppercase;
+}
+
+.contact-person-row-card {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.05fr) 28px;
+  gap: 7px;
+  align-items: center;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 9px;
+  padding: 6px 8px;
+}
+
+.contact-slot-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #FFF7ED;
+  border: 1px solid #FED7AA;
+  color: #C2410C;
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.contact-row-input {
+  min-width: 0;
+  height: 32px !important;
+  padding: 0 8px !important;
+  font-size: 0.76rem !important;
+  background: #FFFFFF !important;
+}
+
+.contact-row-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: #94A3B8;
+  cursor: pointer;
+}
+
+.contact-row-remove-btn:hover {
+  color: #DC2626;
+  border-color: #FECACA;
+  background: #FEF2F2;
+}
+
+.btn-add-person-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid #FED7AA;
+  background: #FFF7ED;
+  color: #C2410C;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-add-person-mini:hover {
+  background: #FFEDD5;
+}
+
+@media (max-width: 960px) {
+  .form-grid-referral-4 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .contact-person-row-card {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ── STATUTORY CUSTOMER DOCUMENTS & KYC UPLOAD GRID ── */
+.cust-docs-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cust-doc-slot-card {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cust-doc-slot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cust-doc-slot-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #0F172A;
+}
+
+.cust-doc-badge {
+  font-size: 0.63rem;
+  font-weight: 800;
+  padding: 1.5px 6px;
+  border-radius: 99px;
+  text-transform: uppercase;
+}
+
+.cust-doc-badge.uploaded {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
+}
+
+.cust-doc-badge.pending {
+  background: #F1F5F9;
+  color: #64748B;
+  border: 1px solid #CBD5E1;
+}
+
+.cust-doc-badge.tone-red {
+  background: #FEF2F2;
+  color: #DC2626;
+  border: 1px solid #FECACA;
+}
+
+.cust-doc-badge.tone-amber {
+  background: #FFFBEB;
+  color: #B45309;
+  border: 1px solid #FDE68A;
+}
+
+.cust-doc-badge.tone-green {
+  background: #ECFDF5;
+  color: #059669;
+  border: 1px solid #A7F3D0;
+}
+
+.cust-doc-upload-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #FFFFFF;
+  border: 1px dashed #CBD5E1;
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+.cust-doc-upload-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #EA580C;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cust-doc-upload-label:hover {
+  color: #C2410C;
+}
+
+.cust-doc-file-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.69rem;
+  color: #334155;
+}
+
+.cust-doc-dates-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.cust-doc-date-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cust-doc-date-lbl {
+  font-size: 0.62rem;
+  font-weight: 750;
+  color: #475569;
+  text-transform: uppercase;
+}
+
+.btn-kyc-download-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #0F172A;
+  color: #FFFFFF;
+  border: 1px solid #0F172A;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-kyc-download-pill:hover {
+  background: #EA580C;
+  border-color: #EA580C;
+}
+
+@media (max-width: 720px) {
+  .cust-docs-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 .form-group-field {
   display: flex;
   flex-direction: column;

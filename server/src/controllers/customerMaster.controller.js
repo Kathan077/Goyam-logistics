@@ -1,8 +1,37 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
-import { CustomerMaster } from '../models/CustomerMaster.model.js';
+import { CustomerMaster, normalizeCustomerContactsAndReferral } from '../models/CustomerMaster.model.js';
+import { Company } from '../models/Company.model.js';
+import { generateCustomerKycPdf } from '../services/pdfGenerator.service.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const customerDocsDir = path.resolve(__dirname, '../../uploads/customer-docs');
+
+const removeLocalCustomerDocFile = (fileUrl) => {
+  if (!fileUrl) return;
+  try {
+    const safeName = path.basename(String(fileUrl));
+    const fullPath = path.join(customerDocsDir, safeName);
+    if (fs.existsSync(fullPath)) {
+      fs.unlinkSync(fullPath);
+    }
+  } catch (err) {
+    // non-fatal cleanup error
+  }
+};
+
+const DOC_TYPE_LABELS = {
+  GST: 'GST Registration Certificate',
+  PAN: 'Company PAN Card',
+  TDS: 'TDS Certificate / Declaration',
+  KYC: 'Signed KYC Form',
+};
 
 /**
  * Resolve & validate customer referral link within active company
@@ -61,15 +90,20 @@ export const createCustomer = async (req, res, next) => {
     }
 
     const referralData = await resolveReferredBy(req.body.referred_by, companyId);
+    const manualRefCompany = (req.body.ref_company_name || req.body.referred_by_name || '').trim();
+    const effectiveRefCompany = referralData.referred_by_name || manualRefCompany;
 
-    const customer = await CustomerMaster.create({
+    const createPayload = normalizeCustomerContactsAndReferral({
       ...req.body,
       name,
       code,
       company: companyId,
       referred_by: referralData.referred_by,
-      referred_by_name: referralData.referred_by_name,
+      referred_by_name: referralData.referred_by_name || effectiveRefCompany,
+      ref_company_name: (req.body.ref_company_name || '').trim() || effectiveRefCompany,
     });
+
+    const customer = await CustomerMaster.create(createPayload);
 
     const populated = await CustomerMaster.findById(customer._id).populate('referred_by', 'name code city phone');
     return ApiResponse.created(res, populated, 'Customer created successfully');
@@ -165,6 +199,12 @@ export const getCustomers = async (req, res, next) => {
         { contact_person: searchRegex },
         { phone: searchRegex },
         { contact_no: searchRegex },
+        { 'contact_persons.name': searchRegex },
+        { 'contact_persons.mobile': searchRegex },
+        { 'contact_persons.designation': searchRegex },
+        { ref_company_name: searchRegex },
+        { ref_person_name: searchRegex },
+        { ref_type: searchRegex },
       ];
       if (match.$and) {
         match.$and.push({ $or: searchCond });
@@ -304,8 +344,19 @@ export const updateCustomer = async (req, res, next) => {
     if (Object.prototype.hasOwnProperty.call(req.body, 'referred_by')) {
       const referralData = await resolveReferredBy(req.body.referred_by, customer.company, req.params.id);
       req.body.referred_by = referralData.referred_by;
-      req.body.referred_by_name = referralData.referred_by_name;
+      if (referralData.referred_by_name) {
+        req.body.referred_by_name = referralData.referred_by_name;
+        if (!req.body.ref_company_name) {
+          req.body.ref_company_name = referralData.referred_by_name;
+        }
+      } else {
+        const manualRef = (req.body.ref_company_name || req.body.referred_by_name || '').trim();
+        req.body.referred_by_name = manualRef;
+        req.body.ref_company_name = manualRef;
+      }
     }
+
+    normalizeCustomerContactsAndReferral(req.body);
 
     if (req.body.name || req.body.code) {
       const companyId = customer.company;
@@ -355,6 +406,179 @@ export const deleteCustomer = async (req, res, next) => {
   }
 };
 
+/**
+ * Upload / attach or update dates on a Customer KYC/Statutory Document (GST, PAN, TDS, KYC)
+ */
+export const uploadCustomerDocument = async (req, res, next) => {
+  try {
+    const customer = await CustomerMaster.findById(req.params.id);
+    if (!customer) {
+      if (req.file?.path) removeLocalCustomerDocFile(req.file.path);
+      throw ApiError.notFound('Customer not found.', ERROR_CODES.MASTER_NOT_FOUND);
+    }
+
+    const rawCompanyId = req.headers['x-company-id'];
+    if (rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId) && customer.company.toString() !== rawCompanyId) {
+      if (req.file?.path) removeLocalCustomerDocFile(req.file.path);
+      throw ApiError.forbidden('Access denied. Customer belongs to a different transport company.');
+    }
+
+    const docType = String(req.body.doc_type || '').trim().toUpperCase();
+    if (!docType) {
+      if (req.file?.path) removeLocalCustomerDocFile(req.file.path);
+      throw ApiError.badRequest('Document type (GST, PAN, TDS, KYC) is required.', ERROR_CODES.VALIDATION_ERROR);
+    }
+
+    const parseDateInput = (val) => {
+      if (val === '' || val === null || val === undefined || val === 'null') return null;
+      const dt = new Date(val);
+      return isNaN(dt.getTime()) ? null : dt;
+    };
+
+    const docs = Array.isArray(customer.documents) ? [...customer.documents] : [];
+    const existingIdx = docs.findIndex((d) => String(d.doc_type).toUpperCase() === docType);
+    const existingDoc = existingIdx >= 0 ? docs[existingIdx].toObject?.() || docs[existingIdx] : {};
+
+    if (!req.file && !existingDoc.file_url && !req.body.file_url) {
+      throw ApiError.badRequest('Please select a file (PDF/Image) to upload.', ERROR_CODES.VALIDATION_ERROR);
+    }
+
+    if (req.file && existingDoc.file_url) {
+      removeLocalCustomerDocFile(existingDoc.file_url);
+    }
+
+    const updatedDoc = {
+      doc_type: docType,
+      doc_label: (req.body.doc_label || existingDoc.doc_label || DOC_TYPE_LABELS[docType] || docType).trim(),
+      file_url: req.file ? `/uploads/customer-docs/${req.file.filename}` : (req.body.file_url || existingDoc.file_url || ''),
+      file_name: req.file ? req.file.originalname : (req.body.file_name || existingDoc.file_name || ''),
+      mime_type: req.file ? req.file.mimetype : (existingDoc.mime_type || ''),
+      issue_date:
+        req.body.issue_date !== undefined ? parseDateInput(req.body.issue_date) : (existingDoc.issue_date || null),
+      expiry_date:
+        req.body.expiry_date !== undefined ? parseDateInput(req.body.expiry_date) : (existingDoc.expiry_date || null),
+      uploaded_at: req.file ? new Date() : (existingDoc.uploaded_at || new Date()),
+      remarks: req.body.remarks !== undefined ? String(req.body.remarks).trim() : (existingDoc.remarks || ''),
+    };
+
+    if (existingIdx >= 0) {
+      docs[existingIdx] = updatedDoc;
+    } else {
+      docs.push(updatedDoc);
+    }
+
+    customer.documents = docs;
+    await customer.save();
+
+    const populated = await CustomerMaster.findById(customer._id).populate('referred_by', 'name code city phone');
+    return ApiResponse.success(res, populated, `${updatedDoc.doc_label} saved successfully`);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Remove a specific document slot or file from Customer Master
+ */
+export const deleteCustomerDocument = async (req, res, next) => {
+  try {
+    const customer = await CustomerMaster.findById(req.params.id);
+    if (!customer) {
+      throw ApiError.notFound('Customer not found.', ERROR_CODES.MASTER_NOT_FOUND);
+    }
+
+    const rawCompanyId = req.headers['x-company-id'];
+    if (rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId) && customer.company.toString() !== rawCompanyId) {
+      throw ApiError.forbidden('Access denied. Customer belongs to a different transport company.');
+    }
+
+    const docType = String(req.params.docType || '').trim().toUpperCase();
+    const docs = Array.isArray(customer.documents) ? [...customer.documents] : [];
+    const targetDoc = docs.find((d) => String(d.doc_type).toUpperCase() === docType);
+    if (targetDoc?.file_url) {
+      removeLocalCustomerDocFile(targetDoc.file_url);
+    }
+
+    customer.documents = docs.filter((d) => String(d.doc_type).toUpperCase() !== docType);
+    await customer.save();
+
+    const populated = await CustomerMaster.findById(customer._id).populate('referred_by', 'name code city phone');
+    return ApiResponse.success(res, populated, `${docType} document removed successfully`);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Generate & download pre-filled Customer KYC Form PDF for an existing Customer
+ */
+export const downloadCustomerKycPdf = async (req, res, next) => {
+  try {
+    const customer = await CustomerMaster.findById(req.params.id)
+      .populate('referred_by', 'name code city phone')
+      .populate('company')
+      .lean();
+
+    if (!customer) {
+      throw ApiError.notFound('Customer not found.', ERROR_CODES.MASTER_NOT_FOUND);
+    }
+
+    const rawCompanyId = req.headers['x-company-id'];
+    if (
+      rawCompanyId &&
+      mongoose.Types.ObjectId.isValid(rawCompanyId) &&
+      (customer.company?._id || customer.company)?.toString() !== rawCompanyId
+    ) {
+      throw ApiError.forbidden('Access denied. Customer belongs to a different transport company.');
+    }
+
+    let companyDoc = customer.company && customer.company.name ? customer.company : null;
+    if (!companyDoc && rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId)) {
+      companyDoc = await Company.findById(rawCompanyId).lean();
+    }
+
+    const pdfBuffer = await generateCustomerKycPdf(customer, companyDoc);
+    const safeTag = String(customer.code || customer.name || 'CUSTOMER')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 32);
+    const filename = `KYC_FORM_${safeTag}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.end(pdfBuffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Generate & download Customer KYC Form PDF directly from live form draft payload
+ */
+export const downloadCustomerKycPdfPreview = async (req, res, next) => {
+  try {
+    const rawCompanyId = req.headers['x-company-id'] || req.body?.company;
+    let companyDoc = null;
+    if (rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId)) {
+      companyDoc = await Company.findById(rawCompanyId).lean();
+    }
+
+    const draft = req.body || {};
+    const pdfBuffer = await generateCustomerKycPdf(draft, companyDoc);
+    const safeTag = String(draft.code || draft.name || 'DRAFT_KYC')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 32);
+    const filename = `KYC_FORM_${safeTag}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.end(pdfBuffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   createCustomer,
   getCustomerStats,
@@ -362,4 +586,8 @@ export default {
   getCustomerById,
   updateCustomer,
   deleteCustomer,
+  uploadCustomerDocument,
+  deleteCustomerDocument,
+  downloadCustomerKycPdf,
+  downloadCustomerKycPdfPreview,
 };

@@ -18,6 +18,7 @@ router.use(authorizeModule('bookings'));
 
 // Dashboards & Analytics
 router.get('/stats', lrController.getLRStats);
+router.get('/next-number', lrController.getNextLRNumberPreview);
 
 // Main LR CRUD
 router.post(

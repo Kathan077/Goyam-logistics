@@ -134,6 +134,12 @@ const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
                 <strong style={{ color: '#0284C7', fontFamily: 'monospace' }}>{lr.booking_no || 'Direct LR'}</strong>
                 {' • '}
                 Type: <strong style={{ color: '#7E22CE' }}>{lr.lr_category || 'Standard'}</strong>
+                {lr.lr_stage && lr.lr_stage !== 'Full Round Trip' && (
+                  <>
+                    {' • '}
+                    Stage: <strong style={{ color: '#EA580C' }}>{lr.lr_stage}</strong>
+                  </>
+                )}
                 {' • '}
                 LR Date:{' '}
                 <strong>
@@ -295,38 +301,79 @@ const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
             </div>
           </div>
 
-          {/* Section 1B: Manual & Multi-Stop Pickup / Drop Locations */}
+          {/* Section 1B: 4-Stage Movement (Import: Loaded First -> Empty Return | Export: Empty First -> Loaded Drop) */}
           <div style={{ background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '10px', padding: '10px 14px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', fontSize: '0.76rem' }}>
-            <div>
-              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#0284C7', marginBottom: '4px' }}>
-                Pickup Location(s) ({lr.operation_type === 'Import' ? 'Import Origin' : 'Export Origin'})
-              </div>
-              {(Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
-                ? lr.pickup_locations
-                : [{ location: lr.from_location || 'Origin' }]
-              ).map((stop, idx) => (
-                <div key={idx} style={{ color: '#0F172A', fontWeight: 600 }}>
-                  {idx + 1}. {stop.location}
-                  {stop.address ? <span style={{ color: '#64748B', fontWeight: 400 }}> — {stop.address}</span> : null}
-                  {stop.notes ? <span style={{ color: '#64748B', fontWeight: 400 }}> ({stop.notes})</span> : null}
+            {lr.operation_type === 'Import' ? (
+              <>
+                <div>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#EA580C', marginBottom: '4px' }}>
+                    Loaded Drop (Stage 1 &amp; 2 — First in Import)
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600 }}>
+                    1. Loaded Pickup (Port/ICD): <strong>{lr.loaded_pickup_location || lr.drop_locations?.[0]?.location || lr.from_location || '—'}</strong>
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600, marginTop: '2px' }}>
+                    2. Loaded Drop (Factory): <strong>{lr.loaded_container_drop_location || lr.drop_locations?.[lr.drop_locations?.length - 1]?.location || '—'}</strong>
+                  </div>
+                  {Array.isArray(lr.drop_locations) && lr.drop_locations.slice(2).map((stop, idx) => (
+                    <div key={idx} style={{ color: '#475569', fontWeight: 600, marginTop: '2px' }}>
+                      + {stop.location}{stop.address ? ` — ${stop.address}` : ''}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <div>
-              <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#EA580C', marginBottom: '4px' }}>
-                Drop Location(s) ({lr.operation_type === 'Import' ? 'Import Delivery' : 'Export Port / Terminal'})
-              </div>
-              {(Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
-                ? lr.drop_locations
-                : [{ location: lr.to_location || 'Destination' }]
-              ).map((stop, idx) => (
-                <div key={idx} style={{ color: '#0F172A', fontWeight: 600 }}>
-                  {idx + 1}. {stop.location}
-                  {stop.address ? <span style={{ color: '#64748B', fontWeight: 400 }}> — {stop.address}</span> : null}
-                  {stop.notes ? <span style={{ color: '#64748B', fontWeight: 400 }}> ({stop.notes})</span> : null}
+                <div>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#0284C7', marginBottom: '4px' }}>
+                    Empty Location / Return (Stage 3 &amp; 4)
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600 }}>
+                    3. Empty Pickup (After Unload): <strong>{lr.empty_start_location || lr.pickup_locations?.[0]?.location || '—'}</strong>
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600, marginTop: '2px' }}>
+                    4. Empty Yard Return: <strong>{lr.empty_container_pickup_location || lr.pickup_locations?.[1]?.location || lr.to_location || '—'}</strong>
+                  </div>
+                  {Array.isArray(lr.pickup_locations) && lr.pickup_locations.slice(2).map((stop, idx) => (
+                    <div key={idx} style={{ color: '#475569', fontWeight: 600, marginTop: '2px' }}>
+                      + {stop.location}{stop.address ? ` — ${stop.address}` : ''}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#0284C7', marginBottom: '4px' }}>
+                    Empty Location (Stage 1 &amp; 2)
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600 }}>
+                    1. Empty Start: <strong>{lr.empty_start_location || lr.pickup_locations?.[0]?.location || lr.from_location || '—'}</strong>
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600, marginTop: '2px' }}>
+                    2. Empty Container Pickup: <strong>{lr.empty_container_pickup_location || lr.pickup_locations?.[1]?.location || '—'}</strong>
+                  </div>
+                  {Array.isArray(lr.pickup_locations) && lr.pickup_locations.slice(2).map((stop, idx) => (
+                    <div key={idx} style={{ color: '#475569', fontWeight: 600, marginTop: '2px' }}>
+                      {idx + 3}. {stop.location}{stop.address ? ` — ${stop.address}` : ''}
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: '#EA580C', marginBottom: '4px' }}>
+                    Loaded Drop (Stage 3 &amp; 4)
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600 }}>
+                    3. Loaded Pickup (Factory): <strong>{lr.loaded_pickup_location || lr.drop_locations?.[0]?.location || '—'}</strong>
+                  </div>
+                  <div style={{ color: '#0F172A', fontWeight: 600, marginTop: '2px' }}>
+                    4. Loaded Container Drop: <strong>{lr.loaded_container_drop_location || lr.drop_locations?.[lr.drop_locations?.length - 1]?.location || lr.to_location || '—'}</strong>
+                  </div>
+                  {Array.isArray(lr.drop_locations) && lr.drop_locations.slice(2).map((stop, idx) => (
+                    <div key={idx} style={{ color: '#475569', fontWeight: 600, marginTop: '2px' }}>
+                      {idx + 5}. {stop.location}{stop.address ? ` — ${stop.address}` : ''}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
           {/* Section 1C: Route Distance, Segments & Toll Estimate (if calculated) */}

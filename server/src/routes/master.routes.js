@@ -9,6 +9,7 @@ import expenseHeadMasterController from '../controllers/expenseHeadMaster.contro
 import { authenticate } from '../middlewares/auth.middleware.js';
 import { authorizeRoles, authorizeModule } from '../middlewares/roleCheck.middleware.js';
 import { validateRequest } from '../middlewares/validateRequest.middleware.js';
+import { uploadCustomerDoc, uploadVehicleDoc, uploadDriverDoc } from '../config/multer.js';
 import {
   customerMasterSchema,
   shippingLineMasterSchema,
@@ -37,6 +38,25 @@ router.post(
 );
 router.get('/customers', customerMasterController.getCustomers);
 router.get('/customers/stats', customerMasterController.getCustomerStats);
+router.post(
+  '/customers/kyc-pdf-preview',
+  authorizeModule('customers'),
+  customerMasterController.downloadCustomerKycPdfPreview
+);
+router.get('/customers/:id/kyc-pdf', authorizeModule('customers'), customerMasterController.downloadCustomerKycPdf);
+router.post(
+  '/customers/:id/documents',
+  authorizeModule('customers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE, USER_ROLES.EMPLOYEE),
+  uploadCustomerDoc,
+  customerMasterController.uploadCustomerDocument
+);
+router.delete(
+  '/customers/:id/documents/:docType',
+  authorizeModule('customers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.BOOKING_EXECUTIVE, USER_ROLES.EMPLOYEE),
+  customerMasterController.deleteCustomerDocument
+);
 router.get('/customers/:id', customerMasterController.getCustomerById);
 router.put(
   '/customers/:id',
@@ -84,6 +104,19 @@ router.post(
 );
 router.get('/vehicles', vehicleMasterController.getVehicles);
 router.get('/vehicles/stats', vehicleMasterController.getVehicleStats);
+router.post(
+  '/vehicles/:id/documents',
+  authorizeModule('vehicles'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
+  uploadVehicleDoc,
+  vehicleMasterController.uploadVehicleDocument
+);
+router.delete(
+  '/vehicles/:id/documents/:docId',
+  authorizeModule('vehicles'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
+  vehicleMasterController.deleteVehicleDocument
+);
 router.get('/vehicles/:id', vehicleMasterController.getVehicleById);
 router.put(
   '/vehicles/:id',
@@ -109,6 +142,19 @@ router.post(
 );
 router.get('/drivers', driverMasterController.getDrivers);
 router.get('/drivers/stats', driverMasterController.getDriverStats);
+router.post(
+  '/drivers/:id/documents',
+  authorizeModule('drivers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
+  uploadDriverDoc,
+  driverMasterController.uploadDriverDocument
+);
+router.delete(
+  '/drivers/:id/documents/:docId',
+  authorizeModule('drivers'),
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.OPERATIONS_EXECUTIVE, USER_ROLES.EMPLOYEE),
+  driverMasterController.deleteDriverDocument
+);
 router.get('/drivers/:id', driverMasterController.getDriverById);
 router.put(
   '/drivers/:id',

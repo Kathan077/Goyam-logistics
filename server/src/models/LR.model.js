@@ -32,11 +32,11 @@ const lrContainerSchema = new mongoose.Schema(
     container_size: {
       type: String,
       required: [true, 'Container size is required.'],
-      enum: ALL_CONTAINER_SIZES,
+      trim: true,
     },
     container_type: {
       type: String,
-      enum: ALL_CONTAINER_TYPES,
+      trim: true,
       default: CONTAINER_TYPES.DRY,
     },
     container_category: {
@@ -199,11 +199,14 @@ const lrSchema = new mongoose.Schema(
     },
     lr_category: {
       type: String,
-      enum: {
-        values: ALL_LR_CATEGORIES,
-        message: '{VALUE} is not a valid LR category.',
-      },
+      trim: true,
       default: LR_CATEGORIES.STANDARD,
+      index: true,
+    },
+    lr_stage: {
+      type: String,
+      trim: true,
+      default: 'Full Round Trip',
       index: true,
     },
     company: {
@@ -284,7 +287,7 @@ const lrSchema = new mongoose.Schema(
     truck_size: {
       type: String,
       required: [true, 'Truck size is required.'],
-      enum: ALL_TRUCK_SIZES,
+      trim: true,
     },
     transporter_name: {
       type: String,
@@ -342,7 +345,27 @@ const lrSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Section E: Route & Flexible Multi-Location Pickup/Drop (Document Section 2.16)
+    // Section E: Route & Flexible 4-Stage Empty Location / Loaded Drop (Document Section 2.16)
+    empty_start_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    empty_container_pickup_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    loaded_pickup_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    loaded_container_drop_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     from_location: {
       type: String,
       required: [true, 'Origin location is required.'],
@@ -364,6 +387,21 @@ const lrSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Destination location is required.'],
       trim: true,
+    },
+    destination: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    port: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    pod: {
+      type: String,
+      trim: true,
+      default: '',
     },
     total_distance_km: {
       type: Number,

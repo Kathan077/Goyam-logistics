@@ -79,6 +79,30 @@ const companySchema = new mongoose.Schema(
       enum: ['blue', 'emerald', 'amber', 'purple', 'orange'],
       default: 'blue',
     },
+    short_code: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    booking_prefix: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    lr_prefix: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    sequence_pad_length: {
+      type: Number,
+      default: 5,
+      min: 3,
+      max: 8,
+    },
     isActive: {
       type: Boolean,
       default: true,

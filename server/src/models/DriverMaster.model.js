@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { isExpiringWithinDays, isExpired, diffInDays } from '../utils/dateHelper.js';
+import { masterYearDocSchema } from './sharedDocSchema.js';
 
 /**
  * Driver Master Schema based on SRS Section 4.5, 7, 8 & 9
@@ -65,10 +66,27 @@ const driverMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    assigned_vehicle_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'VehicleMaster',
+      default: null,
+      index: true,
+    },
     assigned_vehicle: {
       type: String,
       trim: true,
       uppercase: true,
+      default: '',
+    },
+    owner_company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null,
+      index: true,
+    },
+    owner_company_name: {
+      type: String,
+      trim: true,
       default: '',
     },
     experience_years: {
@@ -122,6 +140,10 @@ const driverMasterSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+    },
+    documents: {
+      type: [masterYearDocSchema],
+      default: [],
     },
   },
   {

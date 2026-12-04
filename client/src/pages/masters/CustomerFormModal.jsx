@@ -15,11 +15,69 @@ import {
   Trash2,
   CreditCard,
   FileSpreadsheet,
-  ShieldCheck
+  ShieldCheck,
+  Upload,
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import customerService from '../../services/customer.service';
 import { useAuth } from '../../context/AuthContext';
+import SelectWithOther from '../../components/common/SelectWithOther';
+import {
+  buildInitialCustomerDocuments,
+  getDocExpiryStatus,
+  resolveUploadedFileUrl,
+  triggerBlobPdfDownload,
+} from '../../utils/customerDocUtils';
 import './customers.css';
+
+const DESIGNATION_PRESETS = [
+  'Director',
+  'Sales Person',
+  'Accountant',
+  'Operations / Dispatch',
+  'Manager',
+  'Owner / Partner',
+  'Export / Import Executive',
+  'Logistics Head',
+];
+
+const REF_TYPE_PRESETS = [
+  'CHA',
+  'Forwarder',
+  'CHA / Forwarder',
+  'Broker / Agent',
+  'Customer Reference',
+  'Freight Partner',
+];
+
+const buildDefaultContactPersons = (existingList = [], legacyName = '', legacyMobile = '') => {
+  const basePresets = ['Director', 'Sales Person', 'Accountant', 'Operations / Dispatch'];
+  const normalized = Array.isArray(existingList)
+    ? existingList.map((p, idx) => ({
+        slot_label: p?.slot_label || `Person ${idx + 1}`,
+        designation: p?.designation || basePresets[idx] || 'Contact Person',
+        name: p?.name || '',
+        mobile: p?.mobile || '',
+        email: p?.email || '',
+        is_primary: idx === 0 ? true : Boolean(p?.is_primary),
+      }))
+    : [];
+
+  while (normalized.length < 4) {
+    const idx = normalized.length;
+    normalized.push({
+      slot_label: `Person ${idx + 1}`,
+      designation: basePresets[idx] || 'Contact Person',
+      name: idx === 0 && legacyName ? legacyName : '',
+      mobile: idx === 0 && legacyMobile ? legacyMobile : '',
+      email: '',
+      is_primary: idx === 0,
+    });
+  }
+
+  return normalized;
+};
 
 export const CustomerFormModal = ({
   isOpen,
@@ -45,15 +103,26 @@ export const CustomerFormModal = ({
     phone: '',
     contact_no: '',
     email: '',
+    contact_persons: buildDefaultContactPersons(),
     remarks: '',
     referred_by: '',
     referred_by_name: '',
+    ref_company_name: '',
+    ref_type: '',
+    ref_person_name: '',
+    ref_person_designation: '',
     tds: '',
     opening_balance_cr: '',
     opening_balance_db: '',
     opening_balance_bills: [],
+    documents: buildInitialCustomerDocuments(),
     isActive: true,
   });
+
+  // Pending document files queued on New Customer creation before customer ID exists
+  const [pendingDocFiles, setPendingDocFiles] = useState({});
+  const [uploadingDocType, setUploadingDocType] = useState('');
+  const [downloadingKyc, setDownloadingKyc] = useState(false);
 
   // Available customers for "Referred By / Customer Reference" dropdown
   const [referenceOptions, setReferenceOptions] = useState([]);
@@ -87,15 +156,29 @@ export const CustomerFormModal = ({
           phone: customerToEdit.phone || customerToEdit.contact_no || '',
           contact_no: customerToEdit.contact_no || customerToEdit.phone || '',
           email: customerToEdit.email || '',
+          contact_persons: buildDefaultContactPersons(
+            customerToEdit.contact_persons,
+            customerToEdit.contact_person || '',
+            customerToEdit.contact_no || customerToEdit.phone || ''
+          ),
           remarks: customerToEdit.remarks || '',
           referred_by: customerToEdit.referred_by?._id || customerToEdit.referred_by || '',
           referred_by_name: customerToEdit.referred_by?.name || customerToEdit.referred_by_name || '',
+          ref_company_name:
+            customerToEdit.ref_company_name ||
+            customerToEdit.referred_by?.name ||
+            customerToEdit.referred_by_name ||
+            '',
+          ref_type: customerToEdit.ref_type || '',
+          ref_person_name: customerToEdit.ref_person_name || '',
+          ref_person_designation: customerToEdit.ref_person_designation || '',
           tds: customerToEdit.tds || '',
           opening_balance_cr: customerToEdit.opening_balance_cr ?? '',
           opening_balance_db: customerToEdit.opening_balance_db ?? '',
           opening_balance_bills: Array.isArray(customerToEdit.opening_balance_bills)
             ? [...customerToEdit.opening_balance_bills]
             : [],
+          documents: buildInitialCustomerDocuments(customerToEdit.documents),
           isActive: customerToEdit.isActive !== false,
         });
       } else {
@@ -113,16 +196,24 @@ export const CustomerFormModal = ({
           phone: '',
           contact_no: '',
           email: '',
+          contact_persons: buildDefaultContactPersons(),
           remarks: '',
           referred_by: '',
           referred_by_name: '',
+          ref_company_name: '',
+          ref_type: '',
+          ref_person_name: '',
+          ref_person_designation: '',
           tds: '',
           opening_balance_cr: '',
           opening_balance_db: '',
           opening_balance_bills: [],
+          documents: buildInitialCustomerDocuments(),
           isActive: true,
         });
       }
+      setPendingDocFiles({});
+      setUploadingDocType('');
       setNewBill({ against_bill: '', bill_date: '', amount: '' });
       setErrors({});
       setServerError(null);
@@ -217,6 +308,163 @@ export const CustomerFormModal = ({
     });
   };
 
+  // Contact Persons (Person 1-4 + dynamic add/remove)
+  const handleContactPersonChange = (index, field, value) => {
+    setFormData((prev) => {
+      const updated = prev.contact_persons.map((row, i) =>
+        i === index ? { ...row, [field]: value } : row
+      );
+      const firstPopulated = updated.find((r) => r.name?.trim() || r.mobile?.trim()) || updated[0];
+      return {
+        ...prev,
+        contact_persons: updated,
+        contact_person: firstPopulated?.name?.trim() || '',
+        contact_no: firstPopulated?.mobile?.trim() || '',
+        phone: firstPopulated?.mobile?.trim() || '',
+      };
+    });
+  };
+
+  const handleAddContactPersonRow = () => {
+    setFormData((prev) => {
+      const nextIndex = prev.contact_persons.length + 1;
+      return {
+        ...prev,
+        contact_persons: [
+          ...prev.contact_persons,
+          {
+            slot_label: `Person ${nextIndex}`,
+            designation: '',
+            name: '',
+            mobile: '',
+            email: '',
+            is_primary: false,
+          },
+        ],
+      };
+    });
+  };
+
+  const handleRemoveContactPersonRow = (index) => {
+    setFormData((prev) => {
+      if (prev.contact_persons.length <= 1) return prev;
+      const updated = prev.contact_persons
+        .filter((_, i) => i !== index)
+        .map((row, idx) => ({ ...row, slot_label: `Person ${idx + 1}`, is_primary: idx === 0 }));
+      const firstPopulated = updated.find((r) => r.name?.trim() || r.mobile?.trim()) || updated[0];
+      return {
+        ...prev,
+        contact_persons: updated,
+        contact_person: firstPopulated?.name?.trim() || '',
+        contact_no: firstPopulated?.mobile?.trim() || '',
+        phone: firstPopulated?.mobile?.trim() || '',
+      };
+    });
+  };
+
+  // Document Slot Dates, Upload, Remove & KYC PDF Download Handlers
+  const handleDocumentDateChange = (docType, field, value) => {
+    setFormData((prev) => ({
+      ...prev,
+      documents: (prev.documents || []).map((doc) =>
+        doc.doc_type === docType ? { ...doc, [field]: value } : doc
+      ),
+    }));
+  };
+
+  const handleDocumentFileSelect = async (docType, e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const slot = (formData.documents || []).find((d) => d.doc_type === docType) || {};
+
+    if (isEditMode && customerToEdit?._id) {
+      try {
+        setUploadingDocType(docType);
+        setServerError(null);
+        const fd = new FormData();
+        fd.append('doc_type', docType);
+        fd.append('doc_label', slot.doc_label || docType);
+        if (slot.doc_year) fd.append('doc_year', slot.doc_year);
+        if (slot.issue_date) fd.append('issue_date', slot.issue_date);
+        if (slot.expiry_date) fd.append('expiry_date', slot.expiry_date);
+        fd.append('document', file);
+
+        const res = await customerService.uploadDocument(customerToEdit._id, fd);
+        const updatedCust = res?.data || res;
+        if (updatedCust?.documents) {
+          setFormData((prev) => ({
+            ...prev,
+            documents: buildInitialCustomerDocuments(updatedCust.documents),
+          }));
+        }
+      } catch (err) {
+        setServerError(err.response?.data?.message || err.message || `Failed to upload ${docType} file.`);
+      } finally {
+        setUploadingDocType('');
+      }
+    } else {
+      setPendingDocFiles((prev) => ({ ...prev, [docType]: file }));
+    }
+  };
+
+  const handleRemoveDocumentSlot = async (docType) => {
+    if (pendingDocFiles[docType]) {
+      setPendingDocFiles((prev) => {
+        const copy = { ...prev };
+        delete copy[docType];
+        return copy;
+      });
+    }
+
+    const slot = (formData.documents || []).find((d) => d.doc_type === docType);
+    if (isEditMode && customerToEdit?._id && slot?.file_url) {
+      try {
+        setUploadingDocType(docType);
+        await customerService.removeDocument(customerToEdit._id, docType);
+      } catch (err) {
+        setServerError(err.response?.data?.message || err.message || `Failed to remove ${docType}.`);
+      } finally {
+        setUploadingDocType('');
+      }
+    }
+
+    setFormData((prev) => ({
+      ...prev,
+      documents: (prev.documents || []).map((doc) =>
+        doc.doc_type === docType
+          ? { ...doc, file_url: '', file_name: '', mime_type: '', uploaded_at: null }
+          : doc
+      ),
+    }));
+  };
+
+  const handleDownloadKycFormPdf = async () => {
+    try {
+      setDownloadingKyc(true);
+      setServerError(null);
+      const safeTag = String(formData.code || formData.name || 'CUSTOMER')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 30);
+
+      let blob;
+      if (isEditMode && customerToEdit?._id) {
+        blob = await customerService.downloadKycPdf(customerToEdit._id);
+      } else {
+        blob = await customerService.downloadKycPdfPreview({
+          ...formData,
+          company: formData.company || activeCompany?._id || null,
+        });
+      }
+      triggerBlobPdfDownload(blob, `KYC_FORM_${safeTag}.pdf`);
+    } catch (err) {
+      setServerError(err?.message || 'Failed to generate KYC Form PDF.');
+    } finally {
+      setDownloadingKyc(false);
+    }
+  };
+
   // Validate form
   const validate = () => {
     const errs = {};
@@ -226,11 +474,18 @@ export const CustomerFormModal = ({
       errs.name = 'Name must be at least 2 characters.';
     }
 
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (formData.email && formData.email.trim()) {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!emailRegex.test(formData.email.trim())) {
         errs.email = 'Please provide a valid corporate email.';
       }
+    }
+
+    const badPersonEmail = (formData.contact_persons || []).find(
+      (p) => p.email && p.email.trim() && !emailRegex.test(p.email.trim())
+    );
+    if (badPersonEmail) {
+      errs.contact_persons_email = `Invalid email address on ${badPersonEmail.slot_label || 'Contact Person'}: ${badPersonEmail.email}`;
     }
 
     if (formData.gstin && formData.gstin.trim()) {
@@ -258,6 +513,27 @@ export const CustomerFormModal = ({
       setIsSubmitting(true);
       setServerError(null);
 
+      const sanitizedContacts = (formData.contact_persons || [])
+        .map((p, idx) => ({
+          slot_label: p.slot_label || `Person ${idx + 1}`,
+          designation: (p.designation || '').trim(),
+          name: (p.name || '').trim(),
+          mobile: (p.mobile || '').trim(),
+          email: (p.email || '').trim().toLowerCase(),
+          is_primary: idx === 0,
+        }))
+        .filter((p) => p.name || p.mobile || p.email || p.designation);
+
+      const primaryContact =
+        sanitizedContacts.find((p) => p.name || p.mobile) || sanitizedContacts[0] || null;
+
+      const trimmedRefCompany = (formData.ref_company_name || '').trim();
+      const matchedCustomerRef = referenceOptions.find(
+        (c) =>
+          (!customerToEdit || c._id !== customerToEdit._id) &&
+          c.name.trim().toLowerCase() === trimmedRefCompany.toLowerCase()
+      );
+
       const payload = {
         name: formData.name.trim(),
         code: formData.code.trim() || undefined,
@@ -268,17 +544,36 @@ export const CustomerFormModal = ({
         state_code: formData.state_code.trim(),
         gstin: formData.gstin.trim(),
         pan_no: formData.pan_no.trim(),
-        contact_person: formData.contact_person.trim(),
-        phone: formData.phone.trim() || formData.contact_no.trim(),
-        contact_no: formData.contact_no.trim() || formData.phone.trim(),
+        contact_person: (primaryContact?.name || formData.contact_person || '').trim(),
+        phone: (primaryContact?.mobile || formData.phone || formData.contact_no || '').trim(),
+        contact_no: (primaryContact?.mobile || formData.contact_no || formData.phone || '').trim(),
         email: formData.email.trim().toLowerCase(),
+        contact_persons: sanitizedContacts,
         remarks: formData.remarks.trim(),
-        referred_by: formData.referred_by || null,
-        referred_by_name: formData.referred_by ? formData.referred_by_name : '',
+        referred_by: matchedCustomerRef ? matchedCustomerRef._id : (formData.referred_by || null),
+        referred_by_name: matchedCustomerRef ? matchedCustomerRef.name : trimmedRefCompany,
+        ref_company_name: trimmedRefCompany,
+        ref_type: (formData.ref_type || '').trim(),
+        ref_person_name: (formData.ref_person_name || '').trim(),
+        ref_person_designation: (formData.ref_person_designation || '').trim(),
         tds: formData.tds.trim(),
         opening_balance_cr: parseFloat(formData.opening_balance_cr) || 0,
         opening_balance_db: parseFloat(formData.opening_balance_db) || 0,
         opening_balance_bills: formData.opening_balance_bills,
+        documents: (formData.documents || [])
+          .filter((d) => d.file_url || d.issue_date || d.expiry_date || d.remarks)
+          .map((d) => ({
+            doc_year: d.doc_year || '',
+            doc_type: d.doc_type,
+            doc_label: d.doc_label,
+            file_url: d.file_url || '',
+            file_name: d.file_name || '',
+            mime_type: d.mime_type || '',
+            issue_date: d.issue_date || null,
+            expiry_date: d.expiry_date || null,
+            uploaded_at: d.uploaded_at || null,
+            remarks: d.remarks || '',
+          })),
         isActive: formData.isActive,
       };
 
@@ -289,6 +584,23 @@ export const CustomerFormModal = ({
       } else {
         const res = await customerService.createCustomer(payload);
         createdCustomer = res?.data || res;
+      }
+
+      // Upload any queued files selected before saving (or new files pending upload)
+      const pendingEntries = Object.entries(pendingDocFiles || {}).filter(([, f]) => Boolean(f));
+      if (createdCustomer?._id && pendingEntries.length > 0) {
+        for (const [docType, file] of pendingEntries) {
+          const docSlot = (formData.documents || []).find((d) => d.doc_type === docType) || {};
+          const fd = new FormData();
+          fd.append('doc_type', docType);
+          fd.append('doc_label', docSlot.doc_label || docType);
+          if (docSlot.doc_year) fd.append('doc_year', docSlot.doc_year);
+          if (docSlot.issue_date) fd.append('issue_date', docSlot.issue_date);
+          if (docSlot.expiry_date) fd.append('expiry_date', docSlot.expiry_date);
+          fd.append('document', file);
+          const upRes = await customerService.uploadDocument(createdCustomer._id, fd);
+          createdCustomer = upRes?.data || createdCustomer;
+        }
       }
 
       if (onSuccess) onSuccess(createdCustomer);
@@ -415,30 +727,101 @@ export const CustomerFormModal = ({
                 </div>
 
                 <div className="form-group-field">
-                  <label className="field-label">Referred By / Customer Reference</label>
-                  <select
-                    name="referred_by"
-                    value={formData.referred_by}
-                    onChange={(e) => {
-                      const refId = e.target.value;
-                      const refObj = referenceOptions.find((c) => c._id === refId);
-                      setFormData((prev) => ({
-                        ...prev,
-                        referred_by: refId,
-                        referred_by_name: refObj ? refObj.name : '',
-                      }));
-                    }}
-                    className="field-input"
-                  >
-                    <option value="">-- Direct Customer / No Reference --</option>
-                    {referenceOptions
-                      .filter((c) => !customerToEdit || c._id !== customerToEdit._id)
-                      .map((c) => (
-                        <option key={c._id} value={c._id}>
-                          {c.name}{c.code ? ` (${c.code})` : ''}{c.city ? ` - ${c.city}` : ''}
-                        </option>
-                      ))}
-                  </select>
+                  <label className="field-label">
+                    <span>Referred By / Customer Reference</span>
+                    <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
+                      Company Name &rarr; CHA / Forwarder &rarr; Person &rarr; Designation
+                    </span>
+                  </label>
+                  <div className="form-grid-referral-4">
+                    <div className="form-group-field">
+                      <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
+                        Company Name
+                      </label>
+                      <SelectWithOther
+                        name="ref_company_name"
+                        value={formData.ref_company_name}
+                        className="field-input"
+                        otherLabel="Other (Type Company Manually)..."
+                        inputPlaceholder="Type company name..."
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matched = referenceOptions.find(
+                            (c) =>
+                              (!customerToEdit || c._id !== customerToEdit._id) &&
+                              c.name.trim().toLowerCase() === val.trim().toLowerCase()
+                          );
+                          setFormData((prev) => ({
+                            ...prev,
+                            ref_company_name: val,
+                            referred_by: matched ? matched._id : '',
+                            referred_by_name: matched ? matched.name : val.trim(),
+                          }));
+                        }}
+                      >
+                        <option value="">-- Select Company --</option>
+                        {referenceOptions
+                          .filter((c) => !customerToEdit || c._id !== customerToEdit._id)
+                          .map((c) => (
+                            <option key={c._id} value={c.name}>
+                              {c.name}{c.code ? ` (${c.code})` : ''}{c.city ? ` - ${c.city}` : ''}
+                            </option>
+                          ))}
+                      </SelectWithOther>
+                    </div>
+
+                    <div className="form-group-field">
+                      <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
+                        CHA / Forwarder
+                      </label>
+                      <SelectWithOther
+                        name="ref_type"
+                        value={formData.ref_type}
+                        onChange={handleChange}
+                        className="field-input"
+                        otherLabel="Other (Type Role/Type)..."
+                        inputPlaceholder="Type reference type..."
+                      >
+                        <option value="">-- Select Type --</option>
+                        {REF_TYPE_PRESETS.map((rt) => (
+                          <option key={rt} value={rt}>{rt}</option>
+                        ))}
+                      </SelectWithOther>
+                    </div>
+
+                    <div className="form-group-field">
+                      <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
+                        Person
+                      </label>
+                      <input
+                        type="text"
+                        name="ref_person_name"
+                        placeholder="Referrer person"
+                        value={formData.ref_person_name}
+                        onChange={handleChange}
+                        className="field-input"
+                      />
+                    </div>
+
+                    <div className="form-group-field">
+                      <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
+                        Designation
+                      </label>
+                      <SelectWithOther
+                        name="ref_person_designation"
+                        value={formData.ref_person_designation}
+                        onChange={handleChange}
+                        className="field-input"
+                        otherLabel="Other (Type Designation)..."
+                        inputPlaceholder="Type designation..."
+                      >
+                        <option value="">-- Select Designation --</option>
+                        {DESIGNATION_PRESETS.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </SelectWithOther>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="form-grid-row form-grid-city-state-code">
@@ -490,36 +873,81 @@ export const CustomerFormModal = ({
                     </div>
                     <span>2. Contact Communication & Remarks</span>
                   </div>
-                  <span className="category-section-step-pill">Communication</span>
+                  <button
+                    type="button"
+                    className="btn-add-person-mini"
+                    onClick={handleAddContactPersonRow}
+                    title="Add another contact person slot"
+                  >
+                    <Plus size={12} />
+                    <span>Add Person</span>
+                  </button>
                 </div>
 
-                <div className="form-grid-row form-grid-contact">
-                  <div className="form-group-field">
-                    <label className="field-label">Contact Person</label>
-                    <input
-                      type="text"
-                      name="contact_person"
-                      placeholder="Primary representative name"
-                      value={formData.contact_person}
-                      onChange={handleChange}
-                      className="field-input"
-                    />
+                <div className="contact-persons-stack">
+                  <div className="contact-persons-header-row">
+                    <span>Slot</span>
+                    <span>Designation</span>
+                    <span>Person Name</span>
+                    <span>Contact No. / Mobile</span>
+                    <span>Email (Optional)</span>
+                    <span />
                   </div>
 
-                  <div className="form-group-field">
-                    <label className="field-label">Contact No. / Mobile</label>
-                    <input
-                      type="text"
-                      name="contact_no"
-                      placeholder="e.g. +91 98765 43210"
-                      value={formData.contact_no}
-                      onChange={handleChange}
-                      className="field-input font-mono"
-                    />
-                  </div>
+                  {(formData.contact_persons || []).map((person, idx) => (
+                    <div key={`person-slot-${idx}`} className="contact-person-row-card">
+                      <span className="contact-slot-badge">{person.slot_label || `Person ${idx + 1}`}</span>
+                      <SelectWithOther
+                        className="field-input contact-row-input"
+                        value={person.designation}
+                        onChange={(e) => handleContactPersonChange(idx, 'designation', e.target.value)}
+                        otherLabel="Other (Type Designation)..."
+                        inputPlaceholder="Type custom designation..."
+                        title="Select preset or choose Other to type custom designation"
+                      >
+                        <option value="">-- Role --</option>
+                        {DESIGNATION_PRESETS.map((d) => (
+                          <option key={d} value={d}>{d}</option>
+                        ))}
+                      </SelectWithOther>
+                      <input
+                        type="text"
+                        className="field-input contact-row-input"
+                        placeholder={`Person ${idx + 1} name`}
+                        value={person.name}
+                        onChange={(e) => handleContactPersonChange(idx, 'name', e.target.value)}
+                      />
+                      <input
+                        type="text"
+                        className="field-input contact-row-input font-mono"
+                        placeholder="+91 98765 43210"
+                        value={person.mobile}
+                        onChange={(e) => handleContactPersonChange(idx, 'mobile', e.target.value)}
+                      />
+                      <input
+                        type="email"
+                        className="field-input contact-row-input"
+                        placeholder="person@company.com"
+                        value={person.email}
+                        onChange={(e) => handleContactPersonChange(idx, 'email', e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="contact-row-remove-btn"
+                        onClick={() => handleRemoveContactPersonRow(idx)}
+                        disabled={(formData.contact_persons || []).length <= 1}
+                        title="Remove contact person row"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                  {errors.contact_persons_email && (
+                    <span className="field-error-hint">{errors.contact_persons_email}</span>
+                  )}
                 </div>
 
-                <div className="form-grid-row form-grid-contact-sub">
+                <div className="form-grid-row form-grid-contact-sub" style={{ marginTop: '4px' }}>
                   <div className="form-group-field">
                     <label className="field-label">Accounts / Billing Email</label>
                     <input
@@ -776,6 +1204,136 @@ export const CustomerFormModal = ({
                       </table>
                     )}
                   </div>
+                </div>
+              </div>
+
+              {/* Section 5: Statutory Documents & KYC Upload (Below Balances on Right Column) */}
+              <div className="form-category-card">
+                <div className="category-card-header">
+                  <div className="category-card-header-left">
+                    <div className="category-header-icon-pill">
+                      <ShieldCheck size={14} />
+                    </div>
+                    <span>5. Compliance Docs &amp; KYC Upload</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-kyc-download-pill"
+                    onClick={handleDownloadKycFormPdf}
+                    disabled={downloadingKyc}
+                    title="Download formatted Client KYC Form PDF (ready for client signature & stamp)"
+                  >
+                    {downloadingKyc ? <Loader2 size={12} className="spin-icon" /> : <Download size={12} />}
+                    <span>Download KYC Form</span>
+                  </button>
+                </div>
+
+                <div className="cust-docs-grid-2">
+                  {(formData.documents || []).map((docItem) => {
+                    const queuedFile = pendingDocFiles[docItem.doc_type];
+                    const hasFile = Boolean(docItem.file_url || queuedFile);
+                    const isUploading = uploadingDocType === docItem.doc_type;
+                    const expiryStatus = getDocExpiryStatus(docItem.expiry_date);
+
+                    return (
+                      <div key={docItem.doc_type} className="cust-doc-slot-card">
+                        <div className="cust-doc-slot-header">
+                          <span className="cust-doc-slot-title">{docItem.doc_label}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <select
+                              className="field-input-mini font-mono"
+                              style={{ height: '20px', fontSize: '0.64rem', padding: '0 4px', width: '68px' }}
+                              value={docItem.doc_year || '2026-27'}
+                              onChange={(e) => handleDocumentDateChange(docItem.doc_type, 'doc_year', e.target.value)}
+                              title="Document Financial Year"
+                            >
+                              {['2024-25', '2025-26', '2026-27', '2027-28', '2028-29', 'All Years'].map((yr) => (
+                                <option key={yr} value={yr}>{yr}</option>
+                              ))}
+                            </select>
+                            {expiryStatus.label && (
+                              <span className={`cust-doc-badge tone-${expiryStatus.tone}`}>
+                                {expiryStatus.label}
+                              </span>
+                            )}
+                            <span className={`cust-doc-badge ${hasFile ? 'uploaded' : 'pending'}`}>
+                              {isUploading ? 'Uploading...' : queuedFile ? 'Queued' : docItem.file_url ? 'Uploaded' : 'Pending'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="cust-doc-upload-bar">
+                          <label className="cust-doc-upload-label">
+                            <Upload size={12} />
+                            <span>{hasFile ? 'Replace' : 'Upload PDF/Img'}</span>
+                            <input
+                              type="file"
+                              accept=".pdf,.jpg,.jpeg,.png,.webp"
+                              style={{ display: 'none' }}
+                              disabled={isUploading}
+                              onChange={(e) => handleDocumentFileSelect(docItem.doc_type, e)}
+                            />
+                          </label>
+
+                          <div className="cust-doc-file-meta">
+                            {queuedFile ? (
+                              <span className="text-truncate" title={queuedFile.name}>
+                                {queuedFile.name}
+                              </span>
+                            ) : docItem.file_url ? (
+                              <>
+                                <a
+                                  href={resolveUploadedFileUrl(docItem.file_url)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-truncate"
+                                  style={{ color: '#2563EB', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px', maxWidth: '115px' }}
+                                  title={docItem.file_name || 'Open uploaded file'}
+                                >
+                                  <span className="text-truncate">{docItem.file_name || 'View File'}</span>
+                                  <ExternalLink size={10} />
+                                </a>
+                              </>
+                            ) : (
+                              <span style={{ color: '#94A3B8' }}>No file</span>
+                            )}
+
+                            {hasFile && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveDocumentSlot(docItem.doc_type)}
+                                title={`Remove ${docItem.doc_label}`}
+                                style={{ background: 'none', border: 'none', color: '#EF4444', cursor: 'pointer', padding: '1px', display: 'inline-flex' }}
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="cust-doc-dates-row">
+                          <div className="cust-doc-date-col">
+                            <label className="cust-doc-date-lbl">Doc / Issue Date</label>
+                            <input
+                              type="date"
+                              className="field-input-mini font-mono"
+                              value={docItem.issue_date}
+                              onChange={(e) => handleDocumentDateChange(docItem.doc_type, 'issue_date', e.target.value)}
+                            />
+                          </div>
+                          <div className="cust-doc-date-col">
+                            <label className="cust-doc-date-lbl">Expiry Date</label>
+                            <input
+                              type="date"
+                              className="field-input-mini font-mono"
+                              value={docItem.expiry_date}
+                              onChange={(e) => handleDocumentDateChange(docItem.doc_type, 'expiry_date', e.target.value)}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

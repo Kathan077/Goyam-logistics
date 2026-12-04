@@ -15,6 +15,7 @@ import {
 import inquiryService from '../../services/inquiry.service';
 import bookingService from '../../services/booking.service';
 import { useAuth } from '../../context/AuthContext';
+import SelectWithOther from '../../components/common/SelectWithOther';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../opsModules.css';
 
@@ -264,17 +265,28 @@ export const InquiryFormModal = ({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
             <div className="form-field-group" style={{ gridColumn: 'span 2' }}>
               <label className="ops-label">Customer Master (Optional)</label>
-              <select
+              <SelectWithOther
                 className="ops-select font-bold"
                 value={formData.customer}
+                isEntitySelect
+                otherLabel="Other (Type Client Manually)..."
+                inputPlaceholder="Type customer name..."
                 onChange={(e) => {
                   const id = e.target.value;
                   const matched = customers.find((c) => c._id === id);
-                  setFormData({
-                    ...formData,
-                    customer: id,
-                    customer_name: matched ? matched.name : formData.customer_name,
-                  });
+                  if (matched) {
+                    setFormData({
+                      ...formData,
+                      customer: id,
+                      customer_name: matched.name,
+                    });
+                  } else {
+                    setFormData({
+                      ...formData,
+                      customer: '',
+                      customer_name: id,
+                    });
+                  }
                 }}
               >
                 <option value="">-- Prospect / New Customer --</option>
@@ -283,7 +295,7 @@ export const InquiryFormModal = ({
                     {c.name} {c.code ? `(${c.code})` : ''}
                   </option>
                 ))}
-              </select>
+              </SelectWithOther>
             </div>
 
             <div className="form-field-group" style={{ gridColumn: 'span 2' }}>
@@ -310,15 +322,16 @@ export const InquiryFormModal = ({
 
             <div className="form-field-group">
               <label className="ops-label">Financial Year</label>
-              <select
+              <SelectWithOther
                 className="ops-select font-mono font-bold"
                 value={formData.financial_year}
                 onChange={(e) => setFormData({ ...formData, financial_year: e.target.value })}
+                inputPlaceholder="e.g. 28-29"
               >
                 {getFinancialYearOptions(formData.financial_year).map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
-              </select>
+              </SelectWithOther>
             </div>
 
             <div className="form-field-group">
@@ -375,30 +388,32 @@ export const InquiryFormModal = ({
 
             <div className="form-field-group">
               <label className="ops-label">Container Size</label>
-              <select
+              <SelectWithOther
                 className="ops-select"
                 value={formData.container_size}
                 onChange={(e) => setFormData({ ...formData, container_size: e.target.value })}
+                inputPlaceholder="e.g. 22 ft / Loose"
               >
                 <option value="20 ft">20 ft</option>
                 <option value="40 ft">40 ft</option>
                 <option value="40 ft HC">40 ft HC</option>
-              </select>
+              </SelectWithOther>
             </div>
 
             <div className="form-field-group">
               <label className="ops-label">Container Type &amp; Cat</label>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                <select
+                <SelectWithOther
                   className="ops-select"
                   value={formData.container_type}
                   onChange={(e) => setFormData({ ...formData, container_type: e.target.value })}
+                  inputPlaceholder="e.g. Flat Rack / Bulk"
                 >
                   <option value="Dry">Dry</option>
                   <option value="Reefer">Reefer</option>
                   <option value="Open Top">Open Top</option>
                   <option value="Tank">Tank</option>
-                </select>
+                </SelectWithOther>
                 <select
                   className="ops-select font-mono"
                   value={formData.container_category}

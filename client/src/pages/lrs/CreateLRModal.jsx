@@ -33,6 +33,9 @@ import bookingService from '../../services/booking.service';
 import lrService from '../../services/lr.service';
 import { useAuth } from '../../context/AuthContext';
 import DriverFormModal from '../masters/DriverFormModal';
+import RouteMovementFields from '../../components/common/RouteMovementFields';
+import RouteEstimatorWidget from '../../components/common/RouteEstimatorWidget';
+import SelectWithOther from '../../components/common/SelectWithOther';
 import { validateContainerFormat } from '../../utils/containerValidator';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../bookings/booking.css';
@@ -61,11 +64,10 @@ export const CreateLRModal = ({
   const [vehicles, setVehicles] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [shippingLines, setShippingLines] = useState([]);
-  const [intermediateStopsText, setIntermediateStopsText] = useState('');
-  const [routeCalcLoading, setRouteCalcLoading] = useState(false);
-  const [routeCalcError, setRouteCalcError] = useState(null);
-  const [routeCalcResult, setRouteCalcResult] = useState(null);
-  const [selectedRouteIdx, setSelectedRouteIdx] = useState(0);
+  const [routeResetTick, setRouteResetTick] = useState(0);
+  const [splitTwoLRs, setSplitTwoLRs] = useState(false);
+  const [nextLrPreview, setNextLrPreview] = useState('');
+  const [manualLrOverride, setManualLrOverride] = useState(false);
 
   // Default financial year (e.g. 26-27)
   const defaultFinYear = useMemo(() => getCurrentFinancialYear(), []);
@@ -79,6 +81,7 @@ export const CreateLRModal = ({
     operation_type: 'Export',
     commercial_doc_type: 'SB',
     lr_category: 'Standard',
+    lr_stage: 'Full Round Trip',
     lr_no: '',
     lr_date: new Date().toISOString().split('T')[0],
     loading_date: new Date().toISOString().split('T')[0],
@@ -116,12 +119,22 @@ export const CreateLRModal = ({
     declared_value: '',
     particulars: '',
 
-    // Route & Ports (Manual & Multi-stop Pickup/Drop)
-    from_location: 'Mundra Port CFS',
-    to_location: 'Sanand Industrial GIDC',
-    pickup_locations: [{ location: 'Mundra Port CFS', address: '', notes: '' }],
-    drop_locations: [{ location: 'Sanand Industrial GIDC', address: '', notes: '' }],
-    destination: 'Mundra Terminal 2',
+    // Route & Ports (4-Stage Empty Location & Loaded Drop + Auto-Sync from Booking)
+    empty_start_location: '',
+    empty_container_pickup_location: '',
+    loaded_pickup_location: '',
+    loaded_container_drop_location: '',
+    from_location: '',
+    to_location: '',
+    pickup_locations: [
+      { location: '', address: '', notes: 'Empty Start' },
+      { location: '', address: '', notes: 'Empty Container Pickup' },
+    ],
+    drop_locations: [
+      { location: '', address: '', notes: 'Loaded Pickup' },
+      { location: '', address: '', notes: 'Loaded Container Drop' },
+    ],
+    destination: '',
     port: 'Mundra Port',
     pod: '',
     shipping_line: '',
@@ -201,6 +214,38 @@ export const CreateLRModal = ({
     };
   }, [isOpen]);
 
+  // Reset auto/manual LR number state whenever modal opens for a new LR
+  useEffect(() => {
+    if (!isOpen || editingLR) return;
+    setManualLrOverride(false);
+    setFormData(prev => ({ ...prev, lr_no: '' }));
+  }, [isOpen, editingLR]);
+
+  // Fetch live read-only LR number preview (refreshes on company/booking change & tab focus)
+  const refreshNextLrPreview = useCallback(async () => {
+    if (!isOpen || editingLR) return;
+    try {
+      const targetCompanyId = selectedBooking?.company || activeCompany?._id;
+      const res = await lrService.getNextNumber({
+        company: targetCompanyId,
+        booking_id: formData.booking || undefined,
+      });
+      const payload = res?.data || res;
+      if (payload?.next_lr_no) {
+        setNextLrPreview(payload.next_lr_no);
+      }
+    } catch (err) {
+      console.debug('LR sequence preview unavailable:', err?.message);
+    }
+  }, [isOpen, editingLR, selectedBooking?.company, activeCompany?._id, formData.booking]);
+
+  useEffect(() => {
+    if (!isOpen || editingLR) return;
+    refreshNextLrPreview();
+    window.addEventListener('focus', refreshNextLrPreview);
+    return () => window.removeEventListener('focus', refreshNextLrPreview);
+  }, [isOpen, editingLR, refreshNextLrPreview]);
+
   // Populate form on edit
   useEffect(() => {
     if (!isOpen || !editingLR) return;
@@ -215,6 +260,7 @@ export const CreateLRModal = ({
       operation_type: inferredOpType,
       commercial_doc_type: inferredOpType === 'Import' ? 'BE' : 'SB',
       lr_category: lr.lr_category || 'Standard',
+      lr_stage: lr.lr_stage || 'Full Round Trip',
       lr_no: lr.lr_no || '',
       lr_date: lr.lr_date ? new Date(lr.lr_date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
       loading_date: lr.loading_date
@@ -252,15 +298,25 @@ export const CreateLRModal = ({
       declared_value: lr.declared_value !== undefined && lr.declared_value !== null ? String(lr.declared_value) : '',
       particulars: c0.packages_description || lr.particulars || '',
 
-      from_location: (Array.isArray(lr.pickup_locations) && lr.pickup_locations[0]?.location) || lr.from_location || 'Mundra Port CFS',
-      to_location: (Array.isArray(lr.drop_locations) && lr.drop_locations[lr.drop_locations.length - 1]?.location) || lr.to_location || 'Sanand Industrial GIDC',
-      pickup_locations: Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
+      empty_start_location: lr.empty_start_location || lr.pickup_locations?.[0]?.location || lr.from_location || '',
+      empty_container_pickup_location: lr.empty_container_pickup_location || lr.pickup_locations?.[1]?.location || '',
+      loaded_pickup_location: lr.loaded_pickup_location || lr.drop_locations?.[0]?.location || '',
+      loaded_container_drop_location: lr.loaded_container_drop_location || lr.drop_locations?.[lr.drop_locations?.length - 1]?.location || lr.to_location || lr.destination || '',
+      from_location: lr.empty_start_location || (Array.isArray(lr.pickup_locations) && lr.pickup_locations[0]?.location) || lr.from_location || '',
+      to_location: lr.loaded_container_drop_location || (Array.isArray(lr.drop_locations) && lr.drop_locations[lr.drop_locations.length - 1]?.location) || lr.to_location || '',
+      pickup_locations: Array.isArray(lr.pickup_locations) && lr.pickup_locations.length >= 2
         ? lr.pickup_locations.map(p => ({ location: p.location || '', address: p.address || '', notes: p.notes || '' }))
-        : [{ location: lr.from_location || 'Mundra Port CFS', address: '', notes: '' }],
-      drop_locations: Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
-        ? lr.drop_locations.map(d => ({ location: d.location || '', address: d.address || '', notes: '' }))
-        : [{ location: lr.to_location || 'Sanand Industrial GIDC', address: '', notes: '' }],
-      destination: lr.destination || 'Mundra Terminal 2',
+        : [
+            { location: lr.empty_start_location || lr.from_location || '', address: '', notes: 'Empty Start' },
+            { location: lr.empty_container_pickup_location || '', address: '', notes: 'Empty Container Pickup' },
+          ],
+      drop_locations: Array.isArray(lr.drop_locations) && lr.drop_locations.length >= 2
+        ? lr.drop_locations.map(d => ({ location: d.location || '', address: d.address || '', notes: d.notes || '' }))
+        : [
+            { location: lr.loaded_pickup_location || '', address: '', notes: 'Loaded Pickup' },
+            { location: lr.loaded_container_drop_location || lr.to_location || lr.destination || '', address: '', notes: 'Loaded Container Drop' },
+          ],
+      destination: lr.loaded_container_drop_location || lr.destination || '',
       port: lr.port || 'Mundra Port',
       pod: lr.pod || '',
       shipping_line: lr.shipping_line?._id || lr.shipping_line || '',
@@ -380,8 +436,26 @@ export const CreateLRModal = ({
     setSelectedBooking(bookingObj);
     if (!bookingObj) return;
 
-    const bookingPickup = bookingObj.pickup_location || bookingObj.from_location || '';
-    const bookingDrop = bookingObj.loading_location || bookingObj.to_location || bookingObj.destination || '';
+    const bPickups = Array.isArray(bookingObj.pickup_locations) ? bookingObj.pickup_locations : [];
+    const bDrops = Array.isArray(bookingObj.drop_locations) ? bookingObj.drop_locations : [];
+
+    const bStage1 = bookingObj.empty_start_location || bPickups[0]?.location || bookingObj.from_location || '';
+    const bStage2 = bookingObj.empty_container_pickup_location || bPickups[1]?.location || bookingObj.pickup_location || '';
+    const bStage3 = bookingObj.loaded_pickup_location || bDrops[0]?.location || bookingObj.loading_location || '';
+    const bStage4 = bookingObj.loaded_container_drop_location || bDrops[bDrops.length - 1]?.location || bookingObj.destination || bookingObj.to_location || '';
+
+    const nextBookingPickups = bPickups.length >= 2
+      ? bPickups.map(p => ({ location: p.location || '', address: p.address || '', notes: p.notes || '' }))
+      : [
+          { location: bStage1, address: '', notes: 'Empty Start' },
+          { location: bStage2, address: '', notes: 'Empty Container Pickup' },
+        ];
+    const nextBookingDrops = bDrops.length >= 2
+      ? bDrops.map(d => ({ location: d.location || '', address: d.address || '', notes: d.notes || '' }))
+      : [
+          { location: bStage3, address: '', notes: 'Loaded Pickup' },
+          { location: bStage4, address: '', notes: 'Loaded Container Drop' },
+        ];
 
     setFormData(prev => ({
       ...prev,
@@ -399,17 +473,29 @@ export const CreateLRModal = ({
       shipping_line_booking_ref_no: bookingObj.shipping_line_booking_ref_no || prev.shipping_line_booking_ref_no,
       shipping_line_seal_no: preserveTripFields ? prev.shipping_line_seal_no : (prev.shipping_line_seal_no || bookingObj.shipping_line_seal_no || bookingObj.seal_no || ''),
       seal_no: preserveTripFields ? prev.seal_no : (prev.seal_no || bookingObj.shipping_line_seal_no || bookingObj.seal_no || ''),
-      from_location: preserveTripFields ? prev.from_location : (bookingPickup || prev.from_location),
-      to_location: preserveTripFields ? prev.to_location : (bookingDrop || prev.to_location),
-      pickup_locations: preserveTripFields
-        ? prev.pickup_locations
-        : (bookingPickup ? [{ location: bookingPickup, address: '', notes: '' }] : prev.pickup_locations),
-      drop_locations: preserveTripFields
-        ? prev.drop_locations
-        : (bookingDrop ? [{ location: bookingDrop, address: '', notes: '' }] : prev.drop_locations),
-      destination: bookingObj.destination || prev.destination,
+      empty_start_location: preserveTripFields ? prev.empty_start_location : (bStage1 || prev.empty_start_location),
+      empty_container_pickup_location: preserveTripFields ? prev.empty_container_pickup_location : (bStage2 || prev.empty_container_pickup_location),
+      loaded_pickup_location: preserveTripFields ? prev.loaded_pickup_location : (bStage3 || prev.loaded_pickup_location),
+      loaded_container_drop_location: preserveTripFields ? prev.loaded_container_drop_location : (bStage4 || prev.loaded_container_drop_location),
+      from_location: preserveTripFields ? prev.from_location : (bStage1 || bStage2 || prev.from_location),
+      to_location: preserveTripFields ? prev.to_location : (bStage4 || bStage3 || prev.to_location),
+      pickup_locations: preserveTripFields ? prev.pickup_locations : nextBookingPickups,
+      drop_locations: preserveTripFields ? prev.drop_locations : nextBookingDrops,
+      destination: bStage4 || bookingObj.destination || prev.destination,
       port: bookingObj.port || prev.port,
       pod: bookingObj.pod || prev.pod,
+      total_distance_km: preserveTripFields
+        ? prev.total_distance_km
+        : (bookingObj.total_distance_km > 0
+            ? String(bookingObj.total_distance_km)
+            : (bookingObj.route_plan?.total_distance_km ? String(bookingObj.route_plan.total_distance_km) : prev.total_distance_km)),
+      toll_expense: preserveTripFields
+        ? prev.toll_expense
+        : (bookingObj.toll_expense > 0
+            ? String(bookingObj.toll_expense)
+            : (bookingObj.route_plan?.estimated_toll_inr ? String(bookingObj.route_plan.estimated_toll_inr) : prev.toll_expense)),
+      route_plan: preserveTripFields ? prev.route_plan : (bookingObj.route_plan || prev.route_plan),
+      via_stops: preserveTripFields ? prev.via_stops : (bookingObj.via_stops || prev.via_stops),
       be_invoice_no: bookingObj.commercial_doc_no || bookingObj.be_invoice_no || prev.be_invoice_no,
       commercial_doc_no: bookingObj.commercial_doc_no || bookingObj.be_invoice_no || prev.commercial_doc_no,
       commercial_doc_date: bookingObj.commercial_doc_date ? new Date(bookingObj.commercial_doc_date).toISOString().split('T')[0] : prev.commercial_doc_date,
@@ -465,16 +551,24 @@ export const CreateLRModal = ({
     const vId = e.target.value;
     const v = vehicles.find(item => item._id === vId);
     if (v) {
+      const linkedDriverObj =
+        (typeof v.assigned_driver === 'object' && v.assigned_driver) ||
+        (typeof v.current_driver === 'object' && v.current_driver) ||
+        drivers.find((d) => d._id === (v.assigned_driver || v.current_driver)) ||
+        null;
+
       setFormData(prev => ({
         ...prev,
         vehicle: v._id,
         vehicle_number: v.vehicle_number || '',
         truck_size: v.truck_size || prev.truck_size,
-        transporter_name: v.transporter_name || prev.transporter_name || 'Goyam Own Fleet',
-        driver: v.current_driver?._id || prev.driver,
-        driver_name: v.current_driver?.name || prev.driver_name,
-        driver_mobile: v.current_driver?.mobile || prev.driver_mobile,
-        driver_license: v.current_driver?.license_number || prev.driver_license,
+        transporter_name:
+          v.owner_company_name || v.transporter_name || prev.transporter_name || 'Goyam Own Fleet',
+        driver: linkedDriverObj?._id || v.assigned_driver || prev.driver,
+        driver_name: linkedDriverObj?.name || v.assigned_driver_name || prev.driver_name,
+        driver_mobile: linkedDriverObj?.mobile || v.assigned_driver_mobile || prev.driver_mobile,
+        driver_license:
+          linkedDriverObj?.licence_number || linkedDriverObj?.license_number || prev.driver_license,
       }));
     } else {
       setFormData(prev => ({ ...prev, vehicle: vId }));
@@ -541,46 +635,6 @@ export const CreateLRModal = ({
     });
   };
 
-  // Multi-stop Pickup & Drop Location Helpers (Manual Entry)
-  const handleStopChange = (field, idx, key, value) => {
-    setFormData(prev => {
-      const list = Array.isArray(prev[field]) ? [...prev[field]] : [{ location: '', address: '', notes: '' }];
-      list[idx] = { ...list[idx], [key]: value };
-      const next = { ...prev, [field]: list };
-      if (field === 'pickup_locations') {
-        const primary = list.find(s => s?.location?.trim())?.location?.trim() || '';
-        next.from_location = primary;
-      } else if (field === 'drop_locations') {
-        const nonEmpty = list.filter(s => s?.location?.trim());
-        next.to_location = nonEmpty.length > 0 ? nonEmpty[nonEmpty.length - 1].location.trim() : '';
-      }
-      return next;
-    });
-  };
-
-  const handleAddStop = (field) => {
-    setFormData(prev => ({
-      ...prev,
-      [field]: [...(Array.isArray(prev[field]) ? prev[field] : []), { location: '', address: '', notes: '' }]
-    }));
-  };
-
-  const handleRemoveStop = (field, idx) => {
-    setFormData(prev => {
-      const list = Array.isArray(prev[field]) ? [...prev[field]] : [];
-      if (list.length <= 1) return prev;
-      const filtered = list.filter((_, i) => i !== idx);
-      const next = { ...prev, [field]: filtered };
-      if (field === 'pickup_locations') {
-        next.from_location = filtered.find(s => s?.location?.trim())?.location?.trim() || '';
-      } else if (field === 'drop_locations') {
-        const nonEmpty = filtered.filter(s => s?.location?.trim());
-        next.to_location = nonEmpty.length > 0 ? nonEmpty[nonEmpty.length - 1].location.trim() : '';
-      }
-      return next;
-    });
-  };
-
   // Container Fulfillment Stats for Selected Booking
   const containerStats = useMemo(() => {
     if (!selectedBooking?.container_lines || !Array.isArray(selectedBooking.container_lines)) {
@@ -591,65 +645,6 @@ export const CreateLRModal = ({
     const pending = Math.max(0, total - assigned);
     return { total, assigned, pending };
   }, [selectedBooking]);
-
-  // Step 7: Google Maps / Corridor Multi-Segment Route, Distance & Toll Estimator
-  const handleCalculateRoute = async () => {
-    setRouteCalcError(null);
-    const pickups = (formData.pickup_locations || []).map(p => p?.location?.trim()).filter(Boolean);
-    const drops = (formData.drop_locations || []).map(d => d?.location?.trim()).filter(Boolean);
-    const origin = pickups[0] || formData.from_location?.trim();
-    const destination = drops[drops.length - 1] || formData.to_location?.trim();
-
-    if (!origin || !destination) {
-      setRouteCalcError('Enter at least Pickup Origin and Drop Destination before calculating route.');
-      return;
-    }
-
-    const extraPickupDrops = [
-      ...pickups.slice(1),
-      ...intermediateStopsText.split(',').map(s => s.trim()).filter(Boolean),
-      ...drops.slice(0, -1),
-    ];
-
-    try {
-      setRouteCalcLoading(true);
-      const res = await lrService.calculateRoute({
-        origin,
-        destination,
-        intermediates: extraPickupDrops,
-      });
-      const data = res?.data || res;
-      setRouteCalcResult(data);
-      setSelectedRouteIdx(0);
-    } catch (err) {
-      setRouteCalcError(err?.response?.data?.message || err?.message || 'Failed to calculate route & tolls.');
-    } finally {
-      setRouteCalcLoading(false);
-    }
-  };
-
-  const handleApplyRouteOption = (routeOpt) => {
-    if (!routeOpt) return;
-    const planPayload = {
-      ...routeOpt,
-      calculated_at: routeCalcResult?.calculated_at || new Date().toISOString(),
-    };
-    const derivedViaStops = Array.isArray(routeOpt.segments) && routeOpt.segments.length > 1
-      ? routeOpt.segments.slice(0, -1).map((seg, i) => ({
-          location: seg.to,
-          distance_km: Number(seg.distance_km) || 0,
-          sequence: i + 1,
-        }))
-      : [];
-
-    setFormData(prev => ({
-      ...prev,
-      total_distance_km: String(routeOpt.total_distance_km || 0),
-      toll_expense: String(routeOpt.estimated_toll_inr || 0),
-      route_plan: planPayload,
-      via_stops: derivedViaStops,
-    }));
-  };
 
   // Submit Handler
   const handleSubmit = async (e, saveAndAddNext = false) => {
@@ -671,7 +666,7 @@ export const CreateLRModal = ({
         setError(`Invalid Container Number: ${cCheck.error}`);
         return;
       }
-    } else if (formData.container_allocation_status !== 'Pending') {
+    } else if (formData.container_allocation_status !== 'Pending' && formData.book_type !== 'Loose Cargo') {
       setError('Container Number is required (4 letters + 7 digits, e.g. ABCD1234567). Change Allocation Status to "Pending" if container number is awaited.');
       return;
     }
@@ -713,18 +708,33 @@ export const CreateLRModal = ({
     try {
       setLoading(true);
 
+      const isImportOp = String(formData.operation_type || '').toLowerCase() === 'import';
       const eSealTrimmed = (formData.e_seal_no || '').trim().toUpperCase();
       const slSealTrimmed = (formData.shipping_line_seal_no || formData.seal_no || '').trim().toUpperCase();
+      const s1 = String(formData.empty_start_location || sanitizedPickups[0]?.location || '').trim();
+      const s2 = String(formData.empty_container_pickup_location || sanitizedPickups[1]?.location || sanitizedPickups[0]?.location || '').trim();
+      const s3 = String(formData.loaded_pickup_location || sanitizedDrops[0]?.location || '').trim();
+      const s4 = String(formData.loaded_container_drop_location || sanitizedDrops[sanitizedDrops.length - 1]?.location || '').trim();
+
+      const resolvedFrom = isImportOp ? (s3 || sanitizedDrops[0]?.location || sanitizedPickups[0]?.location) : (s1 || sanitizedPickups[0].location);
+      const resolvedTo = isImportOp ? (s2 || s1 || s4 || sanitizedDrops[sanitizedDrops.length - 1]?.location) : (s4 || sanitizedDrops[sanitizedDrops.length - 1].location);
 
       const payload = {
         ...formData,
+        lr_no: editingLR?._id || manualLrOverride ? (formData.lr_no || '').trim().toUpperCase() : '',
         lr_category: formData.lr_category || 'Standard',
+        lr_stage: formData.lr_stage || 'Full Round Trip',
         lr_date: formData.lr_date || new Date().toISOString().split('T')[0],
         loading_date: formData.loading_date || formData.lr_date || new Date().toISOString().split('T')[0],
+        empty_start_location: s1,
+        empty_container_pickup_location: s2,
+        loaded_pickup_location: s3,
+        loaded_container_drop_location: s4,
         pickup_locations: sanitizedPickups,
         drop_locations: sanitizedDrops,
-        from_location: sanitizedPickups[0].location,
-        to_location: sanitizedDrops[sanitizedDrops.length - 1].location,
+        from_location: resolvedFrom,
+        to_location: resolvedTo,
+        destination: formData.destination || resolvedTo,
         total_distance_km: parseFloat(formData.total_distance_km) || parseFloat(formData.route_plan?.total_distance_km) || 0,
         toll_expense: parseFloat(formData.toll_expense) || parseFloat(formData.route_plan?.estimated_toll_inr) || 0,
         route_plan: formData.route_plan || undefined,
@@ -771,28 +781,67 @@ export const CreateLRModal = ({
       };
 
       let res;
+      let createdSummaryLabel = '';
       if (editingLR?._id) {
         res = await lrService.updateLR(editingLR._id, payload);
+        const createdObj = res?.data || res;
+        if (onLRCreated) onLRCreated(createdObj);
+      } else if (splitTwoLRs) {
+        // Auto-create 2 LRs: 1. Repositioning LR (Empty/First Leg) + 2. Final LR (Loaded/Second Leg)
+        const baseNo = manualLrOverride ? (payload.lr_no || '').trim().toUpperCase() : '';
+        const repoRes = await bookingService.addLRToBooking(formData.booking, {
+          ...payload,
+          lr_no: baseNo ? `${baseNo}-R` : '',
+          lr_stage: 'Repositioning LR',
+          lr_category: payload.lr_category || 'Shifter LR',
+          from_location: isImportOp ? s3 : s1,
+          to_location: isImportOp ? s4 : (s2 || s3),
+          remarks: `${payload.remarks ? `${payload.remarks} • ` : ''}Repositioning LR (Leg 1)`,
+        });
+        const repoObj = repoRes?.data || repoRes;
+        if (onLRCreated) onLRCreated(repoObj);
+
+        const finalRes = await bookingService.addLRToBooking(formData.booking, {
+          ...payload,
+          lr_no: baseNo || '',
+          lr_stage: 'Final LR',
+          from_location: isImportOp ? s1 : s3,
+          to_location: isImportOp ? s2 : s4,
+          remarks: `${payload.remarks ? `${payload.remarks} • ` : ''}Final LR (Leg 2)`,
+        });
+        res = finalRes;
+        const finalObj = finalRes?.data || finalRes;
+        if (onLRCreated) onLRCreated(finalObj);
+
+        const repoNo = repoObj?.lr?.lr_no || repoObj?.lr_no || 'Leg-1';
+        const finalNo = finalObj?.lr?.lr_no || finalObj?.lr_no || 'Leg-2';
+        createdSummaryLabel = `${repoNo} + ${finalNo}`;
       } else {
         res = await bookingService.addLRToBooking(formData.booking, payload);
-      }
-      const createdObj = res?.data || res;
-
-      if (onLRCreated) {
-        onLRCreated(createdObj);
+        const createdObj = res?.data || res;
+        if (onLRCreated) onLRCreated(createdObj);
+        createdSummaryLabel = createdObj?.lr?.lr_no || createdObj?.lr_no || payload.lr_no || 'Trip';
       }
 
       if (saveAndAddNext) {
-        const currentLrNum = parseInt(formData.lr_no, 10);
-        const nextLrVal = !isNaN(currentLrNum) ? String(currentLrNum + 1) : '';
+        let nextLrVal = '';
+        if (manualLrOverride) {
+          const currentLrNum = parseInt(formData.lr_no, 10);
+          nextLrVal = !isNaN(currentLrNum) ? String(currentLrNum + 1) : '';
+        }
 
-        setSuccessToast(`✓ LR #${formData.lr_no || 'Trip'} saved successfully! Ready for next vehicle...`);
-        setTimeout(() => setSuccessToast(null), 3500);
+        setSuccessToast(
+          splitTwoLRs
+            ? `✓ 2 LRs (${createdSummaryLabel}) generated automatically!`
+            : `✓ LR #${createdSummaryLabel} generated automatically! Ready for next vehicle...`
+        );
+        setTimeout(() => setSuccessToast(null), 4000);
 
-        setRouteCalcResult(null);
-        setRouteCalcError(null);
-        setIntermediateStopsText('');
-        setSelectedRouteIdx(0);
+        setRouteResetTick(t => t + 1);
+        setSplitTwoLRs(false);
+        if (!manualLrOverride) {
+          refreshNextLrPreview();
+        }
 
         // Reset trip-specific fields for next truck while keeping booking
         setFormData(prev => ({
@@ -1088,22 +1137,24 @@ export const CreateLRModal = ({
               <div className="console-grid-8">
                 <div className="form-field-group">
                   <label className="form-label">Fin. Year (Manual)</label>
-                  <select
+                  <SelectWithOther
                     className="form-select font-mono font-bold"
                     value={formData.financial_year}
                     onChange={e => setFormData({ ...formData, financial_year: e.target.value })}
+                    inputPlaceholder="e.g. 28-29"
                   >
                     {getFinancialYearOptions(formData.financial_year).map(opt => (
                       <option key={opt.value} value={opt.value}>{opt.label}</option>
                     ))}
-                  </select>
+                  </SelectWithOther>
                 </div>
 
                 <div className="form-field-group">
                   <label className="form-label">Book Type</label>
-                  <select
+                  <SelectWithOther
                     className="form-select font-bold"
                     value={formData.book_type}
+                    inputPlaceholder="Type book type..."
                     onChange={e => {
                       const val = e.target.value;
                       const nextOp = val.toLowerCase().includes('import') ? 'Import' : val.toLowerCase().includes('export') ? 'Export' : formData.operation_type;
@@ -1112,6 +1163,7 @@ export const CreateLRModal = ({
                         book_type: val,
                         operation_type: nextOp,
                         commercial_doc_type: nextOp === 'Import' ? 'BE' : 'SB',
+                        ...(val === 'Loose Cargo' ? { container_allocation_status: 'Pending' } : {}),
                       });
                     }}
                   >
@@ -1119,7 +1171,8 @@ export const CreateLRModal = ({
                     <option value="Container Import">Container Import</option>
                     <option value="Domestic Cargo">Domestic Cargo</option>
                     <option value="Empty Repositioning">Empty Repositioning</option>
-                  </select>
+                    <option value="Loose Cargo">Loose Cargo</option>
+                  </SelectWithOther>
                 </div>
 
                 <div className="form-field-group">
@@ -1142,30 +1195,118 @@ export const CreateLRModal = ({
                 </div>
 
                 <div className="form-field-group">
-                  <label className="form-label">LR Category</label>
-                  <select
-                    className="form-select font-bold"
-                    value={formData.lr_category}
-                    onChange={e => setFormData({ ...formData, lr_category: e.target.value })}
-                    title="LR Operational Type (Standard / Shifter / Purchase / Hiring)"
-                  >
-                    <option value="Standard">Standard LR</option>
-                    <option value="Shifter LR">Shifter LR</option>
-                    <option value="Purchase LR">Purchase LR</option>
-                    <option value="Hiring LR">Hiring LR</option>
-                  </select>
+                  <label className="form-label">LR Category &amp; Stage</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
+                    <SelectWithOther
+                      className="form-select font-bold"
+                      value={formData.lr_category}
+                      onChange={e => setFormData({ ...formData, lr_category: e.target.value })}
+                      title="LR Operational Type (Standard / Shifter / Purchase / Hiring / Other)"
+                      inputPlaceholder="Custom category..."
+                    >
+                      <option value="Standard">Standard LR</option>
+                      <option value="Shifter LR">Shifter LR</option>
+                      <option value="Purchase LR">Purchase LR</option>
+                      <option value="Hiring LR">Hiring LR</option>
+                    </SelectWithOther>
+                    <SelectWithOther
+                      className="form-select font-bold"
+                      value={formData.lr_stage}
+                      onChange={e => setFormData({ ...formData, lr_stage: e.target.value })}
+                      title="Trip Leg Stage (Full Round Trip / Repositioning LR / Final LR / Other)"
+                      inputPlaceholder="Custom stage..."
+                    >
+                      <option value="Full Round Trip">Full Trip</option>
+                      <option value="Repositioning LR">Repositioning LR</option>
+                      <option value="Final LR">Final LR</option>
+                    </SelectWithOther>
+                  </div>
                 </div>
 
                 <div className="form-field-group">
-                  <label className="form-label">LR No / Bilty # <span className="req">*</span></label>
-                  <input
-                    type="text"
-                    className="form-input font-mono font-bold"
-                    value={formData.lr_no}
-                    onChange={e => setFormData({ ...formData, lr_no: e.target.value.toUpperCase() })}
-                    placeholder="e.g. 48512"
-                    required
-                  />
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                    <label className="form-label" style={{ marginBottom: 0 }}>
+                      LR No / Bilty #{' '}
+                      {editingLR || manualLrOverride ? (
+                        <span className="req">*</span>
+                      ) : (
+                        <span style={{ color: '#059669', fontWeight: 800, fontSize: '0.68rem', marginLeft: '2px' }}>
+                          AUTO
+                        </span>
+                      )}
+                    </label>
+                    {!editingLR && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextManual = !manualLrOverride;
+                          setManualLrOverride(nextManual);
+                          setFormData(prev => ({
+                            ...prev,
+                            lr_no: nextManual ? (nextLrPreview || '') : '',
+                          }));
+                        }}
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 700,
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          border: '1px solid #CBD5E1',
+                          background: manualLrOverride ? '#FEF3C7' : '#F8FAFC',
+                          color: manualLrOverride ? '#92400E' : '#475569',
+                          cursor: 'pointer',
+                        }}
+                        title={
+                          manualLrOverride
+                            ? 'Switch back to Automatic Concurrency-Safe LR Numbering'
+                            : 'Click to enter a manual pre-printed Bilty number'
+                        }
+                      >
+                        {manualLrOverride ? 'Use Auto' : 'Manual'}
+                      </button>
+                    )}
+                  </div>
+                  {editingLR || manualLrOverride ? (
+                    <input
+                      type="text"
+                      className="form-input font-mono font-bold"
+                      value={formData.lr_no}
+                      onChange={e => setFormData({ ...formData, lr_no: e.target.value.toUpperCase() })}
+                      placeholder={nextLrPreview || 'e.g. WET-LR-2026-00001'}
+                      required
+                    />
+                  ) : (
+                    <div
+                      className="form-input font-mono font-bold"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '6px',
+                        background: '#ECFDF5',
+                        borderColor: '#A7F3D0',
+                        color: '#065F46',
+                        fontSize: '0.78rem',
+                      }}
+                      title="Assigned atomically per Company when saved (multi-user safe)"
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {nextLrPreview ? `Next: ${nextLrPreview}` : 'Auto-Assigned on Save'}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '0.62rem',
+                          background: '#D1FAE5',
+                          color: '#047857',
+                          padding: '1px 5px',
+                          borderRadius: '4px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        LIVE
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="form-field-group">
@@ -1226,9 +1367,10 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <label className="form-label">Cont. Status</label>
-                  <select
+                  <SelectWithOther
                     className="form-select font-bold"
                     value={formData.container_status}
+                    inputPlaceholder="Type status..."
                     onChange={e => {
                       const val = e.target.value;
                       setFormData({
@@ -1242,7 +1384,7 @@ export const CreateLRModal = ({
                     <option value="Empty">Empty (EX)</option>
                     <option value="Yard Stock">Yard Stock</option>
                     <option value="Port In">Port In</option>
-                  </select>
+                  </SelectWithOther>
                 </div>
               </div>
 
@@ -1250,10 +1392,22 @@ export const CreateLRModal = ({
               <div className="console-grid-8 mt-1">
                 <div className="form-field-group">
                   <label className="form-label">Select Truck</label>
-                  <select
+                  <SelectWithOther
                     className="form-select font-mono"
-                    value={formData.vehicle}
-                    onChange={handleVehicleChange}
+                    value={formData.vehicle || ''}
+                    isEntitySelect
+                    otherLabel="Other (Type Plate Manually)..."
+                    inputPlaceholder="Type vehicle number..."
+                    uppercase
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = vehicles.find(v => v._id === val);
+                      if (matched) {
+                        handleVehicleChange(e);
+                      } else {
+                        setFormData(prev => ({ ...prev, vehicle: '', vehicle_number: val.toUpperCase() }));
+                      }
+                    }}
                   >
                     <option value="">-- Fleet Pick --</option>
                     {vehicles.map(v => (
@@ -1261,7 +1415,7 @@ export const CreateLRModal = ({
                         {v.vehicle_number} ({v.truck_size || '20 ft'})
                       </option>
                     ))}
-                  </select>
+                  </SelectWithOther>
                 </div>
 
                 <div className="form-field-group">
@@ -1278,14 +1432,15 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <label className="form-label">Truck Size Class</label>
-                  <select
+                  <SelectWithOther
                     className="form-select font-bold"
                     value={formData.truck_size}
                     onChange={e => setFormData({ ...formData, truck_size: e.target.value })}
+                    inputPlaceholder="e.g. 32 ft MXL"
                   >
                     <option value="20 ft">20 FT Truck</option>
                     <option value="40 ft">40 FT Truck</option>
-                  </select>
+                  </SelectWithOther>
                 </div>
 
                 <div className="form-field-group">
@@ -1308,10 +1463,21 @@ export const CreateLRModal = ({
                       + Quick Add
                     </button>
                   </div>
-                  <select
+                  <SelectWithOther
                     className="form-select"
-                    value={formData.driver}
-                    onChange={handleDriverChange}
+                    value={formData.driver || ''}
+                    isEntitySelect
+                    otherLabel="Other (Type Driver Manually)..."
+                    inputPlaceholder="Type driver name..."
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matched = drivers.find(d => d._id === val);
+                      if (matched) {
+                        handleDriverChange(e);
+                      } else {
+                        setFormData(prev => ({ ...prev, driver: '', driver_name: val }));
+                      }
+                    }}
                   >
                     <option value="">-- Choose Driver --</option>
                     {drivers.map(d => (
@@ -1319,7 +1485,7 @@ export const CreateLRModal = ({
                         {d.name} ({d.mobile || 'No Mobile'})
                       </option>
                     ))}
-                  </select>
+                  </SelectWithOther>
                 </div>
 
                 <div className="form-field-group">
@@ -1383,104 +1549,9 @@ export const CreateLRModal = ({
                 </div>
               </div>
 
-              {/* Row 3: Flexible Manual & Multi-Location Pickup & Drop Stops */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginTop: '10px' }}>
-                {[
-                  {
-                    field: 'pickup_locations',
-                    title: formData.operation_type === 'Import' ? 'Pickup Locations (Import Port / CFS / Yard)' : 'Pickup Locations (Factory / Warehouse / Empty Yard)',
-                    accent: '#0284C7',
-                    bg: '#F0F9FF',
-                    btnLabel: '+ Add Pickup',
-                    placeholder: formData.operation_type === 'Import' ? 'e.g. Mundra Port / Adani CFS' : 'e.g. Sanand Factory Gate 1'
-                  },
-                  {
-                    field: 'drop_locations',
-                    title: formData.operation_type === 'Import' ? 'Drop Locations (Customer Plant / Warehouse)' : 'Drop Locations (Port Terminal / CFS / Gate)',
-                    accent: '#EA580C',
-                    bg: '#FFF7ED',
-                    btnLabel: '+ Add Drop',
-                    placeholder: formData.operation_type === 'Import' ? 'e.g. Bavla Plant / Sanand Depot' : 'e.g. Mundra CT2 Terminal'
-                  }
-                ].map((group) => {
-                  const list = Array.isArray(formData[group.field]) && formData[group.field].length > 0
-                    ? formData[group.field]
-                    : [{ location: '', address: '', notes: '' }];
-                  return (
-                    <div
-                      key={group.field}
-                      style={{
-                        background: group.bg,
-                        border: `1px solid ${group.accent}33`,
-                        borderRadius: '10px',
-                        padding: '10px'
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <label className="form-label" style={{ margin: 0, color: group.accent }}>
-                          <MapPin size={12} style={{ display: 'inline', marginRight: '4px' }} />
-                          {group.title} <span className="req">*</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => handleAddStop(group.field)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                            padding: '3px 8px',
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            borderRadius: '6px',
-                            border: `1px solid ${group.accent}`,
-                            background: '#FFFFFF',
-                            color: group.accent,
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <Plus size={12} /> {group.btnLabel.replace('+ ', '')}
-                        </button>
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        {list.map((stop, idx) => (
-                          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr auto', gap: '6px', alignItems: 'center' }}>
-                            <input
-                              type="text"
-                              className="form-input font-bold"
-                              value={stop.location}
-                              onChange={e => handleStopChange(group.field, idx, 'location', e.target.value)}
-                              placeholder={`${idx + 1}. ${group.placeholder}`}
-                              required={idx === 0}
-                            />
-                            <input
-                              type="text"
-                              className="form-input"
-                              value={stop.address || ''}
-                              onChange={e => handleStopChange(group.field, idx, 'address', e.target.value)}
-                              placeholder="Area / Landmark / Notes"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveStop(group.field, idx)}
-                              disabled={list.length <= 1}
-                              title={list.length <= 1 ? 'At least 1 stop required' : 'Remove location'}
-                              style={{
-                                border: '1px solid #E2E8F0',
-                                background: list.length <= 1 ? '#F8FAFC' : '#FEF2F2',
-                                color: list.length <= 1 ? '#CBD5E1' : '#DC2626',
-                                borderRadius: '6px',
-                                padding: '6px',
-                                cursor: list.length <= 1 ? 'not-allowed' : 'pointer'
-                              }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
+              {/* Row 3: Structured 4-Stage Empty Location & Loaded Drop (+ Dynamic Stops) */}
+              <div style={{ marginTop: '10px' }}>
+                <RouteMovementFields formData={formData} setFormData={setFormData} />
               </div>
 
               {/* Row 4: Terminal, Port & POD (4 columns) */}
@@ -1520,140 +1591,12 @@ export const CreateLRModal = ({
               </div>
 
               {/* Row 5: Google Maps Route Suggestions, Multi-Segment Distance & Toll Estimator (Doc 2.5) */}
-              <div style={{ marginTop: '10px', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '10px', padding: '10px 12px' }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1E3A8A', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <MapPin size={14} />
-                    <span>Route Distance, Shortest Path &amp; Toll Estimator (Google Maps)</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCalculateRoute}
-                    disabled={routeCalcLoading}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      padding: '5px 12px',
-                      borderRadius: '7px',
-                      border: 'none',
-                      background: '#1D4ED8',
-                      color: '#FFFFFF',
-                      fontSize: '0.74rem',
-                      fontWeight: 700,
-                      cursor: routeCalcLoading ? 'wait' : 'pointer'
-                    }}
-                  >
-                    <RefreshCw size={12} className={routeCalcLoading ? 'spin-icon' : ''} />
-                    <span>{routeCalcLoading ? 'Calculating...' : 'Calculate Route & Tolls'}</span>
-                  </button>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '8px', alignItems: 'end' }}>
-                  <div className="form-field-group">
-                    <label className="form-label">Intermediate Stops (Comma-separated, Optional)</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={intermediateStopsText}
-                      onChange={e => setIntermediateStopsText(e.target.value)}
-                      placeholder="e.g. Changodar, Bagodara, Samakhiyali"
-                    />
-                  </div>
-                  <div className="form-field-group">
-                    <label className="form-label">Total Route KM</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      className="form-input font-mono font-bold"
-                      value={formData.total_distance_km}
-                      onChange={e => setFormData({ ...formData, total_distance_km: e.target.value })}
-                      placeholder="Auto KM"
-                    />
-                  </div>
-                  <div className="form-field-group">
-                    <label className="form-label">Est. Toll Charges (₹)</label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      className="form-input font-mono font-bold"
-                      value={formData.toll_expense}
-                      onChange={e => setFormData({ ...formData, toll_expense: e.target.value })}
-                      placeholder="Auto Toll ₹"
-                    />
-                  </div>
-                </div>
-
-                {routeCalcError && (
-                  <div style={{ marginTop: '6px', color: '#B91C1C', fontSize: '0.74rem', fontWeight: 600 }}>
-                    {routeCalcError}
-                  </div>
-                )}
-
-                {routeCalcResult?.routes && (
-                  <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ fontSize: '0.7rem', color: '#475569' }}>
-                      {routeCalcResult.notice}
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px' }}>
-                      {routeCalcResult.routes.map((rt, idx) => {
-                        const selected = selectedRouteIdx === idx;
-                        return (
-                          <div
-                            key={idx}
-                            onClick={() => {
-                              setSelectedRouteIdx(idx);
-                              handleApplyRouteOption(rt);
-                            }}
-                            style={{
-                              background: selected ? '#FFFFFF' : '#F8FAFC',
-                              border: `1.5px solid ${selected ? '#2563EB' : '#CBD5E1'}`,
-                              borderRadius: '8px',
-                              padding: '8px 10px',
-                              cursor: 'pointer',
-                              fontSize: '0.74rem'
-                            }}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                              <strong style={{ color: '#0F172A' }}>{rt.route_label}</strong>
-                              {rt.is_shortest && (
-                                <span style={{ background: '#DCFCE7', color: '#15803D', padding: '1px 6px', borderRadius: '999px', fontSize: '0.66rem', fontWeight: 800 }}>
-                                  SHORTEST
-                                </span>
-                              )}
-                            </div>
-                            <div className="font-mono" style={{ color: '#1E40AF', fontWeight: 700 }}>
-                              {rt.total_distance_km} KM &bull; {rt.total_duration_text} &bull; Toll ₹{(rt.estimated_toll_inr || 0).toLocaleString('en-IN')} ({rt.toll_plaza_count || 0} Plazas)
-                            </div>
-                            {Array.isArray(rt.segments) && rt.segments.length > 0 && (
-                              <div style={{ marginTop: '4px', color: '#475569', fontSize: '0.7rem' }}>
-                                {rt.segments.map((s, sIdx) => (
-                                  <div key={sIdx}>
-                                    &bull; {s.from} &rarr; {s.to}: <strong>{s.distance_km} km</strong>
-                                    {s.toll_plazas?.length ? ` (${s.toll_plazas.join(', ')}: ₹${s.estimated_toll_inr})` : ''}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                            <div style={{ marginTop: '5px', fontSize: '0.68rem', color: selected ? '#1D4ED8' : '#64748B', fontWeight: 700 }}>
-                              {selected ? '✓ Applied to LR Distance & Toll' : 'Click to Apply Route & Toll'}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {!routeCalcResult && formData.route_plan?.total_distance_km > 0 && (
-                  <div style={{ marginTop: '6px', fontSize: '0.72rem', color: '#1E40AF', fontWeight: 600 }}>
-                    Saved Route: {formData.route_plan.total_distance_km} KM &bull; Est. Toll ₹{(formData.route_plan.estimated_toll_inr || 0).toLocaleString('en-IN')}
-                    {formData.route_plan.toll_plazas?.length ? ` (${formData.route_plan.toll_plazas.join(', ')})` : ''}
-                  </div>
-                )}
-              </div>
+              <RouteEstimatorWidget
+                formData={formData}
+                setFormData={setFormData}
+                resetTrigger={routeResetTick}
+                appliedTargetLabel="LR Distance & Toll"
+              />
             </div>
 
             {/* ══════════════ 2. CONTAINER, CUSTOMS & CARGO SPECS ══════════════ */}
@@ -1751,25 +1694,27 @@ export const CreateLRModal = ({
                 <div className="form-field-group" style={{ minWidth: 0 }}>
                   <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Container Size &amp; Type</label>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                    <select
+                    <SelectWithOther
                       className="form-select font-bold"
                       value={formData.container_size}
                       onChange={e => setFormData({ ...formData, container_size: e.target.value })}
+                      inputPlaceholder="e.g. 22 ft / Loose"
                     >
                       <option value="20 ft">20 FT</option>
                       <option value="40 ft">40 FT</option>
                       <option value="40 ft HC">40 HC</option>
-                    </select>
-                    <select
+                    </SelectWithOther>
+                    <SelectWithOther
                       className="form-select"
                       value={formData.container_type}
                       onChange={e => setFormData({ ...formData, container_type: e.target.value })}
+                      inputPlaceholder="e.g. Tank / Bulk"
                     >
                       <option value="Dry">Dry</option>
                       <option value="Reefer">Reefer</option>
                       <option value="Open Top">Open Top</option>
                       <option value="Flat Rack">Flat Rack</option>
-                    </select>
+                    </SelectWithOther>
                   </div>
                 </div>
 
@@ -2439,13 +2384,35 @@ export const CreateLRModal = ({
 
           {/* ── MODAL FOOTER DOCK (GOD-TIER ENTERPRISE PRO FINISH) ── */}
           <div className="lr-modal-footer">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              {!editingLR && (
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '5px 10px',
+                    borderRadius: '8px',
+                    border: `1.5px solid ${splitTwoLRs ? '#EA580C' : '#CBD5E1'}`,
+                    background: splitTwoLRs ? '#FFF7ED' : '#F8FAFC',
+                    color: splitTwoLRs ? '#C2410C' : '#334155',
+                    fontSize: '0.76rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                  title="Automatically generate 2 linked LRs: 1. Repositioning LR + 2. Final LR"
+                >
+                  <input
+                    type="checkbox"
+                    checked={splitTwoLRs}
+                    onChange={e => setSplitTwoLRs(e.target.checked)}
+                    style={{ accentColor: '#EA580C' }}
+                  />
+                  <span>Generate 2 LRs (Repositioning + Final)</span>
+                </label>
+              )}
               <span className="font-mono font-bold" style={{ fontSize: '0.82rem', color: '#334155' }}>
                 Quick Save: <kbd className="console-kbd">F2</kbd>
-              </span>
-              <span style={{ color: '#94A3B8' }}>&bull;</span>
-              <span style={{ fontSize: '0.78rem', color: '#64748B' }}>
-                Calculations live synchronized
               </span>
             </div>
 

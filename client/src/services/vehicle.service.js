@@ -49,6 +49,29 @@ export const vehicleService = {
   async deleteVehicle(id) {
     return api.delete(`/masters/vehicles/${id}`);
   },
+
+  /**
+   * Fetch all active Operating Companies for Vehicle Ownership assignment
+   */
+  async getCompanies() {
+    return api.get('/companies');
+  },
+
+  /**
+   * Upload or update a Year-Wise Vehicle Document (PDF / Image / Office Doc)
+   */
+  async uploadDocument(vehicleId, formData) {
+    return api.post(`/masters/vehicles/${vehicleId}/documents`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+
+  /**
+   * Remove a Vehicle Document by doc_id or doc_type
+   */
+  async removeDocument(vehicleId, docId) {
+    return api.delete(`/masters/vehicles/${vehicleId}/documents/${encodeURIComponent(docId)}`);
+  },
 };
 
 export default vehicleService;

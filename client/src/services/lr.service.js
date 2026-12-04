@@ -9,6 +9,13 @@ export const lrService = {
   },
 
   /**
+   * Read-only preview of the next per-company LR Number
+   */
+  async getNextNumber(params = {}) {
+    return api.get('/lrs/next-number', { params });
+  },
+
+  /**
    * Get single LR by ID
    */
   async getLRById(id) {

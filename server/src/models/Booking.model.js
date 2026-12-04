@@ -21,10 +21,7 @@ const bookingContainerLineSchema = new mongoose.Schema(
     container_size: {
       type: String,
       required: [true, 'Container size is required.'],
-      enum: {
-        values: [...ALL_CONTAINER_SIZES, '40 ft HC'],
-        message: '{VALUE} is not a valid container size. Allowed: 20 ft, 40 ft, 40 ft HC.',
-      },
+      trim: true,
     },
     quantity: {
       type: Number,
@@ -33,10 +30,7 @@ const bookingContainerLineSchema = new mongoose.Schema(
     },
     container_type: {
       type: String,
-      enum: {
-        values: ALL_CONTAINER_TYPES,
-        message: '{VALUE} is not a valid container type.',
-      },
+      trim: true,
       default: CONTAINER_TYPES.DRY,
     },
     container_category: {
@@ -196,7 +190,53 @@ const bookingSchema = new mongoose.Schema(
       min: [0, 'Weight cannot be negative.'],
     },
 
-    // Section D: Route and schedule
+    // Section D: Route and schedule (4-Stage Empty Location & Loaded Drop + Legacy Sync)
+    empty_start_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    empty_container_pickup_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    loaded_pickup_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    loaded_container_drop_location: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    pickup_locations: {
+      type: [
+        new mongoose.Schema(
+          {
+            location: { type: String, trim: true, default: '' },
+            address: { type: String, trim: true, default: '' },
+            notes: { type: String, trim: true, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    drop_locations: {
+      type: [
+        new mongoose.Schema(
+          {
+            location: { type: String, trim: true, default: '' },
+            address: { type: String, trim: true, default: '' },
+            notes: { type: String, trim: true, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     pickup_location: {
       type: String,
       default: 'Origin Port CFS',
@@ -211,6 +251,56 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: 'Mundra Terminal 2',
       trim: true,
+    },
+    via_stops: {
+      type: [
+        new mongoose.Schema(
+          {
+            location: { type: String, trim: true, default: '' },
+            distance_km: { type: Number, default: 0, min: 0 },
+            sequence: { type: Number, default: 1 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    total_distance_km: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    toll_expense: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    route_plan: {
+      provider: { type: String, trim: true, default: '' },
+      route_label: { type: String, trim: true, default: '' },
+      is_shortest: { type: Boolean, default: false },
+      total_distance_km: { type: Number, default: 0, min: 0 },
+      total_duration_text: { type: String, trim: true, default: '' },
+      estimated_toll_inr: { type: Number, default: 0, min: 0 },
+      toll_plaza_count: { type: Number, default: 0, min: 0 },
+      toll_plazas: { type: [String], default: [] },
+      segments: {
+        type: [
+          new mongoose.Schema(
+            {
+              from: { type: String, trim: true, default: '' },
+              to: { type: String, trim: true, default: '' },
+              distance_km: { type: Number, default: 0, min: 0 },
+              duration_text: { type: String, trim: true, default: '' },
+              estimated_toll_inr: { type: Number, default: 0, min: 0 },
+              toll_plazas: { type: [String], default: [] },
+            },
+            { _id: false }
+          ),
+        ],
+        default: [],
+      },
+      calculated_at: { type: Date, default: null },
     },
     cutoff_datetime: {
       type: Date,

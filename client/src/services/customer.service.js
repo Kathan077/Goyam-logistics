@@ -49,6 +49,40 @@ export const customerService = {
   async deleteCustomer(id) {
     return api.delete(`/masters/customers/${id}`);
   },
+
+  /**
+   * Upload or update a statutory customer document (GST, PAN, TDS, KYC) with Issue & Expiry dates
+   */
+  async uploadDocument(customerId, formData) {
+    return api.post(`/masters/customers/${customerId}/documents`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+
+  /**
+   * Remove a document slot from customer master
+   */
+  async removeDocument(customerId, docType) {
+    return api.delete(`/masters/customers/${customerId}/documents/${encodeURIComponent(docType)}`);
+  },
+
+  /**
+   * Download formatted Customer KYC PDF for an existing customer
+   */
+  async downloadKycPdf(customerId) {
+    return api.get(`/masters/customers/${customerId}/kyc-pdf`, {
+      responseType: 'blob',
+    });
+  },
+
+  /**
+   * Download formatted Customer KYC PDF directly from unsaved form draft
+   */
+  async downloadKycPdfPreview(draftData) {
+    return api.post('/masters/customers/kyc-pdf-preview', draftData, {
+      responseType: 'blob',
+    });
+  },
 };
 
 export default customerService;

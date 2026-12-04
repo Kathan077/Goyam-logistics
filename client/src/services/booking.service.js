@@ -16,6 +16,13 @@ export const bookingService = {
   },
 
   /**
+   * Read-only preview of the next per-company Booking No & Entry No
+   */
+  async getNextNumber(params = {}) {
+    return api.get('/bookings/next-number', { params });
+  },
+
+  /**
    * Get single booking by ID with populated lines & references
    */
   async getBookingById(id) {

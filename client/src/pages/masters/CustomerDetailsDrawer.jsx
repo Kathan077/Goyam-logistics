@@ -15,9 +15,17 @@ import {
   ExternalLink,
   Edit2,
   CreditCard,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Download,
+  ShieldCheck
 } from 'lucide-react';
 import customerService from '../../services/customer.service';
+import {
+  CUSTOMER_DOC_SLOTS,
+  getDocExpiryStatus,
+  resolveUploadedFileUrl,
+  triggerBlobPdfDownload,
+} from '../../utils/customerDocUtils';
 
 export const CustomerDetailsDrawer = ({
   isOpen,
@@ -29,6 +37,7 @@ export const CustomerDetailsDrawer = ({
   const [loading, setLoading] = useState(false);
   const [copiedGst, setCopiedGst] = useState(false);
   const [copiedPan, setCopiedPan] = useState(false);
+  const [downloadingKyc, setDownloadingKyc] = useState(false);
 
   useEffect(() => {
     if (isOpen && customerId) {
@@ -63,6 +72,22 @@ export const CustomerDetailsDrawer = ({
       navigator.clipboard.writeText(customer.pan_no);
       setCopiedPan(true);
       setTimeout(() => setCopiedPan(false), 2000);
+    }
+  };
+
+  const handleDownloadKycPdf = async () => {
+    if (!customer?._id) return;
+    try {
+      setDownloadingKyc(true);
+      const blob = await customerService.downloadKycPdf(customer._id);
+      const safeTag = String(customer.code || customer.name || 'CUSTOMER')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 30);
+      triggerBlobPdfDownload(blob, `KYC_FORM_${safeTag}.pdf`);
+    } catch (err) {
+      console.error('KYC PDF download failed:', err);
+    } finally {
+      setDownloadingKyc(false);
     }
   };
 
@@ -107,6 +132,18 @@ export const CustomerDetailsDrawer = ({
             </div>
           </div>
           <div className="drawer-header-actions">
+            {customer && (
+              <button
+                type="button"
+                className="btn-kyc-download-pill"
+                onClick={handleDownloadKycPdf}
+                disabled={downloadingKyc}
+                title="Download Pre-Filled Customer KYC Form PDF"
+              >
+                <Download size={12} strokeWidth={2.4} />
+                <span>{downloadingKyc ? 'Downloading...' : 'KYC PDF'}</span>
+              </button>
+            )}
             {onEdit && customer && (
               <button
                 type="button"
@@ -179,12 +216,15 @@ export const CustomerDetailsDrawer = ({
                   </div>
                   <div className="drawer-info-cell span-full">
                     <span className="drawer-info-label">Referred By / Customer Reference</span>
-                    {customer.referred_by?.name || customer.referred_by_name ? (
-                      <div className="drawer-hub-badge" style={{ display: 'inline-flex', width: 'fit-content' }}>
+                    {customer.ref_company_name || customer.referred_by?.name || customer.referred_by_name ? (
+                      <div className="drawer-hub-badge" style={{ display: 'inline-flex', width: 'fit-content', flexWrap: 'wrap', gap: '4px' }}>
                         <User size={11} color="#EA580C" strokeWidth={2.4} />
                         <span>
-                          {customer.referred_by?.name || customer.referred_by_name}
+                          {customer.ref_company_name || customer.referred_by?.name || customer.referred_by_name}
                           {customer.referred_by?.code ? ` (${customer.referred_by.code})` : ''}
+                          {customer.ref_type ? ` • ${customer.ref_type}` : ''}
+                          {customer.ref_person_name ? ` • ${customer.ref_person_name}` : ''}
+                          {customer.ref_person_designation ? ` (${customer.ref_person_designation})` : ''}
                         </span>
                       </div>
                     ) : (
@@ -192,6 +232,64 @@ export const CustomerDetailsDrawer = ({
                     )}
                   </div>
                 </div>
+
+                {Array.isArray(customer.contact_persons) && customer.contact_persons.some((p) => p.name || p.mobile || p.email) && (
+                  <div style={{ marginTop: '10px', borderTop: '1px dashed #E2E8F0', paddingTop: '8px' }}>
+                    <span className="drawer-info-label" style={{ display: 'block', marginBottom: '6px' }}>
+                      Company Key Contacts (Director / Sales / Accountant / Custom)
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {customer.contact_persons
+                        .filter((p) => p.name || p.mobile || p.email)
+                        .map((p, idx) => (
+                          <div
+                            key={`drawer-cp-${idx}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              padding: '5px 8px',
+                              borderRadius: '7px',
+                              background: '#F8FAFC',
+                              border: '1px solid #E2E8F0',
+                              fontSize: '0.76rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                              <span
+                                style={{
+                                  background: '#FFF7ED',
+                                  color: '#C2410C',
+                                  border: '1px solid #FED7AA',
+                                  padding: '1px 6px',
+                                  borderRadius: '4px',
+                                  fontWeight: 700,
+                                  fontSize: '0.68rem',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {p.designation || p.slot_label || `Person ${idx + 1}`}
+                              </span>
+                              <span className="font-bold text-truncate">{p.name || '—'}</span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                              {p.mobile && (
+                                <a href={`tel:${p.mobile}`} className="drawer-tel-link font-mono">
+                                  {p.mobile}
+                                </a>
+                              )}
+                              {p.email && (
+                                <a href={`mailto:${p.email}`} className="drawer-mail-link">
+                                  {p.email}
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
 
                 {customer.remarks && (
                   <div className="drawer-remarks-box mt-2">
@@ -324,6 +422,87 @@ export const CustomerDetailsDrawer = ({
                     </table>
                   </div>
                 )}
+              </div>
+
+              {/* Statutory Compliance Documents (GST, PAN, TDS, KYC) */}
+              <div className="drawer-section-card">
+                <div className="drawer-section-title drawer-bookings-title-bar">
+                  <div className="drawer-title-left">
+                    <ShieldCheck size={13} color="#EA580C" strokeWidth={2.4} />
+                    <span>Compliance Docs &amp; KYC Checklist</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-kyc-download-pill"
+                    onClick={handleDownloadKycPdf}
+                    disabled={downloadingKyc}
+                  >
+                    <Download size={11} />
+                    <span>Download KYC Form</span>
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                  {CUSTOMER_DOC_SLOTS.map((slot) => {
+                    const docRec = (customer.documents || []).find(
+                      (d) => String(d.doc_type || '').toUpperCase() === slot.doc_type
+                    );
+                    const expiryBadge = getDocExpiryStatus(docRec?.expiry_date);
+                    return (
+                      <div
+                        key={`drawer-doc-${slot.doc_type}`}
+                        style={{
+                          background: '#F8FAFC',
+                          border: '1px solid #E2E8F0',
+                          borderRadius: '8px',
+                          padding: '7px 9px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '4px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                          <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#0F172A' }}>{slot.doc_label}</span>
+                          <span className={`cust-doc-badge ${docRec?.file_url ? 'uploaded' : 'pending'}`}>
+                            {docRec?.file_url ? 'Uploaded' : 'Pending'}
+                          </span>
+                        </div>
+
+                        {docRec?.file_url && (
+                          <a
+                            href={resolveUploadedFileUrl(docRec.file_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ fontSize: '0.69rem', fontWeight: 700, color: '#2563EB', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                          >
+                            <ExternalLink size={10} />
+                            <span className="text-truncate">{docRec.file_name || 'View Document'}</span>
+                          </a>
+                        )}
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', fontSize: '0.67rem', color: '#475569' }}>
+                          <span>
+                            Issue:{' '}
+                            <strong className="font-mono">
+                              {docRec?.issue_date ? new Date(docRec.issue_date).toLocaleDateString('en-IN') : '—'}
+                            </strong>
+                          </span>
+                          <span>
+                            Exp:{' '}
+                            <strong className="font-mono">
+                              {docRec?.expiry_date ? new Date(docRec.expiry_date).toLocaleDateString('en-IN') : '—'}
+                            </strong>
+                          </span>
+                        </div>
+                        {expiryBadge.label && (
+                          <span className={`cust-doc-badge tone-${expiryBadge.tone}`} style={{ width: 'fit-content' }}>
+                            {expiryBadge.label}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Associated Live Freight Movements */}

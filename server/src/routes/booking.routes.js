@@ -19,6 +19,7 @@ router.use(authorizeModule('bookings'));
 // Quick Helpers & Dashboards
 router.get('/check-ref', bookingController.checkDuplicateRef);
 router.get('/stats', bookingController.getBookingStats);
+router.get('/next-number', bookingController.getNextBookingNumbers);
 
 // Main Booking CRUD
 router.post(

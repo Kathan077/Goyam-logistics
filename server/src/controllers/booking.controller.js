@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import bookingService from '../services/booking.service.js';
+import { peekNextSequence, peekNextEntryNumber } from '../services/numberSequence.service.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 
@@ -211,10 +212,38 @@ export const getBookingLRs = async (req, res, next) => {
   }
 };
 
+/**
+ * Read-only preview of the next per-company Booking No & Entry No (does not consume sequence)
+ */
+export const getNextBookingNumbers = async (req, res, next) => {
+  try {
+    const rawCompanyId = req.headers['x-company-id'] || req.query.company;
+    const companyId =
+      rawCompanyId && rawCompanyId !== 'undefined' && rawCompanyId !== 'null'
+        ? rawCompanyId
+        : null;
+    const finYear = typeof req.query.financial_year === 'string' ? req.query.financial_year : '';
+
+    const [next_booking_no, next_entry_no] = await Promise.all([
+      peekNextSequence('BOOKING', 'BK', companyId),
+      peekNextEntryNumber(companyId, finYear),
+    ]);
+
+    return ApiResponse.success(
+      res,
+      { next_booking_no, next_entry_no, mode: 'AUTO' },
+      'Next booking number preview fetched'
+    );
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   createBooking,
   getBookings,
   getBookingStats,
+  getNextBookingNumbers,
   getBookingById,
   confirmBooking,
   updateBooking,

@@ -15,7 +15,11 @@ import { logger } from '../config/logger.js';
  * @param {string|null} [excludeLRId]
  * @returns {Promise<{ isAvailable: boolean, conflictingContainers: string[] }>}
  */
-export const validateContainersAvailability = async (containerNumbers = [], excludeLRId = null) => {
+export const validateContainersAvailability = async (
+  containerNumbers = [],
+  excludeLRId = null,
+  allowSameBookingId = null
+) => {
   if (!Array.isArray(containerNumbers) || containerNumbers.length === 0) {
     return { isAvailable: true, conflictingContainers: [] };
   }
@@ -27,13 +31,16 @@ export const validateContainersAvailability = async (containerNumbers = [], excl
     query.lr = { $ne: excludeLRId };
   }
 
-  const existingEntries = await ContainerRegister.find(query).select('container_no lr_no');
-  const conflictingContainers = existingEntries.map((e) => e.container_no);
+  const existingEntries = await ContainerRegister.find(query).select('container_no lr_no booking');
+  const filteredConflicts = allowSameBookingId
+    ? existingEntries.filter((e) => String(e.booking || '') !== String(allowSameBookingId))
+    : existingEntries;
+  const conflictingContainers = filteredConflicts.map((e) => e.container_no);
 
   return {
     isAvailable: conflictingContainers.length === 0,
     conflictingContainers,
-    existingEntries,
+    existingEntries: filteredConflicts,
   };
 };
 
@@ -50,6 +57,7 @@ export const registerContainersForLR = async ({
   plannedDate,
   departureDate = null,
   user = null,
+  allowSameBooking = false,
 }) => {
   const settings = await Setting.getSettings();
   const retentionDays = settings.retention_days || 30;
@@ -63,7 +71,11 @@ export const registerContainersForLR = async ({
   }
 
   // Check for conflicts in active register
-  const { isAvailable, conflictingContainers } = await validateContainersAvailability(numbers, lrId);
+  const { isAvailable, conflictingContainers } = await validateContainersAvailability(
+    numbers,
+    lrId,
+    allowSameBooking ? bookingId : null
+  );
 
   if (!isAvailable) {
     throw ApiError.conflict(
@@ -79,7 +91,27 @@ export const registerContainersForLR = async ({
   const effectiveDate = getEffectiveDate(plannedDate, departureDate);
   const removalDate = calculateRemovalDate(effectiveDate, retentionDays);
 
-  const registerDocs = numbers.map((container_no) => ({
+  let insertNumbers = numbers;
+  const updatedExisting = [];
+  if (allowSameBooking && bookingId) {
+    const sameBookingExisting = await ContainerRegister.find({
+      container_no: { $in: numbers },
+      booking: bookingId,
+    });
+    const existingSet = new Set(sameBookingExisting.map((doc) => doc.container_no));
+    for (const doc of sameBookingExisting) {
+      doc.lr = lrId;
+      doc.lr_no = lrNo;
+      doc.effective_date = effectiveDate;
+      doc.removal_date = removalDate;
+      doc.retention_days = retentionDays;
+      await doc.save();
+      updatedExisting.push(doc);
+    }
+    insertNumbers = numbers.filter((n) => !existingSet.has(n));
+  }
+
+  const registerDocs = insertNumbers.map((container_no) => ({
     container_no,
     lr: lrId,
     lr_no: lrNo,
@@ -90,7 +122,8 @@ export const registerContainersForLR = async ({
     retention_days: retentionDays,
   }));
 
-  const inserted = await ContainerRegister.insertMany(registerDocs);
+  const inserted = registerDocs.length > 0 ? await ContainerRegister.insertMany(registerDocs) : [];
+  const resultDocs = [...updatedExisting, ...inserted];
 
   await logAuditEvent({
     user,
@@ -100,7 +133,7 @@ export const registerContainersForLR = async ({
     details: `Registered ${numbers.length} container(s) for LR ${lrNo} with retention until ${removalDate.toISOString().split('T')[0]}`,
   });
 
-  return inserted;
+  return resultDocs;
 };
 
 /**

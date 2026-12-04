@@ -13,14 +13,18 @@ import {
   AlertTriangle,
   CheckCircle2,
   MapPin,
-  FileText
+  FileText,
+  ExternalLink,
+  Building2
 } from 'lucide-react';
+import { resolveUploadedFileUrl, getDocExpiryStatus } from '../../utils/customerDocUtils';
 
 export const DriverDetailsDrawer = ({
   isOpen,
   onClose,
   driver,
   onEdit,
+  onInspectVehicle,
 }) => {
   const [copiedField, setCopiedField] = useState(null);
 
@@ -240,10 +244,35 @@ export const DriverDetailsDrawer = ({
 
             <div className="drawer-info-row">
               <span className="drawer-lbl">Assigned Vehicle:</span>
-              <span className="driver-truck-pill font-mono">
-                {driver.assigned_vehicle || 'No Truck Assigned'}
-              </span>
+              {driver.assigned_vehicle || driver.assigned_vehicle_id ? (
+                <button
+                  type="button"
+                  className="driver-linked-vehicle-chip font-mono"
+                  onClick={() =>
+                    onInspectVehicle &&
+                    onInspectVehicle(driver.assigned_vehicle_id || driver.assigned_vehicle)
+                  }
+                  title="Inspect linked truck & company details"
+                >
+                  <Truck size={12} />
+                  <span>
+                    {driver.assigned_vehicle_id?.vehicle_number || driver.assigned_vehicle}
+                  </span>
+                </button>
+              ) : (
+                <span className="driver-truck-pill font-mono">No Truck Assigned</span>
+              )}
             </div>
+
+            {(driver.owner_company?.name || driver.owner_company_name) && (
+              <div className="drawer-info-row">
+                <span className="drawer-lbl">Operating Company:</span>
+                <span className="drawer-val" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#1D4ED8' }}>
+                  <Building2 size={12} />
+                  <span>{driver.owner_company?.name || driver.owner_company_name}</span>
+                </span>
+              </div>
+            )}
 
             <div className="drawer-info-row">
               <span className="drawer-lbl">Fleet Category:</span>
@@ -329,6 +358,92 @@ export const DriverDetailsDrawer = ({
               </div>
             )}
           </div>
+
+          {/* 4. Year-Wise Uploaded KYC & Compliance Files */}
+          {Array.isArray(driver.documents) && driver.documents.length > 0 && (
+            <div className="drawer-section-card">
+              <div className="drawer-section-title">
+                <FileText size={14} color="#EA580C" />
+                <span>Year-Wise Uploaded Documents ({driver.documents.length})</span>
+              </div>
+
+              {driver.documents.map((ydoc, idx) => {
+                const st = getDocExpiryStatus(ydoc.expiry_date);
+                return (
+                  <div
+                    key={ydoc.doc_id || ydoc._id || idx}
+                    style={{
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '8px',
+                      padding: '8px 10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        {ydoc.doc_year && (
+                          <span
+                            className="font-mono"
+                            style={{
+                              fontSize: '0.66rem',
+                              fontWeight: 800,
+                              background: '#EFF6FF',
+                              color: '#1D4ED8',
+                              padding: '1px 5px',
+                              borderRadius: '4px',
+                            }}
+                          >
+                            FY {ydoc.doc_year}
+                          </span>
+                        )}
+                        <span style={{ fontSize: '0.78rem', fontWeight: 750, color: '#0F172A' }}>
+                          {ydoc.doc_label || ydoc.doc_type}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: '#64748B', marginTop: '2px' }}>
+                        {ydoc.expiry_date
+                          ? `Valid Until: ${new Date(ydoc.expiry_date).toISOString().slice(0, 10)}`
+                          : 'No expiry set'}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      {st.label && (
+                        <span className={`ydocs-expiry-pill tone-${st.tone}`}>{st.label}</span>
+                      )}
+                      {ydoc.file_url && (
+                        <a
+                          href={resolveUploadedFileUrl(ydoc.file_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '3px',
+                            padding: '3px 7px',
+                            borderRadius: '6px',
+                            border: '1px solid #CBD5E1',
+                            background: '#F8FAFC',
+                            color: '#2563EB',
+                            fontSize: '0.7rem',
+                            fontWeight: 750,
+                            textDecoration: 'none',
+                          }}
+                        >
+                          <span>View</span>
+                          <ExternalLink size={10} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

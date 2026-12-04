@@ -29,6 +29,9 @@ import bookingService from '../../services/booking.service';
 import customerService from '../../services/customer.service';
 import { useAuth } from '../../context/AuthContext';
 import CustomerFormModal from '../masters/CustomerFormModal';
+import RouteMovementFields from '../../components/common/RouteMovementFields';
+import RouteEstimatorWidget from '../../components/common/RouteEstimatorWidget';
+import SelectWithOther from '../../components/common/SelectWithOther';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import { validateContainerFormat } from '../../utils/containerValidator';
 import './booking.css';
@@ -51,6 +54,9 @@ export const CreateBookingModal = ({
   const [customers, setCustomers] = useState([]);
   const [shippingLines, setShippingLines] = useState([]);
   const [locations, setLocations] = useState([]);
+
+  // Live sequence preview state (read-only; server increments atomically on Save)
+  const [nextPreview, setNextPreview] = useState({ booking_no: '', entry_no: '' });
 
   // Customer Quick Add Modal
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
@@ -96,9 +102,25 @@ export const CreateBookingModal = ({
     commercial_doc_date: '',
     declared_value: '',
     estimated_weight_per_container: '',
-    pickup_location: 'Mundra Port CFS',
-    loading_location: 'Sanand Industrial GIDC',
-    destination: 'Mundra Terminal 2',
+    empty_start_location: '',
+    empty_container_pickup_location: '',
+    loaded_pickup_location: '',
+    loaded_container_drop_location: '',
+    pickup_locations: [
+      { location: '', address: '', notes: 'Empty Start' },
+      { location: '', address: '', notes: 'Empty Container Pickup' },
+    ],
+    drop_locations: [
+      { location: '', address: '', notes: 'Loaded Pickup' },
+      { location: '', address: '', notes: 'Loaded Container Drop' },
+    ],
+    pickup_location: '',
+    loading_location: '',
+    destination: '',
+    total_distance_km: '',
+    toll_expense: '',
+    route_plan: null,
+    via_stops: [],
 
     // Container Lines & Allocation Specs
     total_order_qty: 1,
@@ -164,6 +186,37 @@ export const CreateBookingModal = ({
     loadDropdownData();
   }, [isOpen, activeCompany]);
 
+  // Fetch read-only live Booking & Entry sequence preview when creating a new Booking
+  useEffect(() => {
+    if (!isOpen || editingBooking) return;
+    let cancelled = false;
+
+    const refreshPreview = async () => {
+      try {
+        const res = await bookingService.getNextNumber({
+          company: activeCompany?._id,
+          financial_year: formData.financial_year || defaultFinYear,
+        });
+        const payload = res?.data || res;
+        if (!cancelled && payload) {
+          setNextPreview({
+            booking_no: payload.next_booking_no || '',
+            entry_no: payload.next_entry_no || '',
+          });
+        }
+      } catch (err) {
+        console.debug('Booking sequence preview unavailable:', err?.message);
+      }
+    };
+
+    refreshPreview();
+    window.addEventListener('focus', refreshPreview);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refreshPreview);
+    };
+  }, [isOpen, editingBooking, activeCompany?._id, formData.financial_year, defaultFinYear]);
+
   // Populate form on edit
   useEffect(() => {
     if (!isOpen) return;
@@ -201,9 +254,29 @@ export const CreateBookingModal = ({
         commercial_doc_date: b.commercial_doc_date ? new Date(b.commercial_doc_date).toISOString().split('T')[0] : '',
         declared_value: b.declared_value || '',
         estimated_weight_per_container: b.estimated_weight_per_container || '',
-        pickup_location: b.pickup_location || 'Mundra Port CFS',
-        loading_location: b.loading_location || 'Sanand Industrial GIDC',
-        destination: b.destination || 'Mundra Terminal 2',
+        empty_start_location: b.empty_start_location || b.pickup_locations?.[0]?.location || b.from_location || '',
+        empty_container_pickup_location: b.empty_container_pickup_location || b.pickup_locations?.[1]?.location || b.pickup_location || '',
+        loaded_pickup_location: b.loaded_pickup_location || b.drop_locations?.[0]?.location || b.loading_location || '',
+        loaded_container_drop_location: b.loaded_container_drop_location || b.drop_locations?.[b.drop_locations?.length - 1]?.location || b.destination || '',
+        pickup_locations: Array.isArray(b.pickup_locations) && b.pickup_locations.length >= 2
+          ? b.pickup_locations.map(p => ({ location: p.location || '', address: p.address || '', notes: p.notes || '' }))
+          : [
+              { location: b.empty_start_location || b.from_location || '', address: '', notes: 'Empty Start' },
+              { location: b.empty_container_pickup_location || b.pickup_location || '', address: '', notes: 'Empty Container Pickup' },
+            ],
+        drop_locations: Array.isArray(b.drop_locations) && b.drop_locations.length >= 2
+          ? b.drop_locations.map(d => ({ location: d.location || '', address: d.address || '', notes: d.notes || '' }))
+          : [
+              { location: b.loaded_pickup_location || b.loading_location || '', address: '', notes: 'Loaded Pickup' },
+              { location: b.loaded_container_drop_location || b.destination || '', address: '', notes: 'Loaded Container Drop' },
+            ],
+        pickup_location: b.empty_container_pickup_location || b.pickup_location || '',
+        loading_location: b.loaded_pickup_location || b.loading_location || '',
+        destination: b.loaded_container_drop_location || b.destination || '',
+        total_distance_km: b.total_distance_km !== undefined && b.total_distance_km !== null && b.total_distance_km !== 0 ? String(b.total_distance_km) : (b.route_plan?.total_distance_km ? String(b.route_plan.total_distance_km) : ''),
+        toll_expense: b.toll_expense !== undefined && b.toll_expense !== null && b.toll_expense !== 0 ? String(b.toll_expense) : (b.route_plan?.estimated_toll_inr ? String(b.route_plan.estimated_toll_inr) : ''),
+        route_plan: b.route_plan || null,
+        via_stops: Array.isArray(b.via_stops) ? b.via_stops : [],
         total_order_qty: b.container_lines?.reduce((s, l) => s + (Number(l.quantity) || 0), 0) || 1,
         container_allocation_status: b.container_no ? 'Allocated' : (b.container_allocation_status || 'Pending'),
         container_no: b.container_no || '',
@@ -257,9 +330,25 @@ export const CreateBookingModal = ({
         commercial_doc_date: '',
         declared_value: '',
         estimated_weight_per_container: '',
-        pickup_location: 'Mundra Port CFS',
-        loading_location: 'Sanand Industrial GIDC',
-        destination: 'Mundra Terminal 2',
+        empty_start_location: '',
+        empty_container_pickup_location: '',
+        loaded_pickup_location: '',
+        loaded_container_drop_location: '',
+        pickup_locations: [
+          { location: '', address: '', notes: 'Empty Start' },
+          { location: '', address: '', notes: 'Empty Container Pickup' },
+        ],
+        drop_locations: [
+          { location: '', address: '', notes: 'Loaded Pickup' },
+          { location: '', address: '', notes: 'Loaded Container Drop' },
+        ],
+        pickup_location: '',
+        loading_location: '',
+        destination: '',
+        total_distance_km: '',
+        toll_expense: '',
+        route_plan: null,
+        via_stops: [],
         total_order_qty: 1,
         container_allocation_status: 'Pending',
         container_no: '',
@@ -277,7 +366,7 @@ export const CreateBookingModal = ({
     }
   }, [isOpen, editingBooking, defaultFinYear]);
 
-  // Handle Customer Selection
+  // Handle Customer Selection (supports Master list pick, Quick New modal, or Other manual name)
   const handleCustomerChange = (e) => {
     const val = e.target.value;
     if (val === '__NEW__') {
@@ -285,11 +374,12 @@ export const CreateBookingModal = ({
       return;
     }
     const cust = customers.find(c => c._id === val);
+    const resolvedName = cust?.name || val;
     setFormData(prev => ({
       ...prev,
       customer: val,
-      consignor: prev.consignor || cust?.name || '',
-      billing_party_name: prev.billing_party_name || cust?.name || ''
+      consignor: (!prev.consignor || prev.consignor === prev.customer) ? resolvedName : prev.consignor,
+      billing_party_name: (!prev.billing_party_name || prev.billing_party_name === prev.customer) ? resolvedName : prev.billing_party_name,
     }));
   };
 
@@ -374,7 +464,7 @@ export const CreateBookingModal = ({
         setError(`Invalid Container Number: ${cCheck.error}`);
         return;
       }
-    } else if (formData.container_allocation_status === 'Allocated') {
+    } else if (formData.container_allocation_status === 'Allocated' && formData.book_type !== 'Loose Cargo') {
       setError('Container number is required when Allocation Status is Allocated (or select Pending).');
       return;
     }
@@ -382,9 +472,42 @@ export const CreateBookingModal = ({
     try {
       setLoading(true);
 
+      const sanitizedPickups = (Array.isArray(formData.pickup_locations) ? formData.pickup_locations : [])
+        .map(s => ({
+          location: String(s?.location || '').trim(),
+          address: String(s?.address || '').trim(),
+          notes: String(s?.notes || '').trim(),
+        }))
+        .filter(s => s.location.length > 0);
+      const sanitizedDrops = (Array.isArray(formData.drop_locations) ? formData.drop_locations : [])
+        .map(s => ({
+          location: String(s?.location || '').trim(),
+          address: String(s?.address || '').trim(),
+          notes: String(s?.notes || '').trim(),
+        }))
+        .filter(s => s.location.length > 0);
+
+      const s1 = String(formData.empty_start_location || sanitizedPickups[0]?.location || '').trim();
+      const s2 = String(formData.empty_container_pickup_location || sanitizedPickups[1]?.location || '').trim();
+      const s3 = String(formData.loaded_pickup_location || sanitizedDrops[0]?.location || '').trim();
+      const s4 = String(formData.loaded_container_drop_location || sanitizedDrops[sanitizedDrops.length - 1]?.location || '').trim();
+
       const line0 = formData.container_lines?.[0] || {};
       const payload = {
         ...formData,
+        empty_start_location: s1,
+        empty_container_pickup_location: s2,
+        loaded_pickup_location: s3,
+        loaded_container_drop_location: s4,
+        pickup_locations: sanitizedPickups,
+        drop_locations: sanitizedDrops,
+        pickup_location: s2 || s1 || 'Origin Port CFS',
+        loading_location: s3 || 'Sanand Industrial GIDC',
+        destination: formData.destination || s4 || 'Mundra Terminal 2',
+        total_distance_km: parseFloat(formData.total_distance_km) || parseFloat(formData.route_plan?.total_distance_km) || 0,
+        toll_expense: parseFloat(formData.toll_expense) || parseFloat(formData.route_plan?.estimated_toll_inr) || 0,
+        route_plan: formData.route_plan || undefined,
+        via_stops: Array.isArray(formData.via_stops) ? formData.via_stops : [],
         container_no: cleanContNo,
         container_allocation_status: cleanContNo ? 'Allocated' : (formData.container_allocation_status || 'Pending'),
         container_category: formData.container_category || line0.container_category || 'IMP',
@@ -480,6 +603,15 @@ export const CreateBookingModal = ({
                       ? `Edit Booking — ${editingBooking.booking_no}`
                       : 'New Booking Order'}
                   </h2>
+                  {!editingBooking && nextPreview.booking_no && (
+                    <span
+                      className="pro-badge-finyear font-mono"
+                      style={{ background: '#ECFDF5', color: '#065F46', borderColor: '#A7F3D0' }}
+                      title="Automatically generated per company on Save (concurrency-safe)"
+                    >
+                      AUTO: {nextPreview.booking_no}
+                    </span>
+                  )}
                   <span className="pro-badge-finyear font-mono">
                     FY: {formData.financial_year || defaultFinYear}
                   </span>
@@ -559,22 +691,24 @@ export const CreateBookingModal = ({
                 <div className="console-grid-6">
                   <div className="pro-field-group">
                     <label className="pro-label">Fin. Year (Manual / Advance)</label>
-                    <select
+                    <SelectWithOther
                       className="pro-select font-mono font-bold"
                       value={formData.financial_year}
                       onChange={e => setFormData({ ...formData, financial_year: e.target.value })}
+                      inputPlaceholder="e.g. 28-29"
                     >
                       {getFinancialYearOptions(formData.financial_year).map(opt => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
                       ))}
-                    </select>
+                    </SelectWithOther>
                   </div>
 
                   <div className="pro-field-group">
                     <label className="pro-label">Book Type</label>
-                    <select
+                    <SelectWithOther
                       className="pro-select font-bold"
                       value={formData.book_type}
+                      inputPlaceholder="Type book type manually..."
                       onChange={e => {
                         const val = e.target.value;
                         const nextOp = val.toLowerCase().includes('import') ? 'Import' : val.toLowerCase().includes('export') ? 'Export' : formData.operation_type;
@@ -583,6 +717,7 @@ export const CreateBookingModal = ({
                           book_type: val,
                           operation_type: nextOp,
                           commercial_doc_type: nextOp === 'Import' ? 'BE' : 'SB',
+                          ...(val === 'Loose Cargo' ? { container_allocation_status: 'Pending' } : {}),
                         });
                       }}
                     >
@@ -590,7 +725,8 @@ export const CreateBookingModal = ({
                       <option value="Container Import">Container Import</option>
                       <option value="Domestic Cargo">Domestic Cargo</option>
                       <option value="Empty Repositioning">Empty Repositioning</option>
-                    </select>
+                      <option value="Loose Cargo">Loose Cargo</option>
+                    </SelectWithOther>
                   </div>
 
                   <div className="pro-field-group">
@@ -624,13 +760,16 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Entry No</label>
+                    <label className="pro-label">
+                      Entry No <span style={{ color: '#059669', fontWeight: 700, fontSize: '0.68rem', marginLeft: '4px' }}>AUTO</span>
+                    </label>
                     <input
                       type="text"
                       className="pro-input font-mono"
                       value={formData.entry_no}
                       onChange={e => setFormData({ ...formData, entry_no: e.target.value })}
-                      placeholder={`B/${formData.financial_year || defaultFinYear}/01562`}
+                      placeholder={nextPreview.entry_no ? `Auto: ${nextPreview.entry_no}` : `Auto: B/${formData.financial_year || defaultFinYear}/00001`}
+                      title="Leave blank for atomic concurrency-safe auto numbering"
                     />
                   </div>
 
@@ -657,6 +796,67 @@ export const CreateBookingModal = ({
                 </div>
               </div>
 
+              {/* ═══ UPPER ROUTE BLOCK: 4-STAGE EMPTY LOCATION & LOADED DROP (AUTO-SYNCS TO LR) ═══ */}
+              <div className="pro-section-card sec-blue">
+                <div className="pro-section-title">
+                  <div className="title-left">
+                    <span className="section-pill-badge sec-blue">
+                      <MapPin size={11} />
+                      <span>ROUTE</span>
+                    </span>
+                    <span className="title-text">Container Movement Route — Empty Location &amp; Loaded Drop (Auto-fills in LR)</span>
+                  </div>
+                </div>
+                <RouteMovementFields
+                  formData={formData}
+                  setFormData={setFormData}
+                  inputClass="pro-input"
+                  labelClass="pro-label"
+                />
+
+                <div className="console-grid-3 mt-1">
+                  <div className="pro-field-group">
+                    <label className="pro-label">Destination Terminal / Yard</label>
+                    <input
+                      type="text"
+                      className="pro-input"
+                      value={formData.destination}
+                      onChange={e => setFormData({ ...formData, destination: e.target.value })}
+                      placeholder="Terminal 2"
+                    />
+                  </div>
+                  <div className="pro-field-group">
+                    <label className="pro-label">Port</label>
+                    <input
+                      type="text"
+                      className="pro-input"
+                      value={formData.port}
+                      onChange={e => setFormData({ ...formData, port: e.target.value })}
+                      placeholder="Mundra Port"
+                    />
+                  </div>
+                  <div className="pro-field-group">
+                    <label className="pro-label">POD (Discharge Port)</label>
+                    <input
+                      type="text"
+                      className="pro-input"
+                      value={formData.pod}
+                      onChange={e => setFormData({ ...formData, pod: e.target.value })}
+                      placeholder="Jebel Ali"
+                    />
+                  </div>
+                </div>
+
+                <RouteEstimatorWidget
+                  formData={formData}
+                  setFormData={setFormData}
+                  resetTrigger={isOpen ? editingBooking?._id || 'new' : 0}
+                  inputClass="pro-input"
+                  labelClass="pro-label"
+                  appliedTargetLabel="Booking Distance & Toll"
+                />
+              </div>
+
               {/* ═══ ROW 1: 2-COLUMN SPLIT (SHIPPING LINE & PARTIES SIDE-BY-SIDE) ═══ */}
               <div className="pro-2col-layout">
                 {/* Left Column: Shipping Line Carrier & Voyage */}
@@ -674,17 +874,20 @@ export const CreateBookingModal = ({
                   <div className="console-grid-2">
                     <div className="pro-field-group">
                       <label className="pro-label">Shipping Line <span className="req">*</span></label>
-                      <select
+                      <SelectWithOther
                         className="pro-select font-bold"
                         value={formData.shipping_line}
                         onChange={e => setFormData({ ...formData, shipping_line: e.target.value })}
+                        otherLabel="Other (Type Shipping Line)..."
+                        inputPlaceholder="Type shipping line name..."
+                        isEntitySelect
                         required
                       >
                         <option value="">-- Select Line --</option>
                         {shippingLines.map(s => (
                           <option key={s._id} value={s._id}>{s.name} ({s.code || 'SL'})</option>
                         ))}
-                      </select>
+                      </SelectWithOther>
                     </div>
 
                     <div className="pro-field-group">
@@ -720,30 +923,6 @@ export const CreateBookingModal = ({
                         value={formData.voyage_no}
                         onChange={e => setFormData({ ...formData, voyage_no: e.target.value })}
                         placeholder="V.2410W"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="console-grid-2 mt-1">
-                    <div className="pro-field-group">
-                      <label className="pro-label">Port / Terminal Hub</label>
-                      <input
-                        type="text"
-                        className="pro-input"
-                        value={formData.port}
-                        onChange={e => setFormData({ ...formData, port: e.target.value })}
-                        placeholder="Mundra Port"
-                      />
-                    </div>
-
-                    <div className="pro-field-group">
-                      <label className="pro-label">POD (Discharge Port)</label>
-                      <input
-                        type="text"
-                        className="pro-input"
-                        value={formData.pod}
-                        onChange={e => setFormData({ ...formData, pod: e.target.value })}
-                        placeholder="Jebel Ali"
                       />
                     </div>
                   </div>
@@ -807,10 +986,13 @@ export const CreateBookingModal = ({
                         <span>New</span>
                       </button>
                     </div>
-                    <select
+                    <SelectWithOther
                       className="pro-select font-bold"
                       value={formData.customer}
                       onChange={handleCustomerChange}
+                      otherLabel="Other (Type Customer Name)..."
+                      inputPlaceholder="Type new customer firm name..."
+                      isEntitySelect
                       required
                     >
                       <option value="">-- Select Customer --</option>
@@ -818,7 +1000,7 @@ export const CreateBookingModal = ({
                       {customers.map(c => (
                         <option key={c._id} value={c._id}>{c.name}</option>
                       ))}
-                    </select>
+                    </SelectWithOther>
                   </div>
 
                   <div className="console-grid-2 mt-1">
@@ -954,41 +1136,6 @@ export const CreateBookingModal = ({
                     />
                   </div>
 
-                  <div className="console-grid-3 mt-1">
-                    <div className="pro-field-group">
-                      <label className="pro-label">From (CFS/Yard)</label>
-                      <input
-                        type="text"
-                        className="pro-input"
-                        value={formData.pickup_location}
-                        onChange={e => setFormData({ ...formData, pickup_location: e.target.value })}
-                        placeholder="Mundra Port CFS"
-                      />
-                    </div>
-
-                    <div className="pro-field-group">
-                      <label className="pro-label">Plant Loading</label>
-                      <input
-                        type="text"
-                        className="pro-input"
-                        value={formData.loading_location}
-                        onChange={e => setFormData({ ...formData, loading_location: e.target.value })}
-                        placeholder="Sanand GIDC"
-                      />
-                    </div>
-
-                    <div className="pro-field-group">
-                      <label className="pro-label">Destination</label>
-                      <input
-                        type="text"
-                        className="pro-input"
-                        value={formData.destination}
-                        onChange={e => setFormData({ ...formData, destination: e.target.value })}
-                        placeholder="Terminal 2"
-                      />
-                    </div>
-                  </div>
-
                   <div className="console-grid-2 mt-1">
                     <div className="pro-field-group">
                       <label className="pro-label">Est. Weight / Box (MT)</label>
@@ -1054,27 +1201,29 @@ export const CreateBookingModal = ({
                         {formData.container_lines.map((line, idx) => (
                           <tr key={idx}>
                             <td>
-                              <select
+                              <SelectWithOther
                                 className="table-input font-bold"
                                 value={line.container_size}
                                 onChange={e => handleLineChange(idx, 'container_size', e.target.value)}
+                                inputPlaceholder="e.g. 22 ft / Loose"
                               >
                                 <option value="20 ft">20 FT Std</option>
                                 <option value="40 ft">40 FT Std</option>
                                 <option value="40 ft HC">40 FT HC</option>
-                              </select>
+                              </SelectWithOther>
                             </td>
                             <td>
-                              <select
+                              <SelectWithOther
                                 className="table-input"
                                 value={line.container_type}
                                 onChange={e => handleLineChange(idx, 'container_type', e.target.value)}
+                                inputPlaceholder="e.g. Tank / Bulk"
                               >
                                 <option value="Dry">Dry</option>
                                 <option value="Reefer">Reefer</option>
                                 <option value="Open Top">Open Top</option>
                                 <option value="Flat Rack">Flat Rack</option>
-                              </select>
+                              </SelectWithOther>
                             </td>
                             <td>
                               <select

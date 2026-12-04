@@ -12,8 +12,11 @@ import {
   Edit2,
   Building2,
   FileText,
-  Plus
+  Plus,
+  User,
+  ExternalLink
 } from 'lucide-react';
+import { resolveUploadedFileUrl } from '../../utils/customerDocUtils';
 
 export const VehicleDetailsDrawer = ({
   isOpen,
@@ -21,6 +24,7 @@ export const VehicleDetailsDrawer = ({
   vehicle,
   onEdit,
   onCreateLR,
+  onInspectDriver,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -238,17 +242,59 @@ export const VehicleDetailsDrawer = ({
                 {vehicle.truck_size === '40 ft' ? '1x 40ft OR 2x 20ft' : '1x 20ft Container'}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: '0.82rem', color: '#475569' }}>Ownership Type</span>
-              <span className={`badge-fleet-type ${vehicle.type === 'Own' ? 'own' : 'market'}`}>
-                {vehicle.type === 'Own' ? 'Own Fleet' : 'Market / Hired'}
-              </span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span style={{ fontSize: '0.82rem', color: '#475569' }}>Ownership</span>
+              {vehicle.owner_company_name ? (
+                <span className="company-owner-pill">
+                  <Building2 size={12} />
+                  <span>
+                    {vehicle.owner_company_name}
+                    {vehicle.owner_company_code ? ` (${vehicle.owner_company_code})` : ''}
+                  </span>
+                </span>
+              ) : (
+                <span className={`badge-fleet-type ${vehicle.type === 'Own' ? 'own' : 'market'}`}>
+                  {vehicle.type === 'Own' ? 'Own Fleet' : vehicle.type || 'Market / Hired'}
+                </span>
+              )}
             </div>
-            {vehicle.type === 'Market' && (
+            {vehicle.owner_company_gstin && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '0.82rem', color: '#475569' }}>Transporter Name</span>
-                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A' }}>
-                  {vehicle.transporter_name || '-'}
+                <span style={{ fontSize: '0.82rem', color: '#475569' }}>Company GSTIN</span>
+                <span className="font-mono" style={{ fontSize: '0.78rem', fontWeight: 700, color: '#0F172A' }}>
+                  {vehicle.owner_company_gstin}
+                </span>
+              </div>
+            )}
+            {(vehicle.assigned_driver || vehicle.assigned_driver_name) && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '0.82rem', color: '#475569' }}>Assigned Driver</span>
+                <button
+                  type="button"
+                  className="linked-partner-chip"
+                  onClick={() =>
+                    onInspectDriver &&
+                    onInspectDriver(vehicle.assigned_driver || { _id: vehicle.assigned_driver, name: vehicle.assigned_driver_name })
+                  }
+                  title="Inspect linked driver profile"
+                >
+                  <User size={12} />
+                  <span>{vehicle.assigned_driver?.name || vehicle.assigned_driver_name}</span>
+                  {(vehicle.assigned_driver?.mobile || vehicle.assigned_driver_mobile) && (
+                    <span className="font-mono" style={{ opacity: 0.8 }}>
+                      • {vehicle.assigned_driver?.mobile || vehicle.assigned_driver_mobile}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+            {(vehicle.type === 'Market' || vehicle.owner_details) && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={{ fontSize: '0.82rem', color: '#475569' }}>
+                  {vehicle.type === 'Market' ? 'Transporter / Owner' : 'Owner Details'}
+                </span>
+                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A', textAlign: 'right' }}>
+                  {vehicle.transporter_name || vehicle.owner_details || '-'}
                 </span>
               </div>
             )}
@@ -300,6 +346,90 @@ export const VehicleDetailsDrawer = ({
               </div>
             ))}
           </div>
+
+          {/* Year-Wise Uploaded Compliance Files */}
+          {Array.isArray(vehicle.documents) && vehicle.documents.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
+                Year-Wise Uploaded Documents ({vehicle.documents.length})
+              </span>
+              {vehicle.documents.map((ydoc, idx) => {
+                const st = getDocStatus(ydoc.expiry_date);
+                return (
+                  <div
+                    key={ydoc.doc_id || ydoc._id || idx}
+                    style={{
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        {ydoc.doc_year && (
+                          <span
+                            className="font-mono"
+                            style={{
+                              fontSize: '0.67rem',
+                              fontWeight: 800,
+                              background: '#EFF6FF',
+                              color: '#1D4ED8',
+                              padding: '1px 6px',
+                              borderRadius: '5px',
+                            }}
+                          >
+                            FY {ydoc.doc_year}
+                          </span>
+                        )}
+                        <span style={{ fontSize: '0.8rem', fontWeight: 750, color: '#0F172A' }}>
+                          {ydoc.doc_label || ydoc.doc_type}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: '#64748B', marginTop: '3px' }}>
+                        {st.formatted ? `Valid Until: ${st.formatted}` : 'No validation date'}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      {st.status !== 'empty' && (
+                        <span className={`doc-pill ${st.status}`} style={{ fontSize: '0.66rem', padding: '2px 7px' }}>
+                          {st.label}
+                        </span>
+                      )}
+                      {ydoc.file_url && (
+                        <a
+                          href={resolveUploadedFileUrl(ydoc.file_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '4px 8px',
+                            borderRadius: '6px',
+                            background: '#FFFFFF',
+                            border: '1px solid #CBD5E1',
+                            color: '#2563EB',
+                            fontSize: '0.72rem',
+                            fontWeight: 750,
+                            textDecoration: 'none',
+                          }}
+                        >
+                          <span>View</span>
+                          <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Action Button: Create LR with this Vehicle */}
           {onCreateLR && vehicle.isActive && (

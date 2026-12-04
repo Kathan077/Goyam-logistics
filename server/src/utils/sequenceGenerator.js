@@ -36,38 +36,41 @@ export const formatSequenceNumber = (
 
 /**
  * Parse an existing serial number into its constituent parts
- * @param {string} sequenceString e.g. 'BK-2026-00045'
+ * Supports both 'BK-2026-00045' and company-prefixed 'WET-BK-2026-00045'
+ * @param {string} sequenceString e.g. 'WET-BK-2026-00045'
  * @returns {{ prefix: string, year: number, sequence: number } | null}
  */
 export const parseSequenceNumber = (sequenceString) => {
   if (!sequenceString || typeof sequenceString !== 'string') return null;
 
   const parts = sequenceString.trim().split('-');
-  if (parts.length !== 3) return null;
+  if (parts.length < 3) return null;
 
-  const prefix = parts[0].toUpperCase();
-  const year = parseInt(parts[1], 10);
-  const sequence = parseInt(parts[2], 10);
+  const sequence = parseInt(parts[parts.length - 1], 10);
+  const year = parseInt(parts[parts.length - 2], 10);
+  const prefix = parts.slice(0, -2).join('-').toUpperCase();
 
-  if (isNaN(year) || isNaN(sequence)) return null;
+  if (!prefix || isNaN(year) || isNaN(sequence)) return null;
 
   return { prefix, year, sequence };
 };
 
 /**
  * Check if a sequence string strictly matches the required format
- * @param {string} sequenceString e.g. 'BK-2026-00001'
- * @param {string} [expectedPrefix] Optional prefix match ('BK' or 'LR')
+ * Supports 'BK-2026-00001' as well as 'WET-BK-2026-00001'
+ * @param {string} sequenceString e.g. 'WET-BK-2026-00001'
+ * @param {string} [expectedPrefix] Optional prefix match ('BK', 'LR', 'WET-BK', 'WET-LR')
  * @returns {boolean}
  */
 export const isValidSequenceFormat = (sequenceString, expectedPrefix = null) => {
   if (!sequenceString || typeof sequenceString !== 'string') return false;
 
-  const regex = /^[A-Z]{2,6}-\d{4}-\d{5}$/;
-  if (!regex.test(sequenceString.trim())) return false;
+  const clean = sequenceString.trim().toUpperCase();
+  const regex = /^[A-Z0-9]{1,8}(?:-[A-Z0-9]{1,6})?-\d{4}-\d{3,8}$/;
+  if (!regex.test(clean)) return false;
 
   if (expectedPrefix) {
-    return sequenceString.trim().toUpperCase().startsWith(`${expectedPrefix.toUpperCase()}-`);
+    return clean.startsWith(`${expectedPrefix.trim().toUpperCase()}-`);
   }
 
   return true;

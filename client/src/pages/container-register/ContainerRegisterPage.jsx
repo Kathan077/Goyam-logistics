@@ -32,6 +32,7 @@ import {
 import AppLayout from '../../components/layout/AppLayout';
 import containerRegisterService from '../../services/containerRegister.service';
 import { useAuth } from '../../context/AuthContext';
+import SelectWithOther from '../../components/common/SelectWithOther';
 import ContainerDetailModal from './ContainerDetailModal';
 import GatePassSlipModal from './GatePassSlipModal';
 import './containerRegister.css';
@@ -1056,9 +1057,10 @@ Goyam Logistics Operations`;
 
                   <div className="cr-modal-field">
                     <label>Gate Out / Release Reason:</label>
-                    <select
+                    <SelectWithOther
                       value={releaseReason}
                       onChange={(e) => setReleaseReason(e.target.value)}
+                      inputPlaceholder="Type release reason manually..."
                     >
                       <option value="Empty handed back to Line Yard">
                         Empty handed back to Line Yard
@@ -1075,7 +1077,7 @@ Goyam Logistics Operations`;
                       <option value="Manual Yard Stock Adjustment">
                         Manual Yard Stock Adjustment
                       </option>
-                    </select>
+                    </SelectWithOther>
                   </div>
 
                   <p style={{ fontSize: '0.75rem', color: '#64748B', margin: '10px 0 0' }}>

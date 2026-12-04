@@ -16,6 +16,35 @@ export const openingBalanceBillSchema = z.object({
   amount: z.number().optional().default(0),
 });
 
+const customerContactPersonInputSchema = z.object({
+  slot_label: z.string().trim().optional().default(''),
+  designation: z.string().trim().optional().default(''),
+  name: z.string().trim().optional().default(''),
+  mobile: z.string().trim().optional().default(''),
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .optional()
+    .default('')
+    .refine((v) => !v || /^\S+@\S+\.\S+$/.test(v), 'Please provide a valid contact person email.'),
+  is_primary: z.boolean().optional().default(false),
+});
+
+const customerDocumentInputSchema = z.object({
+  doc_id: z.string().trim().optional().default(''),
+  doc_year: z.string().trim().optional().default(''),
+  doc_type: z.string().trim().toUpperCase().min(1),
+  doc_label: z.string().trim().optional().default(''),
+  file_url: z.string().trim().optional().default(''),
+  file_name: z.string().trim().optional().default(''),
+  mime_type: z.string().trim().optional().default(''),
+  issue_date: z.coerce.date().optional().nullable().or(z.literal('')),
+  expiry_date: z.coerce.date().optional().nullable().or(z.literal('')),
+  uploaded_at: z.coerce.date().optional().nullable().or(z.literal('')),
+  remarks: z.string().trim().optional().default(''),
+});
+
 /**
  * Customer Master validation schema
  */
@@ -37,13 +66,19 @@ export const customerMasterSchema = z.object({
   phone: z.string().trim().optional().default(''),
   contact_no: z.string().trim().optional().default(''),
   email: z.string().trim().toLowerCase().email().optional().or(z.literal('')),
+  contact_persons: z.array(customerContactPersonInputSchema).optional().default([]),
   remarks: z.string().trim().optional().default(''),
   referred_by: z.string().trim().optional().nullable().or(z.literal('')),
   referred_by_name: z.string().trim().optional().default(''),
+  ref_company_name: z.string().trim().optional().default(''),
+  ref_type: z.string().trim().optional().default(''),
+  ref_person_name: z.string().trim().optional().default(''),
+  ref_person_designation: z.string().trim().optional().default(''),
   tds: z.string().trim().optional().default(''),
   opening_balance_cr: z.number().optional().default(0),
   opening_balance_db: z.number().optional().default(0),
   opening_balance_bills: z.array(openingBalanceBillSchema).optional().default([]),
+  documents: z.array(customerDocumentInputSchema).optional().default([]),
   isActive: z.boolean().optional().default(true),
 });
 
@@ -76,17 +111,23 @@ export const vehicleMasterSchema = z
       .toUpperCase()
       .min(4, 'Vehicle number must be at least 4 characters.')
       .max(20, 'Vehicle number cannot exceed 20 characters.'),
-    truck_size: z.enum(ALL_TRUCK_SIZES, {
-      errorMap: () => ({ message: `Invalid truck size. Allowed: ${ALL_TRUCK_SIZES.join(', ')}` }),
-    }),
-    type: z.enum(ALL_VEHICLE_TYPES, {
-      errorMap: () => ({ message: `Invalid vehicle type. Allowed: ${ALL_VEHICLE_TYPES.join(', ')}` }),
-    }),
+    truck_size: z.string().trim().min(1, 'Truck size is required.'),
+    type: z.string().trim().min(1, 'Vehicle type is required.'),
     transporter_name: z.string().trim().optional().default(''),
     insurance_expiry: z.coerce.date().optional().nullable(),
     fitness_expiry: z.coerce.date().optional().nullable(),
     permit_expiry: z.coerce.date().optional().nullable(),
     puc_expiry: z.coerce.date().optional().nullable(),
+    assigned_driver: z.string().trim().optional().nullable().or(z.literal('')),
+    assigned_driver_name: z.string().trim().optional().default(''),
+    assigned_driver_mobile: z.string().trim().optional().default(''),
+    owner_company: z.string().trim().optional().nullable().or(z.literal('')),
+    owner_company_name: z.string().trim().optional().default(''),
+    owner_company_code: z.string().trim().optional().default(''),
+    owner_company_type: z.string().trim().optional().default(''),
+    owner_company_gstin: z.string().trim().optional().default(''),
+    owner_details: z.string().trim().optional().default(''),
+    documents: z.array(customerDocumentInputSchema).optional().default([]),
     isActive: z.boolean().optional().default(true),
   })
   .refine(
@@ -128,7 +169,10 @@ export const driverMasterSchema = z.object({
   blood_group: z.string().trim().optional().default(''),
   licence_type: z.string().trim().optional().default('HMV'),
   rto_issue_authority: z.string().trim().optional().default(''),
+  assigned_vehicle_id: z.string().trim().optional().nullable().or(z.literal('')),
   assigned_vehicle: z.string().trim().optional().default(''),
+  owner_company: z.string().trim().optional().nullable().or(z.literal('')),
+  owner_company_name: z.string().trim().optional().default(''),
   experience_years: z.coerce.number().optional().default(0),
   carrier_type: z.enum(['OWN_FLEET', 'MARKET_ATTACHED']).optional().default('OWN_FLEET'),
   status: z.enum(['AVAILABLE', 'ON_TRIP', 'ON_LEAVE', 'INACTIVE']).optional().default('AVAILABLE'),
@@ -139,6 +183,7 @@ export const driverMasterSchema = z.object({
   bank_ifsc: z.string().trim().optional().default(''),
   upi_id: z.string().trim().optional().default(''),
   remarks: z.string().trim().optional().default(''),
+  documents: z.array(customerDocumentInputSchema).optional().default([]),
 });
 
 /**
@@ -154,9 +199,7 @@ export const locationMasterSchema = z.object({
     .string({ required_error: 'City name is required.' })
     .trim()
     .min(2, 'City name must be at least 2 characters.'),
-  type: z.enum(ALL_LOCATION_TYPES, {
-    errorMap: () => ({ message: `Invalid location type. Allowed: ${ALL_LOCATION_TYPES.join(', ')}` }),
-  }),
+  type: z.string().trim().min(1, 'Location type is required.'),
   state: z.string().trim().optional().default(''),
   address: z.string().trim().optional().default(''),
   pincode: z.string().trim().optional().default(''),

@@ -23,10 +23,7 @@ const locationMasterSchema = new mongoose.Schema(
     type: {
       type: String,
       required: [true, 'Location type is required.'],
-      enum: {
-        values: ALL_LOCATION_TYPES,
-        message: '{VALUE} is not a valid location type. Allowed: yard, factory, port, ICD, CFS.',
-      },
+      trim: true,
       default: LOCATION_TYPES.YARD,
       index: true,
     },

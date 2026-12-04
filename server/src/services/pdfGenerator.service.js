@@ -122,7 +122,7 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
       metaX += colW;
       doc.fontSize(8).font('Helvetica-Bold').fillColor(secondaryColor).text('BOOKING / LR CATEGORY', metaX, y + 10);
       doc.fontSize(9.5).font('Helvetica-Bold').fillColor(primaryColor).text(
-        `${lr.booking_no} (${(lr.lr_category || 'Standard').toUpperCase()})`,
+        `${lr.booking_no} (${(lr.lr_category || 'Standard').toUpperCase()}${lr.lr_stage && lr.lr_stage !== 'Full Round Trip' ? ` | ${lr.lr_stage.toUpperCase()}` : ''})`,
         metaX,
         y + 22
       );
@@ -268,28 +268,47 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
       doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text('ROUTE & TRANSIT TIMELINE', startX + 8, y + 4);
 
       const rCol = pageWidth / 4;
-      const pickupsStr = Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
-        ? lr.pickup_locations.map((p) => p.location).join(' + ')
-        : lr.from_location;
-      const dropsStr = Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
-        ? lr.drop_locations.map((d) => d.location).join(' + ')
-        : lr.to_location;
+      const emptyChain = [
+        lr.empty_start_location,
+        lr.empty_container_pickup_location && lr.empty_container_pickup_location !== lr.empty_start_location
+          ? lr.empty_container_pickup_location
+          : null,
+        ...(Array.isArray(lr.pickup_locations) ? lr.pickup_locations.slice(2).map((p) => p.location) : []),
+      ].filter(Boolean);
+      const loadedChain = [
+        lr.loaded_pickup_location,
+        lr.loaded_container_drop_location && lr.loaded_container_drop_location !== lr.loaded_pickup_location
+          ? lr.loaded_container_drop_location
+          : null,
+        ...(Array.isArray(lr.drop_locations) ? lr.drop_locations.slice(2).map((d) => d.location) : []),
+      ].filter(Boolean);
 
-      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('PICKUP LOCATION(S)', startX + 8, y + 20);
-      doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text(pickupsStr, startX + 8, y + 32, { width: rCol - 12 });
+      const pickupsStr = emptyChain.length > 0
+        ? emptyChain.join(' -> ')
+        : (Array.isArray(lr.pickup_locations) && lr.pickup_locations.length > 0
+            ? lr.pickup_locations.map((p) => p.location).join(' -> ')
+            : lr.from_location);
+      const dropsStr = loadedChain.length > 0
+        ? loadedChain.join(' -> ')
+        : (Array.isArray(lr.drop_locations) && lr.drop_locations.length > 0
+            ? lr.drop_locations.map((d) => d.location).join(' -> ')
+            : lr.to_location);
+
+      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('EMPTY LOCATION (START -> BOX PICKUP)', startX + 8, y + 20);
+      doc.fontSize(8).font('Helvetica-Bold').fillColor(primaryColor).text(pickupsStr, startX + 8, y + 32, { width: rCol * 1.4 - 12 });
 
       const stopsStr = Array.isArray(lr.via_stops) && lr.via_stops.length > 0
-        ? lr.via_stops.map((s) => s.location).join(' ➔ ')
-        : 'Direct (No intermediate stops)';
-      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('INTERMEDIATE STOPS', startX + rCol + 8, y + 20);
-      doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(stopsStr, startX + rCol + 8, y + 32, { width: rCol * 2 - 16 });
+        ? lr.via_stops.map((s) => s.location).join(' -> ')
+        : 'Direct Transit';
+      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('VIA / INTERMEDIATE STOPS', startX + rCol * 1.4 + 6, y + 20);
+      doc.fontSize(8).font('Helvetica').fillColor(primaryColor).text(stopsStr, startX + rCol * 1.4 + 6, y + 32, { width: rCol * 1.2 - 12 });
 
-      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('DROP LOCATION(S) & DIST', startX + rCol * 3 + 8, y + 20);
+      doc.fontSize(7).font('Helvetica').fillColor(secondaryColor).text('LOADED DROP (LOAD -> FINAL DROP)', startX + rCol * 2.6 + 6, y + 20);
       doc.fontSize(8).font('Helvetica-Bold').fillColor(accentColor).text(
         `${dropsStr} (${lr.total_distance_km || 0} KM)`,
-        startX + rCol * 3 + 8,
+        startX + rCol * 2.6 + 6,
         y + 32,
-        { width: rCol - 12 }
+        { width: rCol * 1.4 - 12 }
       );
 
       y += 56;
@@ -392,6 +411,322 @@ export const generateLRPdf = async (lr, copyType = 'COMPANY') => {
   });
 };
 
+/**
+ * Generate a standardized, pre-filled A4 Customer KYC & Account Onboarding Form PDF
+ * Includes Company Profile, Referral Info, Statutory Tax IDs, Person 1-4 Contacts,
+ * Bank RTGS placeholder table, GST/PAN/TDS/KYC document checklist with Issue & Expiry dates,
+ * and Authorized Signatory + Stamp section.
+ *
+ * @param {object} customer Customer data (DB record or draft preview object)
+ * @param {object|null} [companyDoc] Active Operating Carrier Company
+ * @returns {Promise<Buffer>} Generated PDF Buffer
+ */
+export const generateCustomerKycPdf = async (customer = {}, companyDoc = null) => {
+  return new Promise((resolve, reject) => {
+    try {
+      const company = companyDoc || customer.company || {};
+      const companyName = (company.name || 'Goyam Logistics Private Limited').trim();
+      const companyAddress =
+        company.address || 'Regd. Office: Sector 19, Vashi, Navi Mumbai, Maharashtra - 400703';
+      const gstinText =
+        company.type === 'NON_GST' || company.isGst === false
+          ? 'Non-GST Entity (GTA Exempt)'
+          : `GSTIN: ${company.gstin || '24AAACW1234F1Z5'}`;
+      const contactText = `Phone: ${company.phone || '+91 98250 12345'} | Email: ${
+        company.email || 'dispatch@goyamlogistics.com'
+      }`;
+
+      const doc = new PDFDocument({
+        size: 'A4',
+        margin: 34,
+        info: {
+          Title: `Customer KYC Form - ${customer.name || 'Client'}`,
+          Author: companyName,
+          Subject: 'Customer KYC & Onboarding Compliance Form',
+          Keywords: 'KYC, Customer Onboarding, GST, PAN, TDS, Goyam Logistics',
+        },
+      });
+
+      const chunks = [];
+      doc.on('data', (chunk) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', (err) => reject(err));
+
+      const startX = 34;
+      const pageWidth = doc.page.width - 68; // ~527pt
+      let y = 34;
+
+      const navy = '#0f172a';
+      const accent = '#ea580c'; // Goyam executive orange
+      const slate = '#475569';
+      const muted = '#64748b';
+      const border = '#cbd5e1';
+      const headerBg = '#f8fafc';
+      const barBg = '#f1f5f9';
+
+      const drawSectionBar = (title) => {
+        doc.rect(startX, y, pageWidth, 18).fill(barBg);
+        doc.rect(startX, y, pageWidth, 18).stroke(border);
+        doc.fontSize(8).font('Helvetica-Bold').fillColor(navy);
+        doc.text(title, startX + 8, y + 5, { width: pageWidth - 16 });
+        y += 18;
+      };
+
+      const drawCell = (x, cy, w, h, label, val, opts = {}) => {
+        doc.rect(x, cy, w, h).stroke(border);
+        doc.fontSize(6.5).font('Helvetica-Bold').fillColor(muted);
+        doc.text(label.toUpperCase(), x + 6, cy + 4, { width: w - 12, lineBreak: false });
+        doc.fontSize(opts.fontSize || 8.5)
+          .font(opts.bold ? 'Helvetica-Bold' : 'Helvetica')
+          .fillColor(opts.color || navy);
+        doc.text(val || '________________________________', x + 6, cy + 13, {
+          width: w - 12,
+          height: h - 15,
+          ellipsis: true,
+        });
+      };
+
+      // ==========================================
+      // HEADER: COMPANY LETTERHEAD + KYC BADGE
+      // ==========================================
+      doc.rect(startX, y, pageWidth, 56).fill(headerBg);
+      doc.rect(startX, y, pageWidth, 56).stroke(border);
+
+      doc.fontSize(13.5).font('Helvetica-Bold').fillColor(navy);
+      doc.text(companyName.toUpperCase(), startX + 10, y + 8, { width: pageWidth - 190 });
+      doc.fontSize(7.5).font('Helvetica').fillColor(slate);
+      doc.text(`${companyAddress} | ${gstinText}`, startX + 10, y + 25, { width: pageWidth - 190 });
+      doc.text(contactText, startX + 10, y + 40, { width: pageWidth - 190 });
+
+      const badgeW = 175;
+      doc.rect(startX + pageWidth - badgeW + 6, y + 6, badgeW - 12, 44).fill(accent);
+      doc.fontSize(9.5).font('Helvetica-Bold').fillColor('#ffffff');
+      doc.text('CUSTOMER KYC FORM', startX + pageWidth - badgeW + 10, y + 12, {
+        width: badgeW - 20,
+        align: 'center',
+      });
+      doc.fontSize(7.2).font('Helvetica').fillColor('#fff7ed');
+      doc.text(
+        `Code: ${customer.code || 'NEW'} | Date: ${formatISTDate(new Date())}`,
+        startX + pageWidth - badgeW + 10,
+        y + 30,
+        { width: badgeW - 20, align: 'center' }
+      );
+      y += 64;
+
+      // ==========================================
+      // 1. CLIENT PROFILE & REFERRAL DETAILS
+      // ==========================================
+      drawSectionBar('1. CLIENT / COMPANY PROFILE & REFERENCE DETAILS');
+      const colW70 = Math.round(pageWidth * 0.7);
+      const colW30 = pageWidth - colW70;
+      drawCell(startX, y, colW70, 26, 'Legal / Registered Company Name', customer.name || '', { bold: true });
+      drawCell(startX + colW70, y, colW30, 26, 'Customer Account Code', customer.code || 'AUTO / PENDING', { bold: true });
+      y += 26;
+
+      drawCell(startX, y, colW70, 26, 'Registered Office / Billing Address', customer.address || '');
+      const locSummary = [customer.city, customer.state, customer.state_code ? `(${customer.state_code})` : '']
+        .filter(Boolean)
+        .join(', ');
+      drawCell(startX + colW70, y, colW30, 26, 'City / State / Code', locSummary || '');
+      y += 26;
+
+      const refParts = [];
+      if (customer.ref_company_name || customer.referred_by?.name || customer.referred_by_name) {
+        refParts.push(`Company: ${customer.ref_company_name || customer.referred_by?.name || customer.referred_by_name}`);
+      }
+      if (customer.ref_type) refParts.push(`Type: ${customer.ref_type}`);
+      if (customer.ref_person_name) refParts.push(`Person: ${customer.ref_person_name}`);
+      if (customer.ref_person_designation) refParts.push(`Designation: ${customer.ref_person_designation}`);
+      drawCell(
+        startX,
+        y,
+        pageWidth,
+        24,
+        'Referred By (Company -> CHA / Forwarder -> Person -> Designation)',
+        refParts.length > 0 ? refParts.join('  |  ') : 'Direct Account / Self Reference'
+      );
+      y += 30;
+
+      // ==========================================
+      // 2. STATUTORY TAX, TDS & BILLING
+      // ==========================================
+      drawSectionBar('2. STATUTORY TAX, TDS & BILLING CREDENTIALS');
+      const taxW1 = 145;
+      const taxW2 = 115;
+      const taxW3 = 90;
+      const taxW4 = pageWidth - taxW1 - taxW2 - taxW3;
+      drawCell(startX, y, taxW1, 28, 'GSTIN Number (15 Digits)', customer.gstin || 'Unregistered / Applied', { bold: true });
+      drawCell(startX + taxW1, y, taxW2, 28, 'Company PAN Number', customer.pan_no || '', { bold: true });
+      drawCell(startX + taxW1 + taxW2, y, taxW3, 28, 'TDS Rate / Section', customer.tds || 'Standard');
+      drawCell(startX + taxW1 + taxW2 + taxW3, y, taxW4, 28, 'Accounts / Billing Email', customer.email || '');
+      y += 34;
+
+      // ==========================================
+      // 3. KEY COMPANY CONTACTS DIRECTORY
+      // ==========================================
+      drawSectionBar('3. AUTHORIZED PERSONNEL & KEY COMPANY CONTACTS (DIRECTOR / SALES / ACCOUNTANT)');
+      const cCols = [56, 108, 128, 105, pageWidth - 56 - 108 - 128 - 105];
+      const cHeaders = ['Slot', 'Designation', 'Contact Person Name', 'Mobile / Direct No.', 'Official Email'];
+      doc.rect(startX, y, pageWidth, 16).fill('#f8fafc').stroke(border);
+      let cx = startX;
+      cHeaders.forEach((hText, idx) => {
+        doc.fontSize(7).font('Helvetica-Bold').fillColor(slate);
+        doc.text(hText, cx + 5, y + 4, { width: cCols[idx] - 10 });
+        cx += cCols[idx];
+      });
+      y += 16;
+
+      const defaultSlots = ['Director', 'Sales Person', 'Accountant', 'Operations / Dispatch'];
+      const rawContacts = Array.isArray(customer.contact_persons) ? customer.contact_persons : [];
+      const contactRows = Array.from({ length: Math.max(4, rawContacts.length) }, (_, idx) => {
+        const c = rawContacts[idx] || {};
+        return {
+          slot: c.slot_label || `Person ${idx + 1}`,
+          designation: c.designation || defaultSlots[idx] || 'Contact',
+          name: c.name || (idx === 0 ? customer.contact_person || '' : ''),
+          mobile: c.mobile || (idx === 0 ? customer.contact_no || customer.phone || '' : ''),
+          email: c.email || '',
+        };
+      }).slice(0, 5);
+
+      contactRows.forEach((row) => {
+        doc.rect(startX, y, pageWidth, 18).stroke(border);
+        let rx = startX;
+        const vals = [row.slot, row.designation, row.name || '________________', row.mobile || '______________', row.email || ''];
+        vals.forEach((val, idx) => {
+          doc.fontSize(7.6).font(idx <= 1 ? 'Helvetica-Bold' : 'Helvetica').fillColor(navy);
+          doc.text(val, rx + 5, y + 5, { width: cCols[idx] - 8, ellipsis: true, lineBreak: false });
+          rx += cCols[idx];
+        });
+        y += 18;
+      });
+      y += 8;
+
+      // ==========================================
+      // 4. BANK & RTGS / NEFT PARTICULARS
+      // ==========================================
+      drawSectionBar('4. CLIENT BANK & RTGS / NEFT DETAILS (TO BE FILLED / VERIFIED FOR REMITTANCES)');
+      const bankW1 = Math.round(pageWidth * 0.5);
+      const bankW2 = pageWidth - bankW1;
+      drawCell(startX, y, bankW1, 24, 'Bank Name & Branch Address', '');
+      drawCell(startX + bankW1, y, bankW2, 24, 'Account Holder / Beneficiary Name', customer.name || '');
+      y += 24;
+      const bw3 = Math.round(pageWidth * 0.36);
+      const bw4 = Math.round(pageWidth * 0.28);
+      const bw5 = pageWidth - bw3 - bw4;
+      drawCell(startX, y, bw3, 24, 'Current / CC Bank Account Number', '');
+      drawCell(startX + bw3, y, bw4, 24, 'IFSC / RTGS Code', '');
+      drawCell(startX + bw3 + bw4, y, bw5, 24, 'Account Type / Cancelled Cheque', 'Current / Enclosed [  ]');
+      y += 30;
+
+      // ==========================================
+      // 5. STATUTORY DOCUMENT ENCLOSURES & DATES
+      // ==========================================
+      drawSectionBar('5. MANDATORY KYC DOCUMENT CHECKLIST & VALIDITY DATES');
+      const dCols = [168, 72, 90, 90, pageWidth - 168 - 72 - 90 - 90];
+      const dHeaders = ['Document Name', 'Status', 'Issue / Doc Date', 'Expiry / Valid Till', 'Filename / Remarks'];
+      doc.rect(startX, y, pageWidth, 16).fill('#f8fafc').stroke(border);
+      let dx = startX;
+      dHeaders.forEach((hText, idx) => {
+        doc.fontSize(7).font('Helvetica-Bold').fillColor(slate);
+        doc.text(hText, dx + 5, y + 4, { width: dCols[idx] - 10 });
+        dx += dCols[idx];
+      });
+      y += 16;
+
+      const docCatalog = [
+        { type: 'GST', label: '1. GST Registration Certificate' },
+        { type: 'PAN', label: '2. Company PAN Card Copy' },
+        { type: 'TDS', label: '3. TDS Certificate / Declaration' },
+        { type: 'KYC', label: '4. Signed KYC Form & Cheque' },
+      ];
+      const existingDocs = Array.isArray(customer.documents) ? customer.documents : [];
+
+      docCatalog.forEach((item) => {
+        const found = existingDocs.find((d) => String(d.doc_type || '').toUpperCase() === item.type);
+        const statusText = found?.file_url ? 'Attached' : '[  ] Enclosed';
+        const issueText = found?.issue_date ? formatISTDate(found.issue_date) : '____/____/20__';
+        const expiryText = found?.expiry_date ? formatISTDate(found.expiry_date) : '____/____/20__';
+        const fileText = found?.file_name || found?.remarks || 'Copy required';
+
+        doc.rect(startX, y, pageWidth, 17).stroke(border);
+        let rdx = startX;
+        [item.label, statusText, issueText, expiryText, fileText].forEach((val, idx) => {
+          doc.fontSize(7.5).font(idx === 0 ? 'Helvetica-Bold' : 'Helvetica').fillColor(found?.file_url && idx === 1 ? '#047857' : navy);
+          doc.text(val, rdx + 5, y + 4.5, { width: dCols[idx] - 8, ellipsis: true, lineBreak: false });
+          rdx += dCols[idx];
+        });
+        y += 17;
+      });
+      y += 8;
+
+      // ==========================================
+      // 6. DECLARATION & AUTHORIZED SIGNATORY
+      // ==========================================
+      drawSectionBar('6. DECLARATION & AUTHORIZED SIGNATORY ACCEPTANCE');
+      const declHeight = 52;
+      doc.rect(startX, y, pageWidth, declHeight).stroke(border);
+      doc.fontSize(7.2).font('Helvetica').fillColor(slate);
+      doc.text(
+        `We hereby declare that all KYC details, GSTIN/PAN/TDS certificates, and contact coordinates furnished above are true and accurate as on date. ` +
+          `We agree to abide by ${companyName}'s standard credit, detention, toll reimbursement, and e-Way/commercial documentation terms, and undertake ` +
+          `to promptly notify in writing of any amendments to GST registration, authorized signatories, or billing constitution.`,
+        startX + 8,
+        y + 7,
+        { width: pageWidth - 16, lineGap: 2 }
+      );
+      y += declHeight + 6;
+
+      const sigW = (pageWidth - 10) / 2;
+      const sigH = 66;
+      // Left: Customer Signatory + Stamp
+      doc.rect(startX, y, sigW, sigH).stroke(border);
+      doc.fontSize(7.3).font('Helvetica-Bold').fillColor(navy);
+      doc.text('FOR CLIENT / AUTHORIZED SIGNATORY', startX + 8, y + 6, { width: sigW - 16 });
+      doc.fontSize(7).font('Helvetica').fillColor(muted);
+      doc.text('Name & Designation: ___________________________', startX + 8, y + 20);
+      doc.text('Date & Place: _________________________________', startX + 8, y + 32);
+      doc.fontSize(6.8).font('Helvetica-Bold').fillColor(slate);
+      doc.text('(Authorized Signature & Company Rubber Stamp)', startX + 8, y + 51, {
+        width: sigW - 16,
+        align: 'center',
+      });
+
+      // Right: Verified by Operating Company
+      const rightSigX = startX + sigW + 10;
+      doc.rect(rightSigX, y, sigW, sigH).stroke(border);
+      doc.fontSize(7.3).font('Helvetica-Bold').fillColor(navy);
+      doc.text(`VERIFIED BY ${companyName.toUpperCase()}`, rightSigX + 8, y + 6, {
+        width: sigW - 16,
+        ellipsis: true,
+      });
+      doc.fontSize(7).font('Helvetica').fillColor(muted);
+      doc.text('Verified By (Accounts/Ops): ____________________', rightSigX + 8, y + 20);
+      doc.text('KYC Docs Checked: [  ] GST  [  ] PAN  [  ] TDS  [  ] Bank', rightSigX + 8, y + 32);
+      doc.fontSize(6.8).font('Helvetica-Bold').fillColor(slate);
+      doc.text('(Carrier Approval Signatory & Date)', rightSigX + 8, y + 51, {
+        width: sigW - 16,
+        align: 'center',
+      });
+
+      y += sigH + 8;
+      doc.fontSize(6.8).font('Helvetica').fillColor('#94a3b8');
+      doc.text(
+        `Generated via ${companyName} ERP | ${formatISTDateTime(new Date())} | Official Client KYC Onboarding Record`,
+        startX,
+        y,
+        { width: pageWidth, align: 'center' }
+      );
+
+      doc.end();
+    } catch (error) {
+      reject(error);
+    }
+  });
+};
+
 export default {
   generateLRPdf,
+  generateCustomerKycPdf,
 };

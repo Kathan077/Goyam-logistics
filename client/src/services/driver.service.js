@@ -49,6 +49,22 @@ export const driverService = {
   async deleteDriver(id) {
     return api.delete(`/masters/drivers/${id}`);
   },
+
+  /**
+   * Upload or update a Year-Wise Driver Document (PDF / Image / Office Doc)
+   */
+  async uploadDocument(driverId, formData) {
+    return api.post(`/masters/drivers/${driverId}/documents`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+
+  /**
+   * Remove a Driver Document by doc_id or doc_type
+   */
+  async removeDocument(driverId, docId) {
+    return api.delete(`/masters/drivers/${driverId}/documents/${encodeURIComponent(docId)}`);
+  },
 };
 
 export default driverService;

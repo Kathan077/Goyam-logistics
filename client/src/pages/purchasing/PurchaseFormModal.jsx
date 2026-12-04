@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import purchaseService from '../../services/purchase.service';
 import { useAuth } from '../../context/AuthContext';
+import SelectWithOther from '../../components/common/SelectWithOther';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../opsModules.css';
 
@@ -18,7 +19,6 @@ const PURCHASE_CATEGORIES = [
   'Fleet Maintenance',
   'Office Supplies',
   'Logistics Equipment',
-  'Other',
 ];
 
 const emptyItem = () => ({
@@ -240,28 +240,30 @@ export const PurchaseFormModal = ({
 
             <div className="form-field-group">
               <label className="ops-label">Category</label>
-              <select
+              <SelectWithOther
                 className="ops-select font-bold"
                 value={formData.category}
                 onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                inputPlaceholder="Type category manually..."
               >
                 {PURCHASE_CATEGORIES.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
-              </select>
+              </SelectWithOther>
             </div>
 
             <div className="form-field-group">
               <label className="ops-label">Financial Year</label>
-              <select
+              <SelectWithOther
                 className="ops-select font-mono font-bold"
                 value={formData.financial_year}
                 onChange={(e) => setFormData({ ...formData, financial_year: e.target.value })}
+                inputPlaceholder="e.g. 28-29"
               >
                 {getFinancialYearOptions(formData.financial_year).map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
-              </select>
+              </SelectWithOther>
             </div>
 
             <div className="form-field-group">
@@ -363,17 +365,20 @@ export const PurchaseFormModal = ({
                       onChange={(e) => updateItem(idx, 'rate', e.target.value)}
                       placeholder="Rate ₹"
                     />
-                    <select
+                    <SelectWithOther
                       className="ops-select font-mono"
                       value={item.gst_percent}
                       onChange={(e) => updateItem(idx, 'gst_percent', e.target.value)}
+                      inputType="number"
+                      otherLabel="Other %..."
+                      inputPlaceholder="GST %"
                     >
                       <option value={0}>0%</option>
                       <option value={5}>5%</option>
                       <option value={12}>12%</option>
                       <option value={18}>18%</option>
                       <option value={28}>28%</option>
-                    </select>
+                    </SelectWithOther>
                     <div className="font-mono font-bold" style={{ fontSize: '0.82rem', textAlign: 'right', color: '#0F172A' }}>
                       ₹{lineTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                     </div>

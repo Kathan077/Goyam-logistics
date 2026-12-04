@@ -507,18 +507,61 @@ export const BookingInspectModal = ({
                 <span className="section-badge">Road Transport</span>
               </div>
               <div className="dossier-grid-4">
-                <div className="dossier-field">
-                  <span className="field-lbl">Pickup Location (Origin)</span>
-                  <span className="field-val font-bold">{booking.pickup_location || booking.from_location || '—'}</span>
-                </div>
-                <div className="dossier-field">
-                  <span className="field-lbl">Loading Location (Via Hub)</span>
-                  <span className="field-val">{booking.loading_location || '—'}</span>
-                </div>
-                <div className="dossier-field">
-                  <span className="field-lbl">Final Destination</span>
-                  <span className="field-val font-bold">{booking.destination || booking.to_location || '—'}</span>
-                </div>
+                {booking.operation_type === 'Import' ? (
+                  <>
+                    <div className="dossier-field">
+                      <span className="field-lbl">1. Loaded Pickup (Port/ICD)</span>
+                      <span className="field-val font-bold">
+                        {booking.loaded_pickup_location || booking.drop_locations?.[0]?.location || booking.pickup_location || '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-field">
+                      <span className="field-lbl">2. Loaded Drop (Factory)</span>
+                      <span className="field-val font-bold">
+                        {booking.loaded_container_drop_location || booking.drop_locations?.[booking.drop_locations?.length - 1]?.location || booking.loading_location || '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-field">
+                      <span className="field-lbl">3. Empty Pickup (After Unload)</span>
+                      <span className="field-val font-bold">
+                        {booking.empty_start_location || booking.pickup_locations?.[0]?.location || '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-field">
+                      <span className="field-lbl">4. Empty Return / Yard Drop</span>
+                      <span className="field-val font-bold">
+                        {booking.empty_container_pickup_location || booking.pickup_locations?.[1]?.location || booking.destination || '—'}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="dossier-field">
+                      <span className="field-lbl">1. Empty Start Location</span>
+                      <span className="field-val font-bold">
+                        {booking.empty_start_location || booking.pickup_locations?.[0]?.location || booking.from_location || '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-field">
+                      <span className="field-lbl">2. Empty Container Pickup</span>
+                      <span className="field-val font-bold">
+                        {booking.empty_container_pickup_location || booking.pickup_locations?.[1]?.location || booking.pickup_location || '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-field">
+                      <span className="field-lbl">3. Loaded Pickup (Factory)</span>
+                      <span className="field-val font-bold">
+                        {booking.loaded_pickup_location || booking.drop_locations?.[0]?.location || booking.loading_location || '—'}
+                      </span>
+                    </div>
+                    <div className="dossier-field">
+                      <span className="field-lbl">4. Loaded Container Drop</span>
+                      <span className="field-val font-bold">
+                        {booking.loaded_container_drop_location || booking.drop_locations?.[booking.drop_locations?.length - 1]?.location || booking.destination || '—'}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="dossier-field">
                   <span className="field-lbl">Transporter Carrier</span>
                   <span className="field-val">{booking.transporter_name || 'In-House Fleet'}</span>
@@ -555,6 +598,41 @@ export const BookingInspectModal = ({
                   </div>
                 </div>
               </div>
+              {(booking.route_plan?.total_distance_km > 0 || booking.total_distance_km > 0 || booking.toll_expense > 0) && (
+                <div style={{ marginTop: '12px', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '10px', padding: '10px 14px', fontSize: '0.76rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <strong style={{ color: '#1E40AF', textTransform: 'uppercase', fontSize: '0.69rem' }}>
+                      Route Planner Summary ({booking.route_plan?.provider === 'GOOGLE_MAPS' ? 'Google Maps Live' : 'Route & Toll Estimate'})
+                    </strong>
+                    <span className="font-mono" style={{ fontWeight: 800, color: '#0F172A' }}>
+                      {booking.route_plan?.total_distance_km || booking.total_distance_km || 0} KM
+                      {booking.route_plan?.total_duration_text ? ` • ${booking.route_plan.total_duration_text}` : ''}
+                      {' • '}
+                      Est. Toll: ₹{(booking.route_plan?.estimated_toll_inr || booking.toll_expense || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                  {Array.isArray(booking.route_plan?.segments) && booking.route_plan.segments.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      {booking.route_plan.segments.map((seg, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            background: '#FFFFFF',
+                            border: '1px solid #DBEAFE',
+                            borderRadius: '6px',
+                            padding: '3px 8px',
+                            fontSize: '0.72rem',
+                            color: '#1E293B',
+                          }}
+                        >
+                          {seg.from} &rarr; {seg.to}: <strong className="font-mono">{seg.distance_km} km</strong>
+                          {seg.estimated_toll_inr > 0 ? ` (Toll ₹${seg.estimated_toll_inr})` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

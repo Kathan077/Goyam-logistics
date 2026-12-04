@@ -24,13 +24,16 @@ import {
   X,
   ExternalLink,
   Calendar,
-  MapPin
+  MapPin,
+  Building2
 } from 'lucide-react';
 import AppLayout from '../../components/layout/AppLayout';
 import driverService from '../../services/driver.service';
+import vehicleService from '../../services/vehicle.service';
 import { useAuth } from '../../context/AuthContext';
 import DriverFormModal from './DriverFormModal';
 import DriverDetailsDrawer from './DriverDetailsDrawer';
+import VehicleDetailsDrawer from './VehicleDetailsDrawer';
 import CreateLRModal from '../lrs/CreateLRModal';
 import '../bookings/booking.css';
 import './drivers.css';
@@ -71,7 +74,32 @@ export const DriversPage = () => {
   const [driverToEdit, setDriverToEdit] = useState(null);
   const [drawerDriver, setDrawerDriver] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [linkedVehicleDrawer, setLinkedVehicleDrawer] = useState(null);
+  const [isVehicleDrawerOpen, setIsVehicleDrawerOpen] = useState(false);
   const [isLRModalOpen, setIsLRModalOpen] = useState(false);
+
+  const handleInspectVehicle = async (vehRef) => {
+    const vehId = typeof vehRef === 'object' ? vehRef?._id : null;
+    if (vehId) {
+      try {
+        const res = await vehicleService.getVehicleById(vehId);
+        const veh = res?.data || res;
+        if (veh) {
+          setLinkedVehicleDrawer(veh);
+          setIsVehicleDrawerOpen(true);
+          return;
+        }
+      } catch (err) {
+        if (typeof vehRef === 'object' && vehRef?.vehicle_number) {
+          setLinkedVehicleDrawer(vehRef);
+          setIsVehicleDrawerOpen(true);
+        }
+      }
+    } else if (typeof vehRef === 'object' && vehRef?.vehicle_number) {
+      setLinkedVehicleDrawer(vehRef);
+      setIsVehicleDrawerOpen(true);
+    }
+  };
 
   // Search Debouncing (250ms)
   useEffect(() => {
@@ -237,18 +265,34 @@ export const DriversPage = () => {
   };
 
   // Render HSRP Plate Helper
-  const renderTruckPlate = (truckNo) => {
-    if (!truckNo) {
+  const renderTruckPlate = (truckNo, vehRef = null) => {
+    const resolvedPlate =
+      (typeof vehRef === 'object' && vehRef?.vehicle_number) || truckNo;
+    if (!resolvedPlate) {
       return (
         <span style={{ fontSize: '0.73rem', color: '#94A3B8', fontStyle: 'italic' }}>
           Unassigned Truck
         </span>
       );
     }
+    const clickable = Boolean(typeof vehRef === 'object' ? vehRef?._id : vehRef);
     return (
-      <div className="hsrp-plate" title={`Assigned Vehicle: ${truckNo}`}>
+      <div
+        className="hsrp-plate"
+        onClick={(e) => {
+          if (!clickable) return;
+          e.stopPropagation();
+          handleInspectVehicle(vehRef);
+        }}
+        style={{ cursor: clickable ? 'pointer' : 'default' }}
+        title={
+          clickable
+            ? `Click to inspect linked vehicle: ${resolvedPlate}`
+            : `Assigned Vehicle: ${resolvedPlate}`
+        }
+      >
         <span className="ind-strip">IND</span>
-        <span className="reg-text">{truckNo.toUpperCase()}</span>
+        <span className="reg-text">{resolvedPlate.toUpperCase()}</span>
       </div>
     );
   };
@@ -676,9 +720,9 @@ export const DriversPage = () => {
                         <td className="col-driver-fleet">
                           <div className="driver-fleet-cell">
                             <div className="driver-truck-row">
-                              {renderTruckPlate(driver.assigned_vehicle)}
+                              {renderTruckPlate(driver.assigned_vehicle, driver.assigned_vehicle_id)}
                             </div>
-                            <div className="driver-carrier-row">
+                            <div className="driver-carrier-row" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                               <span
                                 className={`carrier-type-chip ${
                                   driver.carrier_type === 'MARKET_ATTACHED' ? 'market' : 'own'
@@ -686,6 +730,25 @@ export const DriversPage = () => {
                               >
                                 {driver.carrier_type === 'MARKET_ATTACHED' ? 'Market Attached' : 'Own Goyam Fleet'}
                               </span>
+                              {(driver.owner_company?.code || driver.owner_company_name) && (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px',
+                                    fontSize: '0.66rem',
+                                    fontWeight: 800,
+                                    color: '#1D4ED8',
+                                    background: '#EFF6FF',
+                                    border: '1px solid #BFDBFE',
+                                    borderRadius: '5px',
+                                    padding: '1px 6px',
+                                  }}
+                                >
+                                  <Building2 size={10} />
+                                  <span>{driver.owner_company?.code || driver.owner_company_name}</span>
+                                </span>
+                              )}
                             </div>
                             <div className="driver-experience-text">
                               {driver.experience_years
@@ -915,7 +978,7 @@ export const DriversPage = () => {
 
                     <div className="driver-id-card-row">
                       <span style={{ color: '#64748B', fontWeight: 700 }}>Assigned Truck:</span>
-                      {renderTruckPlate(driver.assigned_vehicle)}
+                      {renderTruckPlate(driver.assigned_vehicle, driver.assigned_vehicle_id)}
                     </div>
 
                     <div className="driver-id-card-row">
@@ -974,6 +1037,25 @@ export const DriversPage = () => {
           onEdit={(d) => {
             setDriverToEdit(d);
             setIsFormModalOpen(true);
+          }}
+          onInspectVehicle={(vehRef) => {
+            setIsDrawerOpen(false);
+            handleInspectVehicle(vehRef);
+          }}
+        />
+
+        <VehicleDetailsDrawer
+          isOpen={isVehicleDrawerOpen}
+          onClose={() => setIsVehicleDrawerOpen(false)}
+          vehicle={linkedVehicleDrawer}
+          onInspectDriver={(drvRef) => {
+            const drvId = typeof drvRef === 'object' ? drvRef?._id : drvRef;
+            const found = drivers.find((d) => d._id === drvId);
+            setIsVehicleDrawerOpen(false);
+            if (found) {
+              setDrawerDriver(found);
+              setIsDrawerOpen(true);
+            }
           }}
         />
 

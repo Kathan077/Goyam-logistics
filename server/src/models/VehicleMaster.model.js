@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { ALL_TRUCK_SIZES, TRUCK_SIZES, ALL_VEHICLE_TYPES, VEHICLE_TYPES } from '../constants/statuses.js';
 import { isExpiringWithinDays, isExpired } from '../utils/dateHelper.js';
+import { masterYearDocSchema } from './sharedDocSchema.js';
 
 /**
  * Vehicle Master Schema based on SRS Section 4.5, 5.1 & Section 7
@@ -19,21 +20,15 @@ const vehicleMasterSchema = new mongoose.Schema(
     },
     truck_size: {
       type: String,
-      required: [true, 'Truck physical size (20 ft or 40 ft) is required.'],
-      enum: {
-        values: ALL_TRUCK_SIZES,
-        message: '{VALUE} is not a valid truck size. Allowed: 20 ft, 40 ft.',
-      },
+      required: [true, 'Truck physical size is required.'],
+      trim: true,
       default: TRUCK_SIZES.SIZE_40,
       index: true,
     },
     type: {
       type: String,
       required: [true, 'Vehicle ownership type is required.'],
-      enum: {
-        values: ALL_VEHICLE_TYPES,
-        message: '{VALUE} is not a valid vehicle type. Allowed: Own, Market.',
-      },
+      trim: true,
       default: VEHICLE_TYPES.OWN,
       index: true,
     },
@@ -57,6 +52,62 @@ const vehicleMasterSchema = new mongoose.Schema(
     puc_expiry: {
       type: Date,
       default: null,
+    },
+    // Bidirectional Driver Link
+    assigned_driver: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'DriverMaster',
+      default: null,
+      index: true,
+    },
+    assigned_driver_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    assigned_driver_mobile: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    // Operating Company Ownership (All 3 Companies + Market/Other)
+    owner_company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null,
+      index: true,
+    },
+    owner_company_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    owner_company_code: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    owner_company_type: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    owner_company_gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    owner_details: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    // Year-Wise Documents with Validation / Expiry Dates
+    documents: {
+      type: [masterYearDocSchema],
+      default: [],
     },
     isActive: {
       type: Boolean,

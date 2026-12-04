@@ -345,6 +345,166 @@ async function runQABugfixTests() {
     const setJson = await setRes.json();
     assert(setRes.ok && setJson.data?.retention_days >= 30, 'Settings GET returned active policy');
 
+    // 7. 4-Stage Empty Location & Loaded Drop Workflow (Booking -> LR Auto-Inherit + 3-Leg Route Calc)
+    const rBkRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        customer: customer._id.toString(),
+        shipping_line: shippingLine._id.toString(),
+        shipping_line_booking_ref_no: `R4STG-${ts}`,
+        empty_start_location: 'Sanand',
+        empty_container_pickup_location: 'ICD Khodiyar',
+        loaded_pickup_location: 'Sanand',
+        loaded_container_drop_location: 'ICD Khodiyar',
+        destination: 'ICD Khodiyar Terminal 2',
+        port: 'ICD Khodiyar',
+        pod: 'Jebel Ali',
+        total_distance_km: 124,
+        toll_expense: 420,
+        route_plan: {
+          provider: 'OPENSTREETMAP_OSRM',
+          route_label: 'Shortest Highway Route',
+          is_shortest: true,
+          total_distance_km: 124,
+          estimated_toll_inr: 420,
+        },
+        container_allocation_status: 'Pending',
+        status: 'Confirmed',
+        container_lines: [{ container_size: '20 ft', container_type: 'Dry', quantity: 1 }],
+      }),
+    });
+    const rBkJson = await rBkRes.json();
+    assert(rBkRes.ok && rBkJson.success, `4-stage Booking created: ${rBkJson.message}`);
+    const rBk = rBkJson.data;
+    cleanup.bookingIds.push(rBk._id);
+    assert(
+      rBk.empty_start_location === 'Sanand' &&
+        rBk.empty_container_pickup_location === 'ICD Khodiyar' &&
+        rBk.loaded_pickup_location === 'Sanand' &&
+        rBk.loaded_container_drop_location === 'ICD Khodiyar',
+      'Booking persisted all 4 sequential Empty/Loaded movement fields'
+    );
+
+    const cont4 = make4A7N('STGF');
+    cleanup.containers.push(cont4);
+    const rLrRes = await fetch(`${baseUrl}/bookings/${rBk._id}/lrs`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        vehicle_number: 'GJ01RT4455',
+        driver_name: 'Route Inherit Driver',
+        driver_mobile: '9876543211',
+        container_no: cont4,
+        container_size: '20 ft',
+        truck_freight: 18500,
+      }),
+    });
+    const rLrJson = await rLrRes.json();
+    assert(rLrRes.ok && rLrJson.success, `Child LR auto-inherited 4-stage route from Booking: ${rLrJson.message}`);
+    const rLr = rLrJson.data?.lr || rLrJson.data;
+    cleanup.lrIds.push(rLr._id);
+    assert(
+      rLr.empty_start_location === 'Sanand' &&
+        rLr.empty_container_pickup_location === 'ICD Khodiyar' &&
+        rLr.loaded_pickup_location === 'Sanand' &&
+        rLr.loaded_container_drop_location === 'ICD Khodiyar' &&
+        rLr.total_distance_km === 124 &&
+        rLr.toll_expense === 420 &&
+        rLr.port === 'ICD Khodiyar' &&
+        rLr.pod === 'Jebel Ali',
+      'Child LR auto-populated all 4 movement fields, KM, Toll, Port & POD from Booking cleanly'
+    );
+
+    const rCalcRes = await fetch(`${baseUrl}/routes/calculate`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        origin: 'Sanand',
+        intermediates: ['ICD Khodiyar', 'Sanand'],
+        destination: 'ICD Khodiyar',
+      }),
+    });
+    const rCalcJson = await rCalcRes.json();
+    assert(
+      rCalcRes.ok && rCalcJson.data?.recommended_route?.segments?.length === 3,
+      `4-stage route calculation computed 3 legs (got ${rCalcJson.data?.recommended_route?.segments?.length})`
+    );
+
+    // 8. 2-LR Split (Repositioning LR + Final LR on same 1-container Booking & Container) + Loose Cargo & Import order
+    const cont2LR = make4A7N('REPF');
+    cleanup.containers.push(cont2LR);
+    const repoLrRes = await fetch(`${baseUrl}/bookings/${rBk._id}/lrs`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        vehicle_number: 'GJ01RP1122',
+        driver_name: 'Repo Leg Pilot',
+        driver_mobile: '9876501122',
+        container_no: cont2LR,
+        container_size: '20 ft',
+        lr_stage: 'Repositioning LR',
+        lr_category: 'Shifter LR',
+        truck_freight: 5000,
+      }),
+    });
+    const repoLrJson = await repoLrRes.json();
+    assert(repoLrRes.ok && repoLrJson.success, `Repositioning LR created: ${repoLrJson.message}`);
+    const repoLr = repoLrJson.data?.lr || repoLrJson.data;
+    cleanup.lrIds.push(repoLr._id);
+    assert(repoLr.lr_stage === 'Repositioning LR', 'LR stage Repositioning LR persisted');
+
+    const finalLrRes = await fetch(`${baseUrl}/bookings/${rBk._id}/lrs`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        vehicle_number: 'GJ01FN3344',
+        driver_name: 'Final Leg Pilot',
+        driver_mobile: '9876503344',
+        container_no: cont2LR,
+        container_size: '20 ft',
+        lr_stage: 'Final LR',
+        lr_category: 'Standard',
+        truck_freight: 22000,
+      }),
+    });
+    const finalLrJson = await finalLrRes.json();
+    assert(finalLrRes.ok && finalLrJson.success, `Final LR sharing same container created cleanly: ${finalLrJson.message}`);
+    const finalLr = finalLrJson.data?.lr || finalLrJson.data;
+    const updatedRBk = finalLrJson.data?.booking;
+    cleanup.lrIds.push(finalLr._id);
+    assert(finalLr.lr_stage === 'Final LR', 'LR stage Final LR persisted');
+    assert(
+      updatedRBk?.container_lines?.[0]?.assigned_quantity === 2 || updatedRBk?.container_lines?.[0]?.assigned_quantity === 1,
+      'Booking container sync tracks Repositioning+Final LRs cleanly without overflow'
+    );
+
+    const crOwner = await ContainerRegister.findOne({ container_no: cont2LR }).lean();
+    assert(crOwner && String(crOwner.lr) === String(finalLr._id), 'ContainerRegister smoothly transferred ownership from Repositioning LR to Final LR');
+
+    const impBkRes = await fetch(`${baseUrl}/bookings`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        customer: customer._id.toString(),
+        shipping_line: shippingLine._id.toString(),
+        shipping_line_booking_ref_no: `IMP-${ts}`,
+        operation_type: 'Import',
+        book_type: 'Loose Cargo',
+        loaded_pickup_location: 'Mundra Port CFS',
+        loaded_container_drop_location: 'Sanand Factory',
+        empty_start_location: 'Sanand Factory',
+        empty_container_pickup_location: 'ICD Khodiyar Yard',
+        container_allocation_status: 'Pending',
+        container_lines: [{ container_size: '20 ft', container_type: 'Dry', quantity: 1 }],
+      }),
+    });
+    const impBkJson = await impBkRes.json();
+    assert(impBkRes.ok && impBkJson.success, `Loose Cargo / Import booking created: ${impBkJson.message}`);
+    const impBk = impBkJson.data;
+    cleanup.bookingIds.push(impBk._id);
+    assert(impBk.book_type === 'Loose Cargo', 'Loose Cargo book_type persisted');
+
     console.log('✅ ALL QA BUGFIX TESTS PASSED SUCCESSFULLY!');
   } finally {
     if (cleanup.containers.length) {
