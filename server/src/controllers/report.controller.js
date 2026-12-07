@@ -104,6 +104,55 @@ export const getContainerRetentionReport = async (req, res, next) => {
   }
 };
 
+export const getOfficeCashbookReport = async (req, res, next) => {
+  try {
+    const company = req.query.allCompanies === 'true' ? undefined : (req.query.company || undefined);
+    const data = await reportService.getOfficeCashbookReport({ ...req.query, ...(company ? { company } : {}) });
+    return ApiResponse.success(res, data, 'Office petty cashbook report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getFuelPumpLedgerReport = async (req, res, next) => {
+  try {
+    const company = req.query.allCompanies === 'true' ? undefined : getCompanyScope(req);
+    const data = await reportService.getFuelPumpLedgerReport({ ...req.query, ...(company ? { company } : {}) });
+    return ApiResponse.success(res, data, 'Fuel pump ledger report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getYardPDPassbookReport = async (req, res, next) => {
+  try {
+    const company = req.query.allCompanies === 'true' ? undefined : (req.query.company || undefined);
+    const data = await reportService.getYardPDPassbookReport({ ...req.query, ...(company ? { company } : {}) });
+    return ApiResponse.success(res, data, 'Yard PD passbook report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getCrossCompanyFleetReport = async (req, res, next) => {
+  try {
+    const data = await reportService.getCrossCompanyFleetReport({ ...req.query });
+    return ApiResponse.success(res, data, 'Cross-company fleet usage report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getQuotationVsActualPnLReport = async (req, res, next) => {
+  try {
+    const company = req.query.allCompanies === 'true' ? undefined : getCompanyScope(req);
+    const data = await reportService.getQuotationVsActualPnLReport({ ...req.query, ...(company ? { company } : {}) });
+    return ApiResponse.success(res, data, 'Quotation vs actual LR cost P&L report generated successfully');
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   getBookingRegisterReport,
   getLRRegisterReport,
@@ -115,4 +164,9 @@ export default {
   getApproachingCutoffsReport,
   getPendingPODReport,
   getContainerRetentionReport,
+  getOfficeCashbookReport,
+  getFuelPumpLedgerReport,
+  getYardPDPassbookReport,
+  getCrossCompanyFleetReport,
+  getQuotationVsActualPnLReport,
 };

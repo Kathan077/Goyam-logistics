@@ -1,4 +1,5 @@
 import { AuditLog } from '../models/AuditLog.model.js';
+import { safeRegex } from '../utils/regexHelper.js';
 
 /**
  * Record an immutable audit log entry
@@ -77,7 +78,7 @@ export const getAuditLogs = async (filters = {}, pagination = {}) => {
   }
 
   if (filters.search && filters.search.trim()) {
-    const searchRegex = new RegExp(filters.search.trim(), 'i');
+    const searchRegex = safeRegex(filters.search);
     query.$or = [
       { entity_id: searchRegex },
       { user_name: searchRegex },

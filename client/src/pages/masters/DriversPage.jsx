@@ -437,7 +437,7 @@ export const DriversPage = () => {
               <input
                 type="text"
                 className="bookings-search-input"
-                placeholder="Search by Pilot Name, Mobile, Licence #, Truck #..."
+                placeholder="Search by Driver ID (DRV-0001), Pilot Name, Mobile, Licence #, Truck #..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -639,13 +639,37 @@ export const DriversPage = () => {
                                 {getInitials(driver.name)}
                               </div>
                               <div className="driver-pilot-info">
-                                <span
-                                  className="driver-name is-clickable"
-                                  onClick={() => handleInspect(driver)}
-                                  title="Click to view driver dossier"
-                                >
-                                  {driver.name}
-                                </span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  {driver.driver_id && (
+                                    <span
+                                      className="font-mono"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleCopyText(driver.driver_id, 'id', e);
+                                      }}
+                                      style={{
+                                        fontSize: '0.67rem',
+                                        fontWeight: 850,
+                                        padding: '1px 6px',
+                                        borderRadius: '5px',
+                                        background: '#FFF7ED',
+                                        color: '#C2410C',
+                                        border: '1px solid #FED7AA',
+                                        cursor: 'pointer',
+                                      }}
+                                      title="Unique Driver ID (Click to copy)"
+                                    >
+                                      {driver.driver_id}
+                                    </span>
+                                  )}
+                                  <span
+                                    className="driver-name is-clickable"
+                                    onClick={() => handleInspect(driver)}
+                                    title="Click to view driver dossier"
+                                  >
+                                    {driver.name}
+                                  </span>
+                                </div>
                                 <a
                                   href={`tel:${driver.mobile}`}
                                   className="driver-phone-link font-mono"
@@ -654,12 +678,48 @@ export const DriversPage = () => {
                                   <Phone size={11} className="driver-phone-icon" />
                                   <span>{driver.mobile}</span>
                                 </a>
+                                {Array.isArray(driver.mobile_numbers) &&
+                                  driver.mobile_numbers
+                                    .filter((m) => m?.number && m.number !== driver.mobile)
+                                    .map((m, mIdx) => (
+                                      <a
+                                        key={`row-mob-${mIdx}`}
+                                        href={`tel:${m.number}`}
+                                        className="driver-phone-link font-mono"
+                                        style={{ fontSize: '0.69rem', color: '#475569' }}
+                                        title={`${m.label || 'Alternate'}: ${m.number}`}
+                                      >
+                                        <Phone size={10} />
+                                        <span>
+                                          {m.number}
+                                          {m.label ? ` (${m.label})` : ''}
+                                        </span>
+                                      </a>
+                                    ))}
                               </div>
                             </div>
                             <div className="driver-sub-badges">
                               {driver.blood_group && (
                                 <span className="blood-group-chip font-mono" title="Blood Group">
                                   🩸 {driver.blood_group}
+                                </span>
+                              )}
+                              {driver.joining_date && (
+                                <span
+                                  className="sos-chip font-mono"
+                                  style={{ background: '#F0F9FF', color: '#0369A1', borderColor: '#BAE6FD' }}
+                                  title="Driver Joining Date"
+                                >
+                                  Joined: {new Date(driver.joining_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                </span>
+                              )}
+                              {driver.leaving_date && (
+                                <span
+                                  className="sos-chip font-mono"
+                                  style={{ background: '#FEF2F2', color: '#DC2626', borderColor: '#FECACA' }}
+                                  title="Driver Leaving Date"
+                                >
+                                  Left: {new Date(driver.leaving_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                                 </span>
                               )}
                               {driver.emergency_contact ? (
@@ -719,8 +779,25 @@ export const DriversPage = () => {
                         {/* 3. Fleet & Vehicle */}
                         <td className="col-driver-fleet">
                           <div className="driver-fleet-cell">
-                            <div className="driver-truck-row">
+                            <div className="driver-truck-row" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                               {renderTruckPlate(driver.assigned_vehicle, driver.assigned_vehicle_id)}
+                              {(driver.vehicle_assigned_from || driver.assigned_vehicle_id?.driver_assigned_from) && (
+                                <span
+                                  className="font-mono"
+                                  style={{
+                                    fontSize: '0.65rem',
+                                    fontWeight: 800,
+                                    color: '#15803D',
+                                    background: '#F0FDF4',
+                                    border: '1px solid #BBF7D0',
+                                    padding: '1px 6px',
+                                    borderRadius: '6px',
+                                  }}
+                                  title="Assigned on this truck since date"
+                                >
+                                  Since {new Date(driver.vehicle_assigned_from || driver.assigned_vehicle_id?.driver_assigned_from).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: '2-digit' })}
+                                </span>
+                              )}
                             </div>
                             <div className="driver-carrier-row" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                               <span
@@ -792,13 +869,30 @@ export const DriversPage = () => {
                                 <span className="bank-muted-text">Bank Not Set</span>
                               )}
                             </div>
-                            <div className="driver-ifsc-row">
+                            <div className="driver-ifsc-row" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                               {driver.bank_ifsc ? (
                                 <span className="ifsc-chip font-mono">
                                   IFSC: {driver.bank_ifsc}
                                 </span>
                               ) : (
                                 <span className="bank-muted-text">IFSC Not Set</span>
+                              )}
+                              {Array.isArray(driver.bank_accounts) && driver.bank_accounts.length > 1 && (
+                                <span
+                                  className="font-mono"
+                                  style={{
+                                    fontSize: '0.64rem',
+                                    fontWeight: 800,
+                                    color: '#6D28D9',
+                                    background: '#F5F3FF',
+                                    border: '1px solid #DDD6FE',
+                                    padding: '1px 6px',
+                                    borderRadius: '5px',
+                                  }}
+                                  title={`${driver.bank_accounts.length} Bank Accounts configured`}
+                                >
+                                  +{driver.bank_accounts.length - 1} A/c
+                                </span>
                               )}
                             </div>
                           </div>
@@ -928,12 +1022,30 @@ export const DriversPage = () => {
                         {getInitials(driver.name)}
                       </div>
                       <div>
-                        <h4
-                          style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#0F172A', cursor: 'pointer' }}
-                          onClick={() => handleInspect(driver)}
-                        >
-                          {driver.name}
-                        </h4>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          {driver.driver_id && (
+                            <span
+                              className="font-mono"
+                              style={{
+                                fontSize: '0.66rem',
+                                fontWeight: 850,
+                                padding: '1px 6px',
+                                borderRadius: '5px',
+                                background: '#FFF7ED',
+                                color: '#C2410C',
+                                border: '1px solid #FED7AA',
+                              }}
+                            >
+                              {driver.driver_id}
+                            </span>
+                          )}
+                          <h4
+                            style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#0F172A', cursor: 'pointer' }}
+                            onClick={() => handleInspect(driver)}
+                          >
+                            {driver.name}
+                          </h4>
+                        </div>
                         <a
                           href={`tel:${driver.mobile}`}
                           className="pro-tag tag-blue font-mono"
@@ -942,6 +1054,28 @@ export const DriversPage = () => {
                           <Phone size={10} className="pro-tag-icon" />
                           <span>{driver.mobile}</span>
                         </a>
+                        {Array.isArray(driver.mobile_numbers) &&
+                          driver.mobile_numbers
+                            .filter((m) => m?.number && m.number !== driver.mobile)
+                            .map((m, mIdx) => (
+                              <a
+                                key={`card-mob-${mIdx}`}
+                                href={`tel:${m.number}`}
+                                className="pro-tag font-mono"
+                                style={{
+                                  textDecoration: 'none',
+                                  marginTop: '3px',
+                                  marginLeft: '4px',
+                                  display: 'inline-flex',
+                                  background: '#F1F5F9',
+                                  color: '#334155',
+                                }}
+                                title={`${m.label || 'Alternate'}: ${m.number}`}
+                              >
+                                <Phone size={10} />
+                                <span>{m.number}</span>
+                              </a>
+                            ))}
                       </div>
                     </div>
                     <span
@@ -980,6 +1114,32 @@ export const DriversPage = () => {
                       <span style={{ color: '#64748B', fontWeight: 700 }}>Assigned Truck:</span>
                       {renderTruckPlate(driver.assigned_vehicle, driver.assigned_vehicle_id)}
                     </div>
+
+                    <div className="driver-id-card-row">
+                      <span style={{ color: '#64748B', fontWeight: 700 }}>Joined:</span>
+                      <span className="font-mono font-bold" style={{ color: '#0369A1', fontSize: '0.74rem' }}>
+                        {driver.joining_date
+                          ? new Date(driver.joining_date).toLocaleDateString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })
+                          : 'Not set'}
+                      </span>
+                    </div>
+
+                    {driver.leaving_date && (
+                      <div className="driver-id-card-row">
+                        <span style={{ color: '#64748B', fontWeight: 700 }}>Left Date:</span>
+                        <span className="font-mono font-bold" style={{ color: '#DC2626', fontSize: '0.74rem' }}>
+                          {new Date(driver.leaving_date).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="driver-id-card-row">
                       <span style={{ color: '#64748B', fontWeight: 700 }}>Advance UPI:</span>

@@ -31,6 +31,7 @@ import {
   KeyRound
 } from 'lucide-react';
 import userService from '../../services/user.service';
+import { officeService } from '../../services/master.service';
 import './users.css';
 
 // Modules Configuration with Brand Tints
@@ -87,6 +88,29 @@ const SENSITIVE_FIELDS_CONFIG = [
   }
 ];
 
+const ADMIN_CONTROLS_CONFIG = [
+  {
+    key: 'can_edit_vehicle_ownership',
+    title: 'Vehicle Ownership & Contract Hire',
+    sub: 'Change Own / 1-Yr Contract / Market owner flags',
+  },
+  {
+    key: 'can_manage_quotations',
+    title: 'Customer Rate Cards & Quotations',
+    sub: 'Approve, revise & toggle active customer rate agreements',
+  },
+  {
+    key: 'can_manage_cashbook',
+    title: 'Office Cashbook Top-Ups & Audits',
+    sub: 'Issue cash to Sanand / Khodiyar desks & reconcile ledgers',
+  },
+  {
+    key: 'can_manage_masters',
+    title: 'Fuel Pump, Charge & Yard PD Masters',
+    sub: 'Add/edit Fuel Pumps, Charge Heads & Yard PD accounts',
+  },
+];
+
 export const UserFormModal = ({
   isOpen,
   onClose,
@@ -95,12 +119,15 @@ export const UserFormModal = ({
 }) => {
   const isEditMode = Boolean(userToEdit);
 
+  const [offices, setOffices] = useState([]);
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     password: '',
     phone: '',
     role: 'EMPLOYEE',
+    default_office: '',
+    default_office_name: '',
     isActive: true,
     permissions: {
       modules: {
@@ -123,8 +150,21 @@ export const UserFormModal = ({
         billing: false,
         vouchers: false,
       },
+      admin_controls: {
+        can_edit_vehicle_ownership: false,
+        can_manage_quotations: false,
+        can_manage_cashbook: false,
+        can_manage_masters: false,
+      },
     },
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    officeService.getOffices({ isActive: 'true' })
+      .then((res) => setOffices(Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []))
+      .catch(() => {});
+  }, [isOpen]);
 
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -140,6 +180,8 @@ export const UserFormModal = ({
           password: userToEdit.plain_password || userToEdit.password || (userToEdit.email?.includes('admin') ? 'admin123' : 'goyam123'),
           phone: userToEdit.phone || '',
           role: userToEdit.role || 'EMPLOYEE',
+          default_office: typeof userToEdit.default_office === 'object' ? userToEdit.default_office?._id || '' : userToEdit.default_office || '',
+          default_office_name: userToEdit.default_office?.name || userToEdit.default_office_name || '',
           isActive: userToEdit.isActive !== false,
           permissions: {
             modules: {
@@ -162,6 +204,12 @@ export const UserFormModal = ({
               billing: userToEdit.permissions?.booking_fields?.billing ?? false,
               vouchers: userToEdit.permissions?.booking_fields?.vouchers ?? false,
             },
+            admin_controls: {
+              can_edit_vehicle_ownership: userToEdit.permissions?.admin_controls?.can_edit_vehicle_ownership ?? false,
+              can_manage_quotations: userToEdit.permissions?.admin_controls?.can_manage_quotations ?? false,
+              can_manage_cashbook: userToEdit.permissions?.admin_controls?.can_manage_cashbook ?? false,
+              can_manage_masters: userToEdit.permissions?.admin_controls?.can_manage_masters ?? false,
+            },
           },
         });
       } else {
@@ -171,6 +219,8 @@ export const UserFormModal = ({
           password: '',
           phone: '',
           role: 'EMPLOYEE',
+          default_office: '',
+          default_office_name: '',
           isActive: true,
           permissions: {
             modules: {
@@ -192,6 +242,12 @@ export const UserFormModal = ({
               freight: false,
               billing: false,
               vouchers: false,
+            },
+            admin_controls: {
+              can_edit_vehicle_ownership: false,
+              can_manage_quotations: false,
+              can_manage_cashbook: false,
+              can_manage_masters: false,
             },
           },
         });
@@ -244,6 +300,19 @@ export const UserFormModal = ({
     }));
   };
 
+  const handleToggleAdminControl = (key) => {
+    setFormData(prev => ({
+      ...prev,
+      permissions: {
+        ...prev.permissions,
+        admin_controls: {
+          ...prev.permissions.admin_controls,
+          [key]: !prev.permissions.admin_controls?.[key]
+        }
+      }
+    }));
+  };
+
   // Quick Preset: Dispatch Only (Hide sensitive financial rates)
   const applyDispatchPreset = () => {
     setFormData(prev => ({
@@ -269,6 +338,12 @@ export const UserFormModal = ({
           freight: false, // 🔒 HIDDEN
           billing: false, // 🔒 HIDDEN
           vouchers: false, // 🔒 HIDDEN
+        },
+        admin_controls: {
+          can_edit_vehicle_ownership: false,
+          can_manage_quotations: false,
+          can_manage_cashbook: false,
+          can_manage_masters: false,
         }
       }
     }));
@@ -327,6 +402,8 @@ export const UserFormModal = ({
         email: formData.email.trim().toLowerCase(),
         phone: formData.phone.trim(),
         role: formData.role,
+        default_office: formData.default_office || null,
+        default_office_name: formData.default_office_name || '',
         isActive: formData.isActive,
         permissions: formData.permissions,
         password: formData.password.trim(),
@@ -477,6 +554,34 @@ export const UserFormModal = ({
                     value={formData.phone}
                     onChange={e => setFormData({ ...formData, phone: e.target.value })}
                   />
+                </div>
+              </div>
+
+              <div className="pro-input-group" style={{ gridColumn: 'span 2' }}>
+                <label className="pro-input-label">
+                  <span>Default Dispatch / Petty Cash Office (Sanand vs Khodiyar)</span>
+                </label>
+                <div className="pro-input-wrap">
+                  <select
+                    className="pro-input font-bold"
+                    style={{ paddingLeft: '12px' }}
+                    value={formData.default_office || ''}
+                    onChange={e => {
+                      const chosen = offices.find(o => o._id === e.target.value);
+                      setFormData({
+                        ...formData,
+                        default_office: e.target.value,
+                        default_office_name: chosen?.name || '',
+                      });
+                    }}
+                  >
+                    <option value="">-- Select Default Office (Auto-tags Cash LRs) --</option>
+                    {offices.map(o => (
+                      <option key={o._id} value={o._id}>
+                        {o.name}{o.code ? ` (${o.code})` : ''}{o.city ? ` — ${o.city}` : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -699,6 +804,42 @@ export const UserFormModal = ({
                       <div className={`pro-switch-toggle ${checked ? 'is-on' : 'is-off'}`}>
                         <span className="pro-switch-knob" />
                       </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section 4: Protected Admin Controls */}
+          <div className="form-card-section privacy-section" style={{ marginTop: '12px' }}>
+            <div className="section-label-bar">
+              <span className="section-step-pill sec-pill-navy">04</span>
+              <div className="section-label-text-wrap">
+                <span className="section-step-title">Protected Admin Controls (Master Locks)</span>
+                <span className="section-step-sub">Keep off for regular LR operators so Fleet Ownership, Rate Cards &amp; Cash Top-ups stay protected</span>
+              </div>
+            </div>
+            <div className="modules-pro-grid">
+              {ADMIN_CONTROLS_CONFIG.map(ctrl => {
+                const checked = Boolean(formData.permissions?.admin_controls?.[ctrl.key]);
+                return (
+                  <div
+                    key={ctrl.key}
+                    className={`module-card-pro ${checked ? 'is-active' : ''}`}
+                    onClick={() => handleToggleAdminControl(ctrl.key)}
+                  >
+                    <div className="module-card-left">
+                      <div className="module-icon-tile" style={{ background: checked ? '#FEF3C7' : '#F1F5F9', color: checked ? '#B45309' : '#64748B' }}>
+                        <Shield size={16} />
+                      </div>
+                      <div className="module-card-info">
+                        <span className="module-card-name">{ctrl.title}</span>
+                        <span className="module-card-sub">{ctrl.sub}</span>
+                      </div>
+                    </div>
+                    <div className={`module-check-pill ${checked ? 'checked' : ''}`}>
+                      {checked ? <Check size={12} strokeWidth={3.5} /> : <span className="module-empty-circle" />}
                     </div>
                   </div>
                 );

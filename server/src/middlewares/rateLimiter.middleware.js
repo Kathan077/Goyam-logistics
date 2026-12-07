@@ -8,6 +8,7 @@ export const createRateLimiter = ({
   windowMs = 15 * 60 * 1000, // 15 minutes window
   maxRequests = 100,
   message = 'Too many requests from this IP. Please try again later.',
+  skipInDev = false,
 } = {}) => {
   // Map storing IP -> { count: number, resetTime: number }
   const clients = new Map();
@@ -23,6 +24,9 @@ export const createRateLimiter = ({
   }, 5 * 60 * 1000).unref(); // unref ensures timer does not block Node process exit
 
   return (req, res, next) => {
+    if (skipInDev && process.env.NODE_ENV !== 'production') {
+      return next();
+    }
     const ip = req.ip || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown-client';
     const now = Date.now();
 
@@ -70,11 +74,12 @@ export const authLimiter = createRateLimiter({
 });
 
 /**
- * General API traffic limiter (500 requests / 15 mins)
+ * General API traffic limiter (3000 requests / 15 mins for active multi-tab ERP dispatch)
  */
 export const apiLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  maxRequests: 500,
+  maxRequests: 10000,
+  skipInDev: true,
   message: 'API rate limit exceeded. Please throttle your requests.',
 });
 

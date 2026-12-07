@@ -56,19 +56,21 @@ export const BookingInspectModal = ({
       })
     : 'TBD';
 
+  const entryDate = (booking.entry_date || booking.createdAt || booking.booking_date)
+    ? new Date(booking.entry_date || booking.createdAt || booking.booking_date).toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric'
+      })
+    : '—';
+
   const bookingDate = booking.booking_date
     ? new Date(booking.booking_date).toLocaleDateString('en-IN', {
         day: '2-digit',
         month: 'short',
         year: 'numeric'
       })
-    : (booking.createdAt
-        ? new Date(booking.createdAt).toLocaleDateString('en-IN', {
-            day: '2-digit',
-            month: 'short',
-            year: 'numeric'
-          })
-        : '—');
+    : entryDate;
 
   const loadingDate = booking.loading_date
     ? new Date(booking.loading_date).toLocaleDateString('en-IN', {
@@ -161,6 +163,7 @@ export const BookingInspectModal = ({
                 Operating Carrier: <strong>{activeCompany?.name || 'All Operating Carriers'}</strong>
                 {booking.financial_year ? ` • FY ${booking.financial_year}` : ''}
                 {booking.entry_no ? ` • Entry: ${booking.entry_no}` : ''}
+                {booking.job_no ? ` • Job: ${booking.job_no}` : ''}
                 {booking.book_type ? ` • Type: ${booking.book_type}` : ''}
                 {booking.operation_type ? ` • ${booking.operation_type} (${booking.operation_type === 'Import' ? 'BE' : 'SB'})` : ''}
                 {booking.lr_no ? ` • LR: ${booking.lr_no}` : ''}
@@ -349,9 +352,27 @@ export const BookingInspectModal = ({
                         <td className="font-mono font-bold">₹{(lr.truck_freight || lr.freight_amount || 0).toLocaleString('en-IN')}</td>
                         <td className="font-mono">Adv: ₹{(lr.driver_advance || 0).toLocaleString('en-IN')} • HSD: ₹{(lr.diesel_amount || 0).toLocaleString('en-IN')}</td>
                         <td>
-                          <span className={`lr-status-pill status-${(lr.status || 'Created').toLowerCase()}`}>
-                            {lr.status || 'Created'}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span className={`lr-status-pill status-${(lr.status || 'Created').toLowerCase()}`}>
+                              {lr.status || 'Created'}
+                            </span>
+                            {lr.kyc_incomplete && (
+                              <span
+                                style={{
+                                  background: '#FEE2E2',
+                                  border: '1px solid #FCA5A5',
+                                  color: '#B91C1C',
+                                  fontSize: '0.64rem',
+                                  fontWeight: 850,
+                                  padding: '1px 6px',
+                                  borderRadius: '6px',
+                                }}
+                                title={(lr.kyc_missing_items || []).join(', ')}
+                              >
+                                ⚠ KYC Pending
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -380,10 +401,20 @@ export const BookingInspectModal = ({
                 <div className="dossier-field">
                   <span className="field-lbl">Consignor (Dispatch)</span>
                   <span className="field-val">{booking.consignor || '—'}</span>
+                  {(booking.consignor_address || booking.consignor_gstin) && (
+                    <span className="field-sub">
+                      {[booking.consignor_address, booking.consignor_gstin ? `GST: ${booking.consignor_gstin}` : ''].filter(Boolean).join(' • ')}
+                    </span>
+                  )}
                 </div>
                 <div className="dossier-field">
                   <span className="field-lbl">Consignee (Delivery)</span>
                   <span className="field-val">{booking.consignee || '—'}</span>
+                  {(booking.consignee_address || booking.consignee_gstin) && (
+                    <span className="field-sub">
+                      {[booking.consignee_address, booking.consignee_gstin ? `GST: ${booking.consignee_gstin}` : ''].filter(Boolean).join(' • ')}
+                    </span>
+                  )}
                 </div>
                 <div className="dossier-field">
                   <span className="field-lbl">Billing Party</span>
@@ -396,7 +427,11 @@ export const BookingInspectModal = ({
                   <span className="field-val font-mono">{booking.company_account || 'Main Operating A/c'}</span>
                 </div>
                 <div className="dossier-field">
-                  <span className="field-lbl">Booking Date</span>
+                  <span className="field-lbl">Entry Date</span>
+                  <span className="field-val font-mono">{entryDate}</span>
+                </div>
+                <div className="dossier-field">
+                  <span className="field-lbl">Liner Booking Date</span>
                   <span className="field-val font-mono">{bookingDate}</span>
                 </div>
                 <div className="dossier-field">
@@ -672,6 +707,12 @@ export const BookingInspectModal = ({
                   <span className="field-val font-mono font-bold">{booking.shipping_line_seal_no || booking.seal_no || '—'}</span>
                 </div>
                 <div className="dossier-field">
+                  <span className="field-lbl">E-Seal / Customs Seal Number</span>
+                  <span className="field-val font-mono font-bold" style={{ color: booking.e_seal_no ? '#15803D' : undefined }}>
+                    {booking.e_seal_no || '—'}
+                  </span>
+                </div>
+                <div className="dossier-field">
                   <span className="field-lbl">Container Size & Type</span>
                   <span className="field-val">
                     {booking.container_size || booking.truck_size || '20 ft'} ({booking.container_type || 'Dry'})
@@ -709,36 +750,54 @@ export const BookingInspectModal = ({
                 </div>
               </div>
 
-              {/* Multi-Container Table if lines exist */}
+              {/* Multi-Container Table (1 Row = 1 Physical Container) */}
               {containerLines.length > 0 && (
                 <div className="dossier-container-table-wrap">
-                  <div className="sub-table-header">Container Line Specifications:</div>
+                  <div className="sub-table-header">Container &amp; Cargo Breakdown ({containerLines.length} Rows):</div>
                   <table className="dossier-mini-table">
                     <thead>
                       <tr>
                         <th>#</th>
-                        <th>Container Size</th>
-                        <th>Type</th>
-                        <th>Quantity</th>
-                        <th>Assigned</th>
-                        <th>Status</th>
+                        <th>Container No</th>
+                        <th>Vehicle No</th>
+                        <th>Size / Type</th>
+                        <th>Max Gross</th>
+                        <th>Cargo Wt</th>
+                        <th>Validity Date</th>
+                        <th>Status / LR</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {containerLines.map((line, idx) => (
-                        <tr key={idx}>
-                          <td className="font-mono">{idx + 1}</td>
-                          <td><strong>{line.container_size || '20 ft'}</strong></td>
-                          <td>{line.container_type || 'Dry'}</td>
-                          <td className="font-mono font-bold">{line.quantity || 1}</td>
-                          <td className="font-mono">{line.assigned || (booking.container_no ? 1 : 0)}</td>
-                          <td>
-                            <span className="badge-assigned-ok">
-                              {line.assigned >= line.quantity ? 'Fulfilled' : 'Active'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {containerLines.map((line, idx) => {
+                        const isAlloc = line.allocation_status === 'Allocated' || Boolean(line.allocated_lr) || (line.assigned >= (line.quantity || 1));
+                        const vDate = line.container_validity_date ? new Date(line.container_validity_date).toLocaleDateString('en-IN') : '—';
+                        return (
+                          <tr key={line._id || idx}>
+                            <td className="font-mono">{idx + 1}</td>
+                            <td className="font-mono font-bold">
+                              {line.container_size === 'Loose'
+                                ? `LOOSE (${line.loose_length || 0}×${line.loose_width || 0}×${line.loose_height || 0} ${line.loose_dim_unit || 'ft'})`
+                                : (line.container_no || (containerLines.length === 1 ? booking.container_no : '') || 'Pending')}
+                            </td>
+                            <td className="font-mono font-bold">{line.vehicle_number || '—'}</td>
+                            <td><strong>{line.container_size || '20 ft'}</strong> ({line.container_type || 'Dry'})</td>
+                            <td className="font-mono">{line.max_gross_weight ? `${line.max_gross_weight} MT` : '—'}</td>
+                            <td className="font-mono font-bold">{line.cargo_weight ? `${line.cargo_weight} ${line.cargo_weight_unit || 'MT'}` : '—'}</td>
+                            <td className="font-mono">{vDate}</td>
+                            <td>
+                              <span
+                                className="badge-assigned-ok"
+                                style={{
+                                  background: isAlloc ? '#DCFCE7' : '#FEF3C7',
+                                  color: isAlloc ? '#15803D' : '#B45309',
+                                }}
+                              >
+                                {isAlloc ? (line.allocated_lr_no ? `✓ LR #${line.allocated_lr_no}` : '✓ Allocated') : '⏳ Pending'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -918,6 +977,44 @@ export const BookingInspectModal = ({
             <div className="dossier-card dossier-remarks-card">
               <span className="remarks-lbl">Operational Remarks / Instructions:</span>
               <p className="remarks-val">{booking.remarks}</p>
+            </div>
+          )}
+
+          {/* Amendment Audit History */}
+          {Array.isArray(booking.amendment_history) && booking.amendment_history.length > 0 && (
+            <div className="dossier-card" style={{ marginTop: '10px' }}>
+              <div className="dossier-card-header">
+                <div className="card-header-left">
+                  <Clock size={15} className="section-icon icon-slate" />
+                  <span className="section-title">Amendment History ({booking.amendment_history.length})</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '4px 0' }}>
+                {[...booking.amendment_history].reverse().map((am, aIdx) => (
+                  <div
+                    key={aIdx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '6px 10px',
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '7px',
+                      fontSize: '0.74rem',
+                    }}
+                  >
+                    <div>
+                      <strong style={{ color: '#0F172A' }}>{am.edited_by_name || 'User'}</strong>{' '}
+                      <span style={{ color: '#475569' }}>— {am.summary}</span>
+                    </div>
+                    <span className="font-mono" style={{ color: '#64748B', fontSize: '0.68rem', whiteSpace: 'nowrap' }}>
+                      {am.edited_at ? new Date(am.edited_at).toLocaleString('en-IN') : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { ALL_ROLES, USER_ROLES } from '../constants/roles.js';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 
 /**
  * User Schema with RBAC, secure bcrypt hashing, and sanitization
@@ -52,6 +53,18 @@ const userSchema = new mongoose.Schema(
       default: true,
       index: true,
     },
+    default_office: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'OfficeMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    default_office_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     permissions: {
       modules: {
         dashboard: { type: Boolean, default: true },
@@ -72,6 +85,12 @@ const userSchema = new mongoose.Schema(
         freight: { type: Boolean, default: false },
         billing: { type: Boolean, default: false },
         vouchers: { type: Boolean, default: false },
+      },
+      admin_controls: {
+        can_edit_vehicle_ownership: { type: Boolean, default: false },
+        can_manage_quotations: { type: Boolean, default: false },
+        can_manage_cashbook: { type: Boolean, default: false },
+        can_manage_masters: { type: Boolean, default: false },
       },
     },
     lastLogin: {

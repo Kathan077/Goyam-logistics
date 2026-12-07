@@ -60,6 +60,9 @@ export const CustomersPage = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [selectedGst, setSelectedGst] = useState('ALL');
+  const [selectedPartyCategory, setSelectedPartyCategory] = useState('ALL');
+  const [selectedCustomerCategory, setSelectedCustomerCategory] = useState('ALL');
+  const [selectedRole, setSelectedRole] = useState('ALL');
   const [viewMode, setViewMode] = useState('table'); // 'table' | 'grid'
 
   // UI States
@@ -109,6 +112,9 @@ export const CustomersPage = () => {
         search: debouncedSearch.trim() || undefined,
         isActive: selectedStatus === 'ALL' ? undefined : selectedStatus === 'ACTIVE',
         hasGst: selectedGst === 'ALL' ? undefined : selectedGst === 'YES',
+        party_category: selectedPartyCategory === 'ALL' ? undefined : selectedPartyCategory,
+        customer_category: selectedCustomerCategory === 'ALL' ? undefined : selectedCustomerCategory,
+        role: selectedRole === 'ALL' ? undefined : selectedRole,
       };
 
       const res = await customerService.getCustomers(params);
@@ -124,7 +130,7 @@ export const CustomersPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, debouncedSearch, selectedStatus, selectedGst, activeCompany?._id]);
+  }, [page, limit, debouncedSearch, selectedStatus, selectedGst, selectedPartyCategory, selectedCustomerCategory, selectedRole, activeCompany?._id]);
 
   useEffect(() => {
     loadCustomers();
@@ -420,6 +426,62 @@ export const CustomersPage = () => {
                 <option value="NO">Unregistered / Exempt</option>
               </select>
             </div>
+
+            {/* Party Role / Vehicle Owner Filter */}
+            <div className="filter-dropdown-wrap">
+              <select
+                className="filter-select-box"
+                value={selectedPartyCategory}
+                onChange={(e) => {
+                  setSelectedPartyCategory(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="ALL">All Party Roles</option>
+                <option value="CUSTOMER">Customers / Billing</option>
+                <option value="VEHICLE_OWNER">Vehicle Owners / Transporters</option>
+                <option value="BOTH">Both (Customer &amp; Owner)</option>
+              </select>
+            </div>
+
+            {/* Exim Trade Category Filter */}
+            <div className="filter-dropdown-wrap">
+              <select
+                className="filter-select-box"
+                value={selectedCustomerCategory}
+                onChange={(e) => {
+                  setSelectedCustomerCategory(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="ALL">All Exim Categories</option>
+                <option value="EXPORTER">Exporter</option>
+                <option value="IMPORTER">Importer</option>
+                <option value="BOTH">Importer &amp; Exporter</option>
+                <option value="CHA_FORWARDER">CHA / Forwarder</option>
+                <option value="DOMESTIC">Domestic</option>
+              </select>
+            </div>
+
+            {/* Unified 4-Role Filter */}
+            <div className="filter-dropdown-wrap">
+              <select
+                className="filter-select-box"
+                value={selectedRole}
+                onChange={(e) => {
+                  setSelectedRole(e.target.value);
+                  setPage(1);
+                }}
+                title="Filter by Unified Party Role"
+              >
+                <option value="ALL">All Roles (4-in-1)</option>
+                <option value="customer">Customer</option>
+                <option value="consignor">Consignor</option>
+                <option value="consignee">Consignee</option>
+                <option value="billing">Billing Party</option>
+                <option value="cha">CHA / Forwarder</option>
+              </select>
+            </div>
           </div>
 
           <div className="toolbar-right-group">
@@ -521,10 +583,92 @@ export const CustomersPage = () => {
                               <div className="customer-info-meta">
                                 <span className="customer-name-text font-bold" title={c.name}>
                                   {c.name}
+                                  {c.common_name && c.common_name !== c.name && (
+                                    <span style={{ fontSize: '0.73rem', fontWeight: 600, color: '#64748B', marginLeft: '6px' }}>
+                                      ({c.common_name})
+                                    </span>
+                                  )}
                                 </span>
                                 <div className="customer-sub-meta">
                                   {c.code && (
                                     <span className="customer-code-pill font-mono">{c.code}</span>
+                                  )}
+                                  {c.customer_category && (
+                                    <span
+                                      className="customer-code-pill font-mono"
+                                      style={{
+                                        background: c.customer_category === 'CHA_FORWARDER' ? '#EEF2FF' : '#F8FAFC',
+                                        color: c.customer_category === 'CHA_FORWARDER' ? '#4338CA' : '#334155',
+                                        borderColor: '#CBD5E1',
+                                      }}
+                                    >
+                                      {c.customer_category === 'BOTH'
+                                        ? 'EXP / IMP'
+                                        : c.customer_category === 'CHA_FORWARDER'
+                                        ? 'CHA / Fwd'
+                                        : c.customer_category}
+                                    </span>
+                                  )}
+                                  {(c.area_name || c.area_code) && (
+                                    <span className="customer-code-pill font-mono" style={{ background: '#F8FAFC', color: '#475569' }}>
+                                      {c.area_code || c.area_name}
+                                    </span>
+                                  )}
+                                  {(['VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'].includes(c.party_category) ||
+                                    (Array.isArray(c.owned_vehicles) && c.owned_vehicles.length > 0)) && (
+                                    <span
+                                      className="customer-code-pill font-mono"
+                                      style={{ background: '#EFF6FF', color: '#1D4ED8', borderColor: '#BFDBFE' }}
+                                      title={
+                                        Array.isArray(c.owned_vehicles) && c.owned_vehicles.length > 0
+                                          ? `Owned Vehicles: ${c.owned_vehicles.map((ov) => ov.vehicle_number).join(', ')}`
+                                          : 'Vehicle Owner / Transporter'
+                                      }
+                                    >
+                                      Owner
+                                      {Array.isArray(c.owned_vehicles) && c.owned_vehicles.length > 0
+                                        ? ` (${c.owned_vehicles.length})`
+                                        : ''}
+                                    </span>
+                                  )}
+                                  {Array.isArray(c.factory_addresses) && c.factory_addresses.length > 0 && (
+                                    <span
+                                      className="customer-code-pill font-mono"
+                                      style={{ background: '#F0FDF4', color: '#15803D', borderColor: '#BBF7D0' }}
+                                      title={c.factory_addresses.map((fa) => `${fa.unit_number || 'Unit'} (${fa.unit_name || 'Plant'}${fa.area_code ? ` • ${fa.area_code}` : ''}): ${fa.address || fa.city}`).join(' | ')}
+                                    >
+                                      Units ({c.factory_addresses.length})
+                                    </span>
+                                  )}
+                                  {c.party_roles && (
+                                    <span style={{ display: 'inline-flex', gap: '3px', flexWrap: 'wrap' }}>
+                                      {c.party_roles.is_customer && (
+                                        <span className="customer-code-pill font-mono" style={{ background: '#EFF6FF', color: '#1D4ED8', borderColor: '#BFDBFE' }}>CUST</span>
+                                      )}
+                                      {c.party_roles.is_consignor && (
+                                        <span className="customer-code-pill font-mono" style={{ background: '#FFF7ED', color: '#C2410C', borderColor: '#FDBA74' }}>CNOR</span>
+                                      )}
+                                      {c.party_roles.is_consignee && (
+                                        <span className="customer-code-pill font-mono" style={{ background: '#ECFDF5', color: '#047857', borderColor: '#A7F3D0' }}>CNEE</span>
+                                      )}
+                                      {c.party_roles.is_billing_party && (
+                                        <span className="customer-code-pill font-mono" style={{ background: '#F5F3FF', color: '#7C3AED', borderColor: '#DDD6FE' }}>BILL</span>
+                                      )}
+                                    </span>
+                                  )}
+                                  {Array.isArray(c.party_link_rules) && c.party_link_rules.length > 0 && (
+                                    <span className="customer-code-pill font-mono" style={{ background: '#E0F2FE', color: '#0369A1', borderColor: '#7DD3FC' }}>
+                                      Links ({c.party_link_rules.length})
+                                    </span>
+                                  )}
+                                  {c.billing_mode && c.billing_mode !== 'DIRECT' && c.billing_party_name && (
+                                    <span
+                                      className="customer-code-pill font-mono"
+                                      style={{ background: '#EFF6FF', color: '#1D4ED8', borderColor: '#BFDBFE' }}
+                                      title={`Bills To: ${c.billing_party_name}${c.billing_party_gstin ? ` (${c.billing_party_gstin})` : ''}`}
+                                    >
+                                      Bill: {c.billing_party_name}
+                                    </span>
                                   )}
                                   <span className="customer-city-sub text-muted">
                                     <MapPin size={11} />

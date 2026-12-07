@@ -11,9 +11,12 @@ import BookingCreatePage from './pages/bookings/BookingCreatePage';
 import LRListPage from './pages/lrs/LRListPage';
 import LRCreatePage from './pages/lrs/LRCreatePage';
 import CustomersPage from './pages/masters/CustomersPage';
+import ConsignorsPage from './pages/masters/ConsignorsPage';
 import DriversPage from './pages/masters/DriversPage';
 import VehiclesPage from './pages/masters/VehiclesPage';
 import LocationsPage from './pages/masters/LocationsPage';
+import FuelPumpsPage from './pages/masters/FuelPumpsPage';
+import ExpenseHeadsPage from './pages/masters/ExpenseHeadsPage';
 import ReportsOverviewPage from './pages/reports/ReportsOverviewPage';
 import SystemSettingsPage from './pages/settings/SystemSettingsPage';
 import UsersPage from './pages/users/UsersPage';
@@ -163,6 +166,14 @@ export const App = () => {
             }
           />
           <Route
+            path="/masters/consignors"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <ConsignorsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/vehicles"
             element={
               <ProtectedRoute requireCompany={true}>
@@ -215,6 +226,22 @@ export const App = () => {
             element={
               <ProtectedRoute requireCompany={true}>
                 <LocationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/masters/fuel-pumps"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <FuelPumpsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/masters/charges"
+            element={
+              <ProtectedRoute requireCompany={true}>
+                <ExpenseHeadsPage />
               </ProtectedRoute>
             }
           />

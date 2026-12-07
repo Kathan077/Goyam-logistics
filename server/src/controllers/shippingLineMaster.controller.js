@@ -2,17 +2,27 @@ import { ShippingLineMaster } from '../models/ShippingLineMaster.model.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
+import { safeRegex } from '../utils/regexHelper.js';
 
 export const createShippingLine = async (req, res, next) => {
   try {
-    const existing = await ShippingLineMaster.findOne({
-      $or: [{ code: req.body.code }, { name: req.body.name }],
-    });
+    const cleanName = String(req.body.name || '').trim();
+    const cleanCode = String(req.body.code || '').trim().toUpperCase();
+    const escapedName = cleanName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const dupQuery = [{ name: new RegExp(`^${escapedName}$`, 'i') }];
+    if (cleanCode) {
+      dupQuery.push({ code: cleanCode });
+    }
+    const existing = await ShippingLineMaster.findOne({ $or: dupQuery });
     if (existing) {
       throw ApiError.conflict('Shipping Line with this code or name already exists.', ERROR_CODES.DUPLICATE_MASTER_ENTRY);
     }
 
-    const shippingLine = await ShippingLineMaster.create(req.body);
+    const shippingLine = await ShippingLineMaster.create({
+      ...req.body,
+      name: cleanName,
+      code: cleanCode,
+    });
     return ApiResponse.created(res, shippingLine, 'Shipping Line created successfully');
   } catch (error) {
     next(error);
@@ -22,7 +32,7 @@ export const createShippingLine = async (req, res, next) => {
 export const getShippingLines = async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 50));
+    const limit = Math.max(1, Math.min(2000, parseInt(req.query.limit, 10) || 50));
     const skip = (page - 1) * limit;
 
     const query = {};
@@ -31,7 +41,7 @@ export const getShippingLines = async (req, res, next) => {
     }
 
     if (req.query.search && req.query.search.trim()) {
-      const searchRegex = new RegExp(req.query.search.trim(), 'i');
+      const searchRegex = safeRegex(req.query.search);
       query.$or = [{ name: searchRegex }, { code: searchRegex }];
     }
 

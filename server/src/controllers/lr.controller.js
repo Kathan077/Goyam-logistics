@@ -1,6 +1,6 @@
 import lrService from '../services/lr.service.js';
 import { Booking } from '../models/Booking.model.js';
-import { peekNextSequence } from '../services/numberSequence.service.js';
+import { peekNextSequence, peekNextLREntryNumber } from '../services/numberSequence.service.js';
 import { generateLRPdf } from '../services/pdfGenerator.service.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
@@ -204,11 +204,15 @@ export const getNextLRNumberPreview = async (req, res, next) => {
       if (bookingDoc?.company) companyId = bookingDoc.company;
     }
 
-    const next_lr_no = await peekNextSequence('LR', 'LR', companyId);
+    const finYear = req.query.financial_year || '';
+    const [next_lr_no, next_lr_entry_no] = await Promise.all([
+      peekNextSequence('LR', 'LR', companyId),
+      peekNextLREntryNumber(companyId, finYear),
+    ]);
 
     return ApiResponse.success(
       res,
-      { next_lr_no, mode: 'AUTO' },
+      { next_lr_no, next_lr_entry_no, mode: 'AUTO' },
       'Next LR number preview fetched'
     );
   } catch (error) {

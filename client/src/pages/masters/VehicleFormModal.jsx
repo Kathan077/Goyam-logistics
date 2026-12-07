@@ -12,18 +12,28 @@ import {
 } from 'lucide-react';
 import vehicleService from '../../services/vehicle.service';
 import driverService from '../../services/driver.service';
+import customerService from '../../services/customer.service';
+import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
-import YearWiseDocumentsPanel, { formatDocDateInput } from '../../components/common/YearWiseDocumentsPanel';
+import YearWiseDocumentsPanel, { formatDocDateInput, buildDocRow } from '../../components/common/YearWiseDocumentsPanel';
+import InlineDocUploadChip from '../../components/common/InlineDocUploadChip';
+import { getCurrentFinancialYear } from '../../utils/financialYear';
+import './vehicles.css';
 
 const LazyDriverFormModal = lazy(() => import('./DriverFormModal'));
+const LazyCustomerFormModal = lazy(() => import('./CustomerFormModal'));
+
+const VEHICLE_COMMON_PRESETS = [
+  { doc_type: 'RC_BOOK', doc_label: 'RC Book (Registration Certificate)', is_lifetime: true, mandatory: true },
+  { doc_type: 'ROAD_TAX_LIFETIME', doc_label: 'One-Time / Lifetime Road Tax Receipt', is_lifetime: true },
+];
 
 const VEHICLE_DOC_OPTIONS = [
   { value: 'INSURANCE', label: 'Motor Insurance Policy' },
   { value: 'FITNESS', label: 'RTO Fitness Certificate' },
   { value: 'PERMIT', label: 'National / State Permit' },
   { value: 'PUC', label: 'PUC Emission Certificate' },
-  { value: 'RC_BOOK', label: 'RC Book / Registration' },
-  { value: 'ROAD_TAX', label: 'Road Tax / Green Tax' },
+  { value: 'ROAD_TAX', label: 'Annual / State Road Tax' },
   { value: 'OTHER', label: 'Other Compliance Doc' },
 ];
 
@@ -36,36 +46,62 @@ export const VehicleFormModal = ({
   vehicleToEdit = null,
   isNested = false,
   allowQuickDriver = true,
+  allowQuickOwner = true,
   defaultDriverId = '',
+  defaultVehicleNumber = '',
+  defaultOwnerCustomer = null,
 }) => {
+  const { user } = useAuth();
+  const canEditOwnership =
+    user?.role === 'ADMIN' ||
+    user?.role === 'ACCOUNTS' ||
+    user?.permissions?.admin_controls?.can_edit_vehicle_ownership === true;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [companies, setCompanies] = useState([]);
   const [drivers, setDrivers] = useState([]);
+  const [customers, setCustomers] = useState([]);
   const [ownershipOption, setOwnershipOption] = useState('Own');
   const [customOwnershipType, setCustomOwnershipType] = useState('');
   const [pendingFiles, setPendingFiles] = useState({});
   const [uploadingDocId, setUploadingDocId] = useState('');
   const [showQuickDriverModal, setShowQuickDriverModal] = useState(false);
+  const [showQuickOwnerModal, setShowQuickOwnerModal] = useState(false);
+  const [autoAddOwnerToCustomer, setAutoAddOwnerToCustomer] = useState(true);
 
   const initialFormState = {
     vehicle_number: '',
     truck_size: '40 ft',
     type: 'Own',
+    ownership_mode: 'OWN',
+    contract_hire: {
+      start_date: '',
+      end_date: '',
+      rate_amount: '',
+      billing_cycle: 'Annual',
+      notes: '',
+    },
     transporter_name: '',
     owner_company: '',
     owner_company_name: '',
     owner_company_code: '',
     owner_company_type: '',
     owner_company_gstin: '',
+    owner_customer: '',
+    owner_customer_name: '',
+    owner_customer_mobile: '',
+    owner_customer_gstin: '',
+    owner_customer_pan: '',
     owner_details: '',
     assigned_driver: '',
     assigned_driver_name: '',
     assigned_driver_mobile: '',
+    driver_assigned_from: new Date().toISOString().slice(0, 10),
     insurance_expiry: '',
     fitness_expiry: '',
     permit_expiry: '',
     puc_expiry: '',
+    tax_expiry: '',
     documents: [],
     isActive: true,
   };
@@ -79,9 +115,10 @@ export const VehicleFormModal = ({
 
     const loadReferences = async () => {
       try {
-        const [compRes, drvRes] = await Promise.all([
+        const [compRes, drvRes, custRes] = await Promise.all([
           vehicleService.getCompanies().catch(() => ({ data: [] })),
           driverService.getDrivers({ limit: 500 }).catch(() => ({ data: [] })),
+          customerService.getCustomers({ limit: 500 }).catch(() => ({ data: [] })),
         ]);
         if (cancelled) return;
 
@@ -95,14 +132,20 @@ export const VehicleFormModal = ({
           : Array.isArray(drvRes?.data)
           ? drvRes.data
           : [];
+        const custList = Array.isArray(custRes?.data?.customers)
+          ? custRes.data.customers
+          : Array.isArray(custRes?.data)
+          ? custRes.data
+          : [];
 
         setCompanies(compList);
         setDrivers(drvList);
+        setCustomers(custList);
 
         // If creating fresh vehicle with no ownership chosen yet and companies loaded, preselect first operating company
-        if (!vehicleToEdit && compList.length > 0) {
+        if (!vehicleToEdit && !defaultOwnerCustomer && compList.length > 0) {
           setFormData((prev) => {
-            if (prev.owner_company || prev.type === 'Market') return prev;
+            if (prev.owner_company || prev.owner_customer || prev.type === 'Market') return prev;
             const c = compList[0];
             setOwnershipOption(`COMPANY:${c._id}`);
             return {
@@ -126,7 +169,7 @@ export const VehicleFormModal = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, vehicleToEdit]);
+  }, [isOpen, vehicleToEdit, defaultOwnerCustomer]);
 
   // Populate form state for Create / Edit
   useEffect(() => {
@@ -140,6 +183,12 @@ export const VehicleFormModal = ({
         typeof vehicleToEdit.owner_company === 'object'
           ? vehicleToEdit.owner_company?._id || ''
           : vehicleToEdit.owner_company || '';
+
+      const ownerCustObj =
+        vehicleToEdit.owner_customer && typeof vehicleToEdit.owner_customer === 'object'
+          ? vehicleToEdit.owner_customer
+          : null;
+      const ownerCustId = ownerCustObj?._id || vehicleToEdit.owner_customer || '';
 
       const assignedDrvId =
         typeof vehicleToEdit.assigned_driver === 'object'
@@ -162,7 +211,11 @@ export const VehicleFormModal = ({
         '';
 
       const rawType = vehicleToEdit.type || 'Own';
-      if (ownerCompId) {
+      const mode = vehicleToEdit.ownership_mode || (rawType === 'Market' ? 'MARKET' : 'OWN');
+      if (mode === 'CONTRACT_OWN') {
+        setOwnershipOption('CONTRACT_OWN');
+        setCustomOwnershipType('');
+      } else if (ownerCompId) {
         setOwnershipOption(`COMPANY:${ownerCompId}`);
         setCustomOwnershipType('');
       } else if (rawType === 'Market' || rawType === 'Own') {
@@ -186,6 +239,14 @@ export const VehicleFormModal = ({
         vehicle_number: vehicleToEdit.vehicle_number || '',
         truck_size: vehicleToEdit.truck_size || '40 ft',
         type: rawType,
+        ownership_mode: mode,
+        contract_hire: {
+          start_date: toDateInputValue(vehicleToEdit.contract_hire?.start_date),
+          end_date: toDateInputValue(vehicleToEdit.contract_hire?.end_date),
+          rate_amount: vehicleToEdit.contract_hire?.rate_amount ?? '',
+          billing_cycle: vehicleToEdit.contract_hire?.billing_cycle || 'Annual',
+          notes: vehicleToEdit.contract_hire?.notes || '',
+        },
         transporter_name: vehicleToEdit.transporter_name || '',
         owner_company: ownerCompId,
         owner_company_name:
@@ -196,26 +257,59 @@ export const VehicleFormModal = ({
           vehicleToEdit.owner_company?.type || vehicleToEdit.owner_company_type || '',
         owner_company_gstin:
           vehicleToEdit.owner_company?.gstin || vehicleToEdit.owner_company_gstin || '',
+        owner_customer: ownerCustId,
+        owner_customer_name:
+          ownerCustObj?.name || vehicleToEdit.owner_customer_name || '',
+        owner_customer_mobile:
+          ownerCustObj?.phone ||
+          ownerCustObj?.contact_no ||
+          vehicleToEdit.owner_customer_mobile ||
+          '',
+        owner_customer_gstin:
+          ownerCustObj?.gstin || vehicleToEdit.owner_customer_gstin || '',
+        owner_customer_pan:
+          ownerCustObj?.pan_no || vehicleToEdit.owner_customer_pan || '',
         owner_details: vehicleToEdit.owner_details || '',
         assigned_driver: assignedDrvId,
         assigned_driver_name: assignedDrvName,
         assigned_driver_mobile: assignedDrvMobile,
+        driver_assigned_from: toDateInputValue(vehicleToEdit.driver_assigned_from) || new Date().toISOString().slice(0, 10),
         insurance_expiry: toDateInputValue(vehicleToEdit.insurance_expiry),
         fitness_expiry: toDateInputValue(vehicleToEdit.fitness_expiry),
         permit_expiry: toDateInputValue(vehicleToEdit.permit_expiry),
         puc_expiry: toDateInputValue(vehicleToEdit.puc_expiry),
+        tax_expiry: toDateInputValue(vehicleToEdit.tax_expiry),
         documents: normalizedDocs,
         isActive: vehicleToEdit.isActive !== undefined ? vehicleToEdit.isActive : true,
+      });
+      setAutoAddOwnerToCustomer(true);
+    } else if (defaultOwnerCustomer?._id) {
+      setOwnershipOption('Market');
+      setCustomOwnershipType('');
+      setAutoAddOwnerToCustomer(true);
+      setFormData({
+        ...initialFormState,
+        type: 'Market',
+        vehicle_number: (defaultVehicleNumber || '').toUpperCase(),
+        assigned_driver: defaultDriverId || '',
+        owner_customer: defaultOwnerCustomer._id,
+        owner_customer_name: defaultOwnerCustomer.name || '',
+        owner_customer_mobile: defaultOwnerCustomer.phone || defaultOwnerCustomer.contact_no || '',
+        owner_customer_gstin: defaultOwnerCustomer.gstin || '',
+        owner_customer_pan: defaultOwnerCustomer.pan_no || '',
+        transporter_name: defaultOwnerCustomer.name || '',
       });
     } else {
       setOwnershipOption('Own');
       setCustomOwnershipType('');
+      setAutoAddOwnerToCustomer(true);
       setFormData({
         ...initialFormState,
+        vehicle_number: (defaultVehicleNumber || '').toUpperCase(),
         assigned_driver: defaultDriverId || '',
       });
     }
-  }, [vehicleToEdit, isOpen, defaultDriverId]);
+  }, [vehicleToEdit, isOpen, defaultDriverId, defaultVehicleNumber, defaultOwnerCustomer]);
 
   const selectedCompany = useMemo(() => {
     if (!formData.owner_company) return null;
@@ -240,6 +334,26 @@ export const VehicleFormModal = ({
     [drivers, formData.assigned_driver]
   );
 
+  const currentFY = useMemo(() => getCurrentFinancialYear(), []);
+
+  const ownerCustomerGroups = useMemo(() => {
+    const owners = [];
+    const others = [];
+    for (const c of customers) {
+      if (['VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'].includes(c.party_category)) {
+        owners.push(c);
+      } else {
+        others.push(c);
+      }
+    }
+    return { owners, others };
+  }, [customers]);
+
+  const selectedOwnerCustomer = useMemo(
+    () => customers.find((c) => c._id === formData.owner_customer) || null,
+    [customers, formData.owner_customer]
+  );
+
   if (!isOpen) return null;
 
   const handleChange = (e) => {
@@ -261,34 +375,63 @@ export const VehicleFormModal = ({
       setFormData((prev) => ({
         ...prev,
         type: 'Own',
+        ownership_mode: 'OWN',
         owner_company: compId,
         owner_company_name: comp?.name || '',
         owner_company_code: comp?.code || '',
         owner_company_type: comp?.type || '',
         owner_company_gstin: comp?.gstin || '',
+        owner_customer: '',
+        owner_customer_name: '',
+        owner_customer_mobile: '',
+        owner_customer_gstin: '',
+        owner_customer_pan: '',
         transporter_name: comp?.name || prev.transporter_name,
+      }));
+    } else if (val === 'CONTRACT_OWN') {
+      setCustomOwnershipType('');
+      setFormData((prev) => ({
+        ...prev,
+        type: 'Own',
+        ownership_mode: 'CONTRACT_OWN',
+        owner_company: '',
+        owner_company_name: '',
+        owner_company_code: '',
+        owner_company_type: '',
+        owner_company_gstin: '',
       }));
     } else if (val === 'Market') {
       setCustomOwnershipType('');
       setFormData((prev) => ({
         ...prev,
         type: 'Market',
+        ownership_mode: 'MARKET',
         owner_company: '',
         owner_company_name: '',
         owner_company_code: '',
         owner_company_type: '',
         owner_company_gstin: '',
+        transporter_name:
+          prev.transporter_name && prev.transporter_name === prev.owner_company_name
+            ? ''
+            : prev.transporter_name,
       }));
     } else if (val === 'Own') {
       setCustomOwnershipType('');
       setFormData((prev) => ({
         ...prev,
         type: 'Own',
+        ownership_mode: 'OWN',
         owner_company: '',
         owner_company_name: '',
         owner_company_code: '',
         owner_company_type: '',
         owner_company_gstin: '',
+        owner_customer: '',
+        owner_customer_name: '',
+        owner_customer_mobile: '',
+        owner_customer_gstin: '',
+        owner_customer_pan: '',
       }));
     } else if (val === '__OTHER__') {
       setFormData((prev) => ({
@@ -306,11 +449,23 @@ export const VehicleFormModal = ({
   const handleDriverSelectChange = (e) => {
     const drvId = e.target.value;
     const drv = drivers.find((d) => d._id === drvId);
+    const initialDrvId =
+      typeof vehicleToEdit?.assigned_driver === 'object'
+        ? vehicleToEdit?.assigned_driver?._id || ''
+        : vehicleToEdit?.assigned_driver || '';
+    const isSameInitial = drvId && drvId === initialDrvId;
+    const todayStr = new Date().toISOString().slice(0, 10);
+
     setFormData((prev) => ({
       ...prev,
       assigned_driver: drvId,
       assigned_driver_name: drv?.name || '',
       assigned_driver_mobile: drv?.mobile || '',
+      driver_assigned_from: isSameInitial
+        ? toDateInputValue(vehicleToEdit?.driver_assigned_from) || todayStr
+        : drvId
+        ? todayStr
+        : '',
     }));
   };
 
@@ -326,7 +481,85 @@ export const VehicleFormModal = ({
       assigned_driver: drvObj._id,
       assigned_driver_name: drvObj.name || '',
       assigned_driver_mobile: drvObj.mobile || '',
+      driver_assigned_from: new Date().toISOString().slice(0, 10),
     }));
+  };
+
+  const handleOwnerCustomerSelectChange = (e) => {
+    const custId = e.target.value;
+    if (!custId) {
+      setFormData((prev) => ({
+        ...prev,
+        owner_customer: '',
+        owner_customer_name: '',
+      }));
+      return;
+    }
+    const cust = customers.find((c) => c._id === custId);
+    if (!cust) return;
+    setFormData((prev) => ({
+      ...prev,
+      owner_customer: cust._id,
+      owner_customer_name: cust.name || '',
+      owner_customer_mobile: cust.phone || cust.contact_no || prev.owner_customer_mobile || '',
+      owner_customer_gstin: cust.gstin || prev.owner_customer_gstin || '',
+      owner_customer_pan: cust.pan_no || prev.owner_customer_pan || '',
+      transporter_name: cust.name || prev.transporter_name || '',
+    }));
+  };
+
+  const handleQuickOwnerCreated = (createdCust) => {
+    const custObj = createdCust?.data || createdCust;
+    if (!custObj?._id) return;
+    setCustomers((prev) => {
+      const exists = prev.some((c) => c._id === custObj._id);
+      return exists ? prev.map((c) => (c._id === custObj._id ? custObj : c)) : [custObj, ...prev];
+    });
+    setFormData((prev) => ({
+      ...prev,
+      type: prev.owner_company ? prev.type : 'Market',
+      owner_customer: custObj._id,
+      owner_customer_name: custObj.name || '',
+      owner_customer_mobile: custObj.phone || custObj.contact_no || '',
+      owner_customer_gstin: custObj.gstin || '',
+      owner_customer_pan: custObj.pan_no || '',
+      transporter_name: custObj.name || prev.transporter_name,
+    }));
+  };
+
+  const getVehicleInlineDoc = (docType) => {
+    const matches = (formData.documents || []).filter(
+      (d) => String(d.doc_type || '').toUpperCase() === String(docType || '').toUpperCase()
+    );
+    if (matches.length === 0) return null;
+    matches.sort((a, b) => new Date(b.expiry_date || 0) - new Date(a.expiry_date || 0));
+    return matches[0];
+  };
+
+  const handleVehicleInlineFile = async ({ docType, docLabel, expiryDate = '', file }) => {
+    if (!file) return;
+    const existing = getVehicleInlineDoc(docType);
+    const docRow = existing
+      ? {
+          ...existing,
+          doc_year: existing.doc_year || currentFY,
+          doc_scope: 'YEAR_WISE',
+          is_lifetime: false,
+          expiry_date: expiryDate || existing.expiry_date || '',
+        }
+      : {
+          ...buildDocRow(currentFY, docType, docLabel, { doc_scope: 'YEAR_WISE', is_lifetime: false }),
+          expiry_date: expiryDate || '',
+        };
+
+    setFormData((prev) => {
+      const list = prev.documents || [];
+      const idx = existing ? list.findIndex((d) => d.doc_id === existing.doc_id) : -1;
+      const nextDocs = idx >= 0 ? list.map((d, i) => (i === idx ? docRow : d)) : [...list, docRow];
+      return { ...prev, documents: nextDocs };
+    });
+
+    await handleDocFileSelect(docRow, file);
   };
 
   const handleDocumentsChange = (updatedDocs) => {
@@ -344,10 +577,12 @@ export const VehicleFormModal = ({
       const fit = pickLatestExpiry('FITNESS');
       const per = pickLatestExpiry('PERMIT');
       const puc = pickLatestExpiry('PUC');
+      const tax = pickLatestExpiry('ROAD_TAX') || pickLatestExpiry('TAX');
       if (ins) next.insurance_expiry = ins;
       if (fit) next.fitness_expiry = fit;
       if (per) next.permit_expiry = per;
       if (puc) next.puc_expiry = puc;
+      if (tax) next.tax_expiry = tax;
       return next;
     });
   };
@@ -360,10 +595,13 @@ export const VehicleFormModal = ({
         const fd = new FormData();
         fd.append('doc_id', docRow.doc_id);
         fd.append('doc_year', docRow.doc_year || '');
+        fd.append('doc_scope', docRow.doc_scope || 'YEAR_WISE');
         fd.append('doc_type', docRow.doc_type || 'OTHER');
         fd.append('doc_label', docRow.doc_label || docRow.doc_type || 'Document');
         if (docRow.issue_date) fd.append('issue_date', docRow.issue_date);
-        if (docRow.expiry_date) fd.append('expiry_date', docRow.expiry_date);
+        if (docRow.expiry_date && !docRow.is_lifetime) fd.append('expiry_date', docRow.expiry_date);
+        fd.append('is_lifetime', docRow.is_lifetime ? 'true' : 'false');
+        fd.append('is_extra', docRow.is_extra ? 'true' : 'false');
         if (docRow.remarks) fd.append('remarks', docRow.remarks);
         fd.append('document', file);
 
@@ -382,6 +620,7 @@ export const VehicleFormModal = ({
             fitness_expiry: toDateInputValue(updatedVehicle.fitness_expiry) || prev.fitness_expiry,
             permit_expiry: toDateInputValue(updatedVehicle.permit_expiry) || prev.permit_expiry,
             puc_expiry: toDateInputValue(updatedVehicle.puc_expiry) || prev.puc_expiry,
+            tax_expiry: toDateInputValue(updatedVehicle.tax_expiry) || prev.tax_expiry,
           }));
         }
       } catch (err) {
@@ -426,10 +665,28 @@ export const VehicleFormModal = ({
           ? customOwnershipType.trim() || 'Own'
           : formData.type || 'Own';
 
+      const effectiveOwnershipMode =
+        ownershipOption === 'CONTRACT_OWN'
+          ? 'CONTRACT_OWN'
+          : effectiveType === 'Market'
+          ? 'MARKET'
+          : 'OWN';
+
       const payload = {
         vehicle_number: formData.vehicle_number.toUpperCase().trim(),
         truck_size: formData.truck_size.trim(),
-        type: effectiveType,
+        type: effectiveOwnershipMode === 'MARKET' ? 'Market' : 'Own',
+        ownership_mode: effectiveOwnershipMode,
+        contract_hire:
+          effectiveOwnershipMode === 'CONTRACT_OWN'
+            ? {
+                start_date: formData.contract_hire?.start_date || null,
+                end_date: formData.contract_hire?.end_date || null,
+                rate_amount: parseFloat(formData.contract_hire?.rate_amount) || 0,
+                billing_cycle: formData.contract_hire?.billing_cycle || 'Annual',
+                notes: String(formData.contract_hire?.notes || '').trim(),
+              }
+            : undefined,
         transporter_name:
           effectiveType === 'Market' || !formData.owner_company
             ? formData.transporter_name.trim()
@@ -439,24 +696,36 @@ export const VehicleFormModal = ({
         owner_company_code: formData.owner_company_code || '',
         owner_company_type: formData.owner_company_type || '',
         owner_company_gstin: formData.owner_company_gstin || '',
+        owner_customer: formData.owner_customer || null,
+        owner_customer_name:
+          formData.owner_customer_name.trim() || formData.transporter_name.trim(),
+        owner_customer_mobile: formData.owner_customer_mobile.trim(),
+        owner_customer_gstin: formData.owner_customer_gstin.trim().toUpperCase(),
+        owner_customer_pan: formData.owner_customer_pan.trim().toUpperCase(),
+        auto_add_owner_to_customer: autoAddOwnerToCustomer,
         owner_details: formData.owner_details.trim(),
         assigned_driver: formData.assigned_driver || null,
         assigned_driver_name: formData.assigned_driver_name || '',
         assigned_driver_mobile: formData.assigned_driver_mobile || '',
+        driver_assigned_from: formData.assigned_driver ? (formData.driver_assigned_from || null) : null,
         insurance_expiry: formData.insurance_expiry || null,
         fitness_expiry: formData.fitness_expiry || null,
         permit_expiry: formData.permit_expiry || null,
         puc_expiry: formData.puc_expiry || null,
+        tax_expiry: formData.tax_expiry || null,
         documents: (formData.documents || []).map((d) => ({
           doc_id: d.doc_id,
           doc_year: d.doc_year || '',
+          doc_scope: d.doc_scope || 'YEAR_WISE',
           doc_type: d.doc_type || 'OTHER',
           doc_label: d.doc_label || d.doc_type || 'Document',
           file_url: d.file_url || '',
           file_name: d.file_name || '',
           mime_type: d.mime_type || '',
           issue_date: d.issue_date || null,
-          expiry_date: d.expiry_date || null,
+          expiry_date: d.is_lifetime ? null : d.expiry_date || null,
+          is_lifetime: Boolean(d.is_lifetime),
+          is_extra: Boolean(d.is_extra),
           remarks: d.remarks || '',
         })),
         isActive: formData.isActive,
@@ -480,10 +749,13 @@ export const VehicleFormModal = ({
           const fd = new FormData();
           fd.append('doc_id', docRow.doc_id);
           fd.append('doc_year', docRow.doc_year || '');
+          fd.append('doc_scope', docRow.doc_scope || 'YEAR_WISE');
           fd.append('doc_type', docRow.doc_type || 'OTHER');
           fd.append('doc_label', docRow.doc_label || docRow.doc_type || 'Document');
           if (docRow.issue_date) fd.append('issue_date', docRow.issue_date);
-          if (docRow.expiry_date) fd.append('expiry_date', docRow.expiry_date);
+          if (docRow.expiry_date && !docRow.is_lifetime) fd.append('expiry_date', docRow.expiry_date);
+          fd.append('is_lifetime', docRow.is_lifetime ? 'true' : 'false');
+          fd.append('is_extra', docRow.is_extra ? 'true' : 'false');
           if (docRow.remarks) fd.append('remarks', docRow.remarks);
           fd.append('document', file);
 
@@ -671,8 +943,10 @@ export const VehicleFormModal = ({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
                       gap: '10px',
-                      marginTop: '4px',
+                      marginTop: '6px',
                       fontSize: '0.74rem',
                       color: '#0F172A',
                       background: '#FFF7ED',
@@ -681,17 +955,80 @@ export const VehicleFormModal = ({
                       padding: '6px 10px',
                     }}
                   >
-                    <span style={{ fontWeight: 800, color: '#C2410C' }}>
-                      Linked Driver: {selectedDriver?.name || formData.assigned_driver_name}
-                    </span>
-                    <span className="font-mono" style={{ color: '#475569' }}>
-                      {selectedDriver?.mobile || formData.assigned_driver_mobile || '—'}
-                    </span>
-                    {selectedDriver?.licence_number && (
-                      <span className="font-mono" style={{ color: '#64748B' }}>
-                        DL: {selectedDriver.licence_number}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 800, color: '#C2410C' }}>
+                        Linked Driver: {selectedDriver?.name || formData.assigned_driver_name}
                       </span>
-                    )}
+                      <span className="font-mono" style={{ color: '#475569' }}>
+                        {selectedDriver?.mobile || formData.assigned_driver_mobile || '—'}
+                      </span>
+                      {selectedDriver?.licence_number && (
+                        <span className="font-mono" style={{ color: '#64748B' }}>
+                          DL: {selectedDriver.licence_number}
+                        </span>
+                      )}
+                    </div>
+
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.71rem', fontWeight: 750, color: '#9A3412' }}>
+                      <span>Start / Transfer Date:</span>
+                      <input
+                        type="date"
+                        className="vehicle-form-input font-mono"
+                        style={{ padding: '4px 8px', height: '28px', width: '132px', fontSize: '0.72rem' }}
+                        value={formData.driver_assigned_from || ''}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, driver_assigned_from: e.target.value }))}
+                        title="Previous driver closes on this date and new driver starts on this date"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* Inline Driver Tenure History Table inside Edit Modal */}
+                {Array.isArray(vehicleToEdit?.driver_history) && vehicleToEdit.driver_history.length > 0 && (
+                  <div
+                    style={{
+                      marginTop: '8px',
+                      background: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '10px',
+                      padding: '8px 10px',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.68rem', fontWeight: 850, textTransform: 'uppercase', color: '#475569', marginBottom: '5px' }}>
+                      Driver Tenure History ({vehicleToEdit.driver_history.length})
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '115px', overflowY: 'auto' }}>
+                      {[...vehicleToEdit.driver_history].reverse().map((h, i) => (
+                        <div
+                          key={h._id || i}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            fontSize: '0.72rem',
+                            padding: '4px 8px',
+                            background: h.is_current ? '#FFF7ED' : '#FFFFFF',
+                            border: `1px solid ${h.is_current ? '#FED7AA' : '#E2E8F0'}`,
+                            borderRadius: '6px',
+                          }}
+                        >
+                          <span style={{ fontWeight: 750, color: '#0F172A' }}>
+                            {h.driver_name || 'Pilot'}
+                            {h.is_current ? ' (Current)' : ''}
+                          </span>
+                          <span className="font-mono" style={{ color: '#64748B', fontSize: '0.69rem' }}>
+                            {h.from_date ? new Date(h.from_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                            {' → '}
+                            {h.is_current
+                              ? 'Present'
+                              : h.to_date
+                              ? new Date(h.to_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                              : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -710,14 +1047,20 @@ export const VehicleFormModal = ({
 
               <div className="vehicle-grid-2">
                 <div className="vehicle-form-group">
-                  <label className="vehicle-form-label">Owner Company / Fleet Type *</label>
+                  <label className="vehicle-form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Owner Company / Fleet Type *</span>
+                    {!canEditOwnership && vehicleToEdit && (
+                      <span style={{ fontSize: '0.65rem', color: '#B45309', fontWeight: 800 }}>🔒 Admin Locked</span>
+                    )}
+                  </label>
                   <select
                     className="vehicle-form-input"
                     value={ownershipOption}
                     onChange={handleOwnershipSelectChange}
+                    disabled={!canEditOwnership && Boolean(vehicleToEdit)}
                   >
                     {companies.length > 0 && (
-                      <optgroup label="Operating Companies (Own Fleet)">
+                      <optgroup label="Operating Companies (Own Fleet — Works Across All 3)">
                         {companies.map((c) => (
                           <option key={c._id} value={`COMPANY:${c._id}`}>
                             {c.name} ({c.code} — {c.type === 'NON_GST' ? 'NON-GST' : 'GST'})
@@ -727,7 +1070,10 @@ export const VehicleFormModal = ({
                     )}
                     <optgroup label="General / Hired Fleet">
                       <option value="Own">Own Goyam Fleet (General)</option>
-                      <option value="Market">Market / Hired Truck</option>
+                      {canEditOwnership && (
+                        <option value="CONTRACT_OWN">Contract Hired (1-Yr / Fixed Period — Treated as Own)</option>
+                      )}
+                      <option value="Market">Market / 3rd-Party Truck (Per-Trip Hire)</option>
                     </optgroup>
                     <option value="__OTHER__">Other (Type Manually)...</option>
                   </select>
@@ -775,17 +1121,211 @@ export const VehicleFormModal = ({
                 )}
               </div>
 
-              {(formData.type === 'Market' || ownershipOption === '__OTHER__') && (
-                <div className="vehicle-form-group">
-                  <label className="vehicle-form-label">Market Owner / Fleet Details</label>
-                  <input
-                    type="text"
-                    name="owner_details"
-                    value={formData.owner_details}
-                    onChange={handleChange}
-                    placeholder="Owner phone, GSTIN, pan or agreement details..."
-                    className="vehicle-form-input"
-                  />
+              {(formData.ownership_mode === 'CONTRACT_OWN' || ownershipOption === 'CONTRACT_OWN') && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    background: '#EFF6FF',
+                    border: '1px solid #BFDBFE',
+                    borderRadius: '10px',
+                    padding: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 850, color: '#1E3A8A', textTransform: 'uppercase' }}>
+                      Fixed-Period Contract Hire (Treated as Company Own Fleet on LR)
+                    </span>
+                    {formData.contract_hire?.end_date && new Date(formData.contract_hire.end_date) < new Date() && (
+                      <span style={{ fontSize: '0.68rem', fontWeight: 800, background: '#FEE2E2', color: '#B91C1C', padding: '2px 8px', borderRadius: '99px' }}>
+                        Contract Expired
+                      </span>
+                    )}
+                  </div>
+                  <div className="vehicle-grid-4">
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Contract Start Date *</label>
+                      <input
+                        type="date"
+                        className="vehicle-form-input"
+                        disabled={!canEditOwnership}
+                        value={formData.contract_hire?.start_date || ''}
+                        onChange={e => setFormData(prev => ({ ...prev, contract_hire: { ...prev.contract_hire, start_date: e.target.value } }))}
+                      />
+                    </div>
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Contract End Date *</label>
+                      <input
+                        type="date"
+                        className="vehicle-form-input"
+                        disabled={!canEditOwnership}
+                        value={formData.contract_hire?.end_date || ''}
+                        onChange={e => setFormData(prev => ({ ...prev, contract_hire: { ...prev.contract_hire, end_date: e.target.value } }))}
+                      />
+                    </div>
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Agreed Hire Rate (₹)</label>
+                      <input
+                        type="number"
+                        className="vehicle-form-input font-mono font-bold"
+                        disabled={!canEditOwnership}
+                        value={formData.contract_hire?.rate_amount ?? ''}
+                        onChange={e => setFormData(prev => ({ ...prev, contract_hire: { ...prev.contract_hire, rate_amount: e.target.value } }))}
+                        placeholder="e.g. 1200000"
+                      />
+                    </div>
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Billing Cycle</label>
+                      <select
+                        className="vehicle-form-input"
+                        disabled={!canEditOwnership}
+                        value={formData.contract_hire?.billing_cycle || 'Annual'}
+                        onChange={e => setFormData(prev => ({ ...prev, contract_hire: { ...prev.contract_hire, billing_cycle: e.target.value } }))}
+                      >
+                        <option value="Annual">Annual</option>
+                        <option value="Monthly">Monthly</option>
+                        <option value="Fixed">Fixed Contract</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {(formData.type === 'Market' || formData.ownership_mode === 'CONTRACT_OWN' || ownershipOption === '__OTHER__' || Boolean(formData.owner_customer)) && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    background: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: '10px',
+                    padding: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <span style={{ fontSize: '0.73rem', fontWeight: 850, color: '#0F172A', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                      Owner / Transporter — Customer Master Sync
+                    </span>
+                    {selectedOwnerCustomer && (
+                      <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#15803D', background: '#DCFCE7', padding: '2px 8px', borderRadius: '99px' }}>
+                        Linked to Customer Master
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                    <label className="vehicle-form-label">Select Existing Owner / Customer</label>
+                    <div className="fleet-assign-row">
+                      <select
+                        className="vehicle-form-input"
+                        value={formData.owner_customer}
+                        onChange={handleOwnerCustomerSelectChange}
+                      >
+                        <option value="">-- Type New Owner below or Select Customer --</option>
+                        {ownerCustomerGroups.owners.length > 0 && (
+                          <optgroup label="Vehicle Owners & Transporters">
+                            {ownerCustomerGroups.owners.map((c) => (
+                              <option key={c._id} value={c._id}>
+                                {c.name}
+                                {c.phone || c.contact_no ? ` (${c.phone || c.contact_no})` : ''}
+                                {c.gstin ? ` • ${c.gstin}` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {ownerCustomerGroups.others.length > 0 && (
+                          <optgroup label="All Other Customer Master Parties">
+                            {ownerCustomerGroups.others.map((c) => (
+                              <option key={c._id} value={c._id}>
+                                {c.name}
+                                {c.phone || c.contact_no ? ` (${c.phone || c.contact_no})` : ''}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+
+                      {allowQuickOwner && (
+                        <button
+                          type="button"
+                          className="btn-quick-add-link"
+                          onClick={() => setShowQuickOwnerModal(true)}
+                          title="Open Customer Master form to add & link this Owner"
+                        >
+                          <UserPlus size={14} />
+                          <span>New Owner</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="vehicle-grid-3">
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Owner Mobile</label>
+                      <input
+                        type="text"
+                        name="owner_customer_mobile"
+                        value={formData.owner_customer_mobile}
+                        onChange={handleChange}
+                        placeholder="10-digit contact"
+                        className="vehicle-form-input font-mono"
+                      />
+                    </div>
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Owner GSTIN</label>
+                      <input
+                        type="text"
+                        name="owner_customer_gstin"
+                        value={formData.owner_customer_gstin}
+                        onChange={handleChange}
+                        placeholder="15-char GSTIN"
+                        className="vehicle-form-input font-mono"
+                        style={{ textTransform: 'uppercase' }}
+                        maxLength={15}
+                      />
+                    </div>
+                    <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                      <label className="vehicle-form-label">Owner PAN</label>
+                      <input
+                        type="text"
+                        name="owner_customer_pan"
+                        value={formData.owner_customer_pan}
+                        onChange={handleChange}
+                        placeholder="10-char PAN"
+                        className="vehicle-form-input font-mono"
+                        style={{ textTransform: 'uppercase' }}
+                        maxLength={10}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
+                    <label className="vehicle-form-label">Market Owner / Fleet Details &amp; Broker Notes</label>
+                    <input
+                      type="text"
+                      name="owner_details"
+                      value={formData.owner_details}
+                      onChange={handleChange}
+                      placeholder="Agreement terms, city, or broker reference..."
+                      className="vehicle-form-input"
+                    />
+                  </div>
+
+                  {!formData.owner_customer && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', fontWeight: 700, color: '#0369A1', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={autoAddOwnerToCustomer}
+                        onChange={(e) => setAutoAddOwnerToCustomer(e.target.checked)}
+                        style={{ accentColor: '#0284C7', width: '15px', height: '15px' }}
+                      />
+                      <span>Automatically create &amp; sync this Owner into Customer Master on Save</span>
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -863,6 +1403,24 @@ export const VehicleFormModal = ({
                     onChange={handleChange}
                     className="vehicle-form-input font-mono"
                   />
+                  <InlineDocUploadChip
+                    uploadLabel="Upload Insurance PDF/Img"
+                    docRow={getVehicleInlineDoc('INSURANCE')}
+                    queuedFile={pendingFiles?.[getVehicleInlineDoc('INSURANCE')?.doc_id]}
+                    uploading={uploadingDocId === getVehicleInlineDoc('INSURANCE')?.doc_id}
+                    onSelectFile={(file) =>
+                      handleVehicleInlineFile({
+                        docType: 'INSURANCE',
+                        docLabel: 'Motor Insurance Policy',
+                        expiryDate: formData.insurance_expiry,
+                        file,
+                      })
+                    }
+                    onRemove={() => {
+                      const d = getVehicleInlineDoc('INSURANCE');
+                      if (d) handleRemoveDoc(d);
+                    }}
+                  />
                 </div>
 
                 <div className="vehicle-form-group">
@@ -875,6 +1433,24 @@ export const VehicleFormModal = ({
                     value={formData.fitness_expiry}
                     onChange={handleChange}
                     className="vehicle-form-input font-mono"
+                  />
+                  <InlineDocUploadChip
+                    uploadLabel="Upload Fitness PDF/Img"
+                    docRow={getVehicleInlineDoc('FITNESS')}
+                    queuedFile={pendingFiles?.[getVehicleInlineDoc('FITNESS')?.doc_id]}
+                    uploading={uploadingDocId === getVehicleInlineDoc('FITNESS')?.doc_id}
+                    onSelectFile={(file) =>
+                      handleVehicleInlineFile({
+                        docType: 'FITNESS',
+                        docLabel: 'RTO Fitness Certificate',
+                        expiryDate: formData.fitness_expiry,
+                        file,
+                      })
+                    }
+                    onRemove={() => {
+                      const d = getVehicleInlineDoc('FITNESS');
+                      if (d) handleRemoveDoc(d);
+                    }}
                   />
                 </div>
 
@@ -889,6 +1465,24 @@ export const VehicleFormModal = ({
                     onChange={handleChange}
                     className="vehicle-form-input font-mono"
                   />
+                  <InlineDocUploadChip
+                    uploadLabel="Upload Permit PDF/Img"
+                    docRow={getVehicleInlineDoc('PERMIT')}
+                    queuedFile={pendingFiles?.[getVehicleInlineDoc('PERMIT')?.doc_id]}
+                    uploading={uploadingDocId === getVehicleInlineDoc('PERMIT')?.doc_id}
+                    onSelectFile={(file) =>
+                      handleVehicleInlineFile({
+                        docType: 'PERMIT',
+                        docLabel: 'National / State Permit',
+                        expiryDate: formData.permit_expiry,
+                        file,
+                      })
+                    }
+                    onRemove={() => {
+                      const d = getVehicleInlineDoc('PERMIT');
+                      if (d) handleRemoveDoc(d);
+                    }}
+                  />
                 </div>
 
                 <div className="vehicle-form-group">
@@ -902,12 +1496,66 @@ export const VehicleFormModal = ({
                     onChange={handleChange}
                     className="vehicle-form-input font-mono"
                   />
+                  <InlineDocUploadChip
+                    uploadLabel="Upload PUC PDF/Img"
+                    docRow={getVehicleInlineDoc('PUC')}
+                    queuedFile={pendingFiles?.[getVehicleInlineDoc('PUC')?.doc_id]}
+                    uploading={uploadingDocId === getVehicleInlineDoc('PUC')?.doc_id}
+                    onSelectFile={(file) =>
+                      handleVehicleInlineFile({
+                        docType: 'PUC',
+                        docLabel: 'PUC Emission Certificate',
+                        expiryDate: formData.puc_expiry,
+                        file,
+                      })
+                    }
+                    onRemove={() => {
+                      const d = getVehicleInlineDoc('PUC');
+                      if (d) handleRemoveDoc(d);
+                    }}
+                  />
+                </div>
+
+                <div className="vehicle-form-group" style={{ gridColumn: '1 / -1' }}>
+                  <label className="vehicle-form-label" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <Calendar size={12} /> Annual / State Road Tax Expiry (MV Tax)
+                  </label>
+                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <input
+                      type="date"
+                      name="tax_expiry"
+                      value={formData.tax_expiry}
+                      onChange={handleChange}
+                      className="vehicle-form-input font-mono"
+                      style={{ maxWidth: '240px' }}
+                    />
+                    <InlineDocUploadChip
+                      uploadLabel="Upload Road Tax PDF/Img"
+                      docRow={getVehicleInlineDoc('ROAD_TAX')}
+                      queuedFile={pendingFiles?.[getVehicleInlineDoc('ROAD_TAX')?.doc_id]}
+                      uploading={uploadingDocId === getVehicleInlineDoc('ROAD_TAX')?.doc_id}
+                      onSelectFile={(file) =>
+                        handleVehicleInlineFile({
+                          docType: 'ROAD_TAX',
+                          docLabel: 'Annual / State Road Tax',
+                          expiryDate: formData.tax_expiry,
+                          file,
+                        })
+                      }
+                      onRemove={() => {
+                        const d = getVehicleInlineDoc('ROAD_TAX');
+                        if (d) handleRemoveDoc(d);
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
 
-              {/* Year-Wise Documents & Validation Date Panel */}
+              {/* Common Lifetime (RC Book) + Year-Wise Documents Panel */}
               <YearWiseDocumentsPanel
-                title="Year-Wise Compliance Documents (PDF / Image + Validation Date)"
+                commonTitle="Common / Lifetime Documents (RC Book & One-Time Tax — Permanent)"
+                commonPresets={VEHICLE_COMMON_PRESETS}
+                title="Year-Wise Renewable & Extra Compliance Docs (Insurance / Fitness / Permit / PUC)"
                 documents={formData.documents}
                 onChangeDocuments={handleDocumentsChange}
                 docTypeOptions={VEHICLE_DOC_OPTIONS}
@@ -959,6 +1607,26 @@ export const VehicleFormModal = ({
             allowQuickVehicle={false}
             onClose={() => setShowQuickDriverModal(false)}
             onSuccess={handleQuickDriverCreated}
+          />
+        </Suspense>
+      )}
+
+      {/* Nested Quick-Add Owner / Customer Modal */}
+      {showQuickOwnerModal && (
+        <Suspense fallback={null}>
+          <LazyCustomerFormModal
+            isOpen={showQuickOwnerModal}
+            isNested={true}
+            allowQuickVehicle={false}
+            defaultPartyCategory="VEHICLE_OWNER"
+            prefillOwner={{
+              name: formData.transporter_name || formData.owner_customer_name || '',
+              phone: formData.owner_customer_mobile || '',
+              gstin: formData.owner_customer_gstin || '',
+              pan_no: formData.owner_customer_pan || '',
+            }}
+            onClose={() => setShowQuickOwnerModal(false)}
+            onSuccess={handleQuickOwnerCreated}
           />
         </Suspense>
       )}

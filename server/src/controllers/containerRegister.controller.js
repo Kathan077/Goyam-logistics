@@ -11,6 +11,7 @@ import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { logAuditEvent } from '../middlewares/auditLogger.middleware.js';
+import { escapeRegex } from '../utils/regexHelper.js';
 
 /**
  * Get Container Register with dynamic 30-day retention countdown and KPI metrics
@@ -28,7 +29,7 @@ export const getContainerRegister = async (req, res, next) => {
 
     // Text search by container, lr, or booking
     if (search && search.trim()) {
-      const q = search.trim().toUpperCase();
+      const q = escapeRegex(search.trim().toUpperCase());
       filter.$or = [
         { container_no: { $regex: q, $options: 'i' } },
         { lr_no: { $regex: q, $options: 'i' } },

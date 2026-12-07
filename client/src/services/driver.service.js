@@ -16,6 +16,13 @@ export const driverService = {
   },
 
   /**
+   * Peek next auto-generated unique Driver ID (e.g. DRV-0001)
+   */
+  async getNextDriverId() {
+    return api.get('/masters/drivers/next-id');
+  },
+
+  /**
    * Fetch single driver by ID
    */
   async getDriverById(id) {
@@ -64,6 +71,15 @@ export const driverService = {
    */
   async removeDocument(driverId, docId) {
     return api.delete(`/masters/drivers/${driverId}/documents/${encodeURIComponent(docId)}`);
+  },
+
+  /**
+   * Download complete Driver KYC & History Dossier PDF
+   */
+  async downloadDossierPdf(driverId) {
+    return api.get(`/masters/drivers/${driverId}/dossier-pdf`, {
+      responseType: 'blob',
+    });
   },
 };
 

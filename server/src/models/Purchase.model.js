@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import './Company.model.js';
 import './User.model.js';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 import {
   ALL_PURCHASE_CATEGORIES,
   PURCHASE_CATEGORIES,
@@ -121,6 +122,7 @@ const purchaseSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
   },
   {

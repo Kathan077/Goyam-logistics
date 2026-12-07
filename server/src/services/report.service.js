@@ -3,7 +3,13 @@ import { Booking } from '../models/Booking.model.js';
 import { LR } from '../models/LR.model.js';
 import { ContainerRegister } from '../models/ContainerRegister.model.js';
 import { PurgeLog } from '../models/PurgeLog.model.js';
+import { OfficeMaster } from '../models/OfficeMaster.model.js';
+import { OfficeCashTransaction } from '../models/OfficeCashTransaction.model.js';
+import { FuelPumpMaster } from '../models/FuelPumpMaster.model.js';
+import { LocationMaster } from '../models/LocationMaster.model.js';
+import { YardPDTransaction } from '../models/YardPDTransaction.model.js';
 import { BOOKING_STATUS, LR_STATUS, CONTAINER_SIZES } from '../constants/statuses.js';
+import { safeRegex } from '../utils/regexHelper.js';
 
 /**
  * Report 1: Booking Register & Container Volume Report
@@ -21,11 +27,11 @@ export const getBookingRegisterReport = async (filters = {}) => {
     if (filters.to_date) match.booking_date.$lte = new Date(filters.to_date);
   }
 
-  if (filters.customer) {
+  if (filters.customer && mongoose.Types.ObjectId.isValid(filters.customer)) {
     match.customer = new mongoose.Types.ObjectId(filters.customer);
   }
 
-  if (filters.shipping_line) {
+  if (filters.shipping_line && mongoose.Types.ObjectId.isValid(filters.shipping_line)) {
     match.shipping_line = new mongoose.Types.ObjectId(filters.shipping_line);
   }
 
@@ -57,6 +63,8 @@ export const getBookingRegisterReport = async (filters = {}) => {
     {
       $project: {
         booking_no: 1,
+        entry_no: 1,
+        job_no: 1,
         booking_date: 1,
         status: 1,
         financial_year: 1,
@@ -65,6 +73,9 @@ export const getBookingRegisterReport = async (filters = {}) => {
         commercial_doc_no: 1,
         booking_validation_date: 1,
         shipping_line_seal_no: 1,
+        e_seal_no: 1,
+        port: 1,
+        pod: 1,
         container_allocation_status: 1,
         shipping_line_booking_ref_no: 1,
         customerName: { $arrayElemAt: ['$customerDetails.name', 0] },
@@ -117,7 +128,7 @@ export const getLRRegisterReport = async (filters = {}) => {
     match.operation_type = filters.operation_type;
   }
   if (filters.vehicle_type) match.vehicle_type = filters.vehicle_type;
-  if (filters.vehicle_number) match.vehicle_number = new RegExp(filters.vehicle_number.trim(), 'i');
+  if (filters.vehicle_number) match.vehicle_number = safeRegex(filters.vehicle_number);
 
   const results = await LR.find(match)
     .populate('customer', 'name code')
@@ -551,6 +562,450 @@ export const getContainerRetentionReport = async (company = null) => {
   };
 };
 
+/**
+ * Report 11: Multi-Office Petty Cashbook Report (Sanand / Khodiyar across all 3 companies)
+ */
+export const getOfficeCashbookReport = async (filters = {}) => {
+  const officeFilter = { isActive: true };
+  if (filters.officeId && mongoose.Types.ObjectId.isValid(filters.officeId)) {
+    officeFilter._id = new mongoose.Types.ObjectId(filters.officeId);
+  }
+  const offices = await OfficeMaster.find(officeFilter).sort({ name: 1 }).lean();
+
+  const txnMatch = {};
+  if (filters.officeId && mongoose.Types.ObjectId.isValid(filters.officeId)) {
+    txnMatch.office = new mongoose.Types.ObjectId(filters.officeId);
+  }
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    txnMatch.company = new mongoose.Types.ObjectId(filters.company);
+  }
+  if (filters.from_date || filters.to_date) {
+    txnMatch.txn_date = {};
+    if (filters.from_date) txnMatch.txn_date.$gte = new Date(filters.from_date);
+    if (filters.to_date) {
+      const end = new Date(filters.to_date);
+      end.setHours(23, 59, 59, 999);
+      txnMatch.txn_date.$lte = end;
+    }
+  }
+
+  const allTxns = await OfficeCashTransaction.find(txnMatch)
+    .populate('created_by', 'name email')
+    .sort({ txn_date: 1, createdAt: 1 })
+    .lean();
+
+  const officeSummaries = offices.map((off) => {
+    const offTxns = allTxns.filter((t) => String(t.office) === String(off._id));
+    let running = Number(off.cash_opening_balance) || 0;
+    let totalCredits = 0;
+    let totalDebits = 0;
+    const rowsWithBal = offTxns.map((t) => {
+      const amt = Number(t.amount) || 0;
+      if (t.txn_type === 'CREDIT') {
+        totalCredits += amt;
+        running += amt;
+      } else {
+        totalDebits += amt;
+        running -= amt;
+      }
+      return {
+        ...t,
+        running_balance: Math.round(running * 100) / 100,
+      };
+    });
+
+    const closing = Math.round(running * 100) / 100;
+    return {
+      office: off,
+      opening_balance: Number(off.cash_opening_balance) || 0,
+      total_credits: Math.round(totalCredits * 100) / 100,
+      total_debits: Math.round(totalDebits * 100) / 100,
+      closing_balance: closing,
+      is_low_cash: closing <= (Number(off.low_cash_threshold) || 5000),
+      transactions: rowsWithBal.reverse(),
+    };
+  });
+
+  return {
+    offices: officeSummaries,
+    allOffices: offices,
+    grandTotals: officeSummaries.reduce(
+      (acc, s) => {
+        acc.opening += s.opening_balance;
+        acc.credits += s.total_credits;
+        acc.debits += s.total_debits;
+        acc.closing += s.closing_balance;
+        return acc;
+      },
+      { opening: 0, credits: 0, debits: 0, closing: 0 }
+    ),
+  };
+};
+
+/**
+ * Report 12: Fuel Pump Monthly Statement & Reconciliation Report (incl. Munikrupa Combined Slip mode)
+ */
+export const getFuelPumpLedgerReport = async (filters = {}) => {
+  const pumps = await FuelPumpMaster.find({ isActive: true }).sort({ name: 1 }).lean();
+
+  const lrMatch = {
+    status: { $ne: LR_STATUS.CANCELLED },
+    'fuel_entries.0': { $exists: true },
+  };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    lrMatch.company = new mongoose.Types.ObjectId(filters.company);
+  }
+  if (filters.from_date || filters.to_date) {
+    lrMatch.lr_date = {};
+    if (filters.from_date) lrMatch.lr_date.$gte = new Date(filters.from_date);
+    if (filters.to_date) {
+      const end = new Date(filters.to_date);
+      end.setHours(23, 59, 59, 999);
+      lrMatch.lr_date.$lte = end;
+    }
+  }
+
+  const lrs = await LR.find(lrMatch)
+    .populate('company', 'name code')
+    .sort({ lr_date: -1, createdAt: -1 })
+    .lean();
+
+  const targetPumpId = filters.pumpId && mongoose.Types.ObjectId.isValid(filters.pumpId) ? String(filters.pumpId) : '';
+  const targetPumpName = filters.pumpName ? String(filters.pumpName).trim().toLowerCase() : '';
+  const targetEntryMode = filters.entry_mode || '';
+
+  const rows = [];
+  const pumpSummaryMap = new Map();
+
+  for (const lr of lrs) {
+    for (const fe of lr.fuel_entries || []) {
+      const fePumpId = fe.fuel_pump ? String(fe.fuel_pump) : '';
+      const fePumpName = String(fe.pump_name || '').trim() || 'Unspecified Pump';
+      if (targetPumpId && fePumpId !== targetPumpId) continue;
+      if (targetPumpName && !fePumpName.toLowerCase().includes(targetPumpName)) continue;
+      if (targetEntryMode && fe.entry_mode !== targetEntryMode) continue;
+
+      const amt = Number(fe.amount) || 0;
+      const ltr = Number(fe.diesel_ltr) || 0;
+      const dieselComp = Number(fe.diesel_component_amt) || 0;
+      const cashComp = Number(fe.cash_component_amt) || 0;
+
+      rows.push({
+        lr_id: lr._id,
+        lr_no: lr.lr_no,
+        lr_date: lr.lr_date,
+        company_name: lr.company?.name || '',
+        vehicle_number: lr.vehicle_number,
+        driver_name: lr.driver_name,
+        customer_name: lr.customer_name,
+        from_location: lr.from_location,
+        to_location: lr.to_location,
+        fuel_pump_id: fePumpId,
+        pump_name: fePumpName,
+        entry_mode: fe.entry_mode || 'DETAILED_LTR_RATE',
+        diesel_slip_no: fe.diesel_slip_no || '',
+        diesel_ltr: ltr,
+        diesel_rate: Number(fe.diesel_rate) || 0,
+        amount: amt,
+        diesel_component_amt: dieselComp,
+        cash_component_amt: cashComp,
+        payment_mode: fe.payment_mode || 'Pump Credit Bill',
+        paid_by: fe.paid_by || 'Company',
+        paid_office_name: fe.paid_office_name || lr.dispatch_office_name || '',
+      });
+
+      const sumKey = fePumpId || fePumpName;
+      if (!pumpSummaryMap.has(sumKey)) {
+        pumpSummaryMap.set(sumKey, {
+          key: sumKey,
+          pump_name: fePumpName,
+          entry_mode: fe.entry_mode || 'DETAILED_LTR_RATE',
+          slips_count: 0,
+          total_ltr: 0,
+          total_amount: 0,
+          total_diesel_component: 0,
+          total_cash_component: 0,
+          credit_bill_amount: 0,
+          office_cash_amount: 0,
+        });
+      }
+      const pSum = pumpSummaryMap.get(sumKey);
+      pSum.slips_count += 1;
+      pSum.total_ltr += ltr;
+      pSum.total_amount += amt;
+      pSum.total_diesel_component += dieselComp;
+      pSum.total_cash_component += cashComp;
+      if (fe.payment_mode === 'Cash') pSum.office_cash_amount += amt;
+      else pSum.credit_bill_amount += amt;
+    }
+  }
+
+  const pumpSummaries = Array.from(pumpSummaryMap.values()).map((s) => ({
+    ...s,
+    total_ltr: Math.round(s.total_ltr * 100) / 100,
+    total_amount: Math.round(s.total_amount * 100) / 100,
+    total_diesel_component: Math.round(s.total_diesel_component * 100) / 100,
+    total_cash_component: Math.round(s.total_cash_component * 100) / 100,
+    credit_bill_amount: Math.round(s.credit_bill_amount * 100) / 100,
+    office_cash_amount: Math.round(s.office_cash_amount * 100) / 100,
+  }));
+
+  const totals = pumpSummaries.reduce(
+    (acc, s) => {
+      acc.slips += s.slips_count;
+      acc.totalLtr += s.total_ltr;
+      acc.totalAmount += s.total_amount;
+      acc.totalDieselComp += s.total_diesel_component;
+      acc.totalCashComp += s.total_cash_component;
+      acc.creditBillAmount += s.credit_bill_amount;
+      return acc;
+    },
+    { slips: 0, totalLtr: 0, totalAmount: 0, totalDieselComp: 0, totalCashComp: 0, creditBillAmount: 0 }
+  );
+
+  return {
+    pumps,
+    pumpSummaries,
+    rows,
+    totals,
+  };
+};
+
+/**
+ * Report 13: Yard / CFS Prepaid Deposit (PD) Passbook Report
+ */
+export const getYardPDPassbookReport = async (filters = {}) => {
+  const locMatch = { has_pd_account: true };
+  if (filters.locationId && mongoose.Types.ObjectId.isValid(filters.locationId)) {
+    locMatch._id = new mongoose.Types.ObjectId(filters.locationId);
+  }
+  const yards = await LocationMaster.find(locMatch).sort({ name: 1 }).lean();
+
+  const txnMatch = {};
+  if (filters.locationId && mongoose.Types.ObjectId.isValid(filters.locationId)) {
+    txnMatch.location = new mongoose.Types.ObjectId(filters.locationId);
+  }
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    txnMatch.company = new mongoose.Types.ObjectId(filters.company);
+  }
+  if (filters.from_date || filters.to_date) {
+    txnMatch.txn_date = {};
+    if (filters.from_date) txnMatch.txn_date.$gte = new Date(filters.from_date);
+    if (filters.to_date) {
+      const end = new Date(filters.to_date);
+      end.setHours(23, 59, 59, 999);
+      txnMatch.txn_date.$lte = end;
+    }
+  }
+
+  const allTxns = await YardPDTransaction.find(txnMatch)
+    .populate('created_by', 'name')
+    .sort({ txn_date: 1, createdAt: 1 })
+    .lean();
+
+  const yardLedgers = yards.map((yard) => {
+    const yTxns = allTxns.filter((t) => String(t.location) === String(yard._id));
+    let running = Number(yard.pd_opening_balance) || 0;
+    let totalDeposits = 0;
+    let totalDebits = 0;
+
+    const passbook = yTxns.map((t) => {
+      const amt = Number(t.amount) || 0;
+      if (t.txn_type === 'CREDIT') {
+        totalDeposits += amt;
+        running += amt;
+      } else {
+        totalDebits += amt;
+        running -= amt;
+      }
+      return {
+        ...t,
+        running_balance: Math.round(running * 100) / 100,
+      };
+    });
+
+    const currentBal = Number(yard.pd_current_balance ?? running) || 0;
+    return {
+      yard,
+      opening_balance: Number(yard.pd_opening_balance) || 0,
+      total_deposits: Math.round(totalDeposits * 100) / 100,
+      total_debits: Math.round(totalDebits * 100) / 100,
+      current_balance: Math.round(currentBal * 100) / 100,
+      low_balance_alert: currentBal <= (Number(yard.pd_low_alert_threshold) || 10000),
+      transactions: passbook.reverse(),
+    };
+  });
+
+  return {
+    yards: yardLedgers,
+    grandTotals: yardLedgers.reduce(
+      (acc, y) => {
+        acc.totalDeposits += y.total_deposits;
+        acc.totalDebits += y.total_debits;
+        acc.currentBalance += y.current_balance;
+        if (y.low_balance_alert) acc.lowAlertCount += 1;
+        return acc;
+      },
+      { totalDeposits: 0, totalDebits: 0, currentBalance: 0, lowAlertCount: 0 }
+    ),
+  };
+};
+
+/**
+ * Report 14: Cross-Company Fleet Usage Report (e.g., Shivshakti Truck used on Goyam LR)
+ */
+export const getCrossCompanyFleetReport = async (filters = {}) => {
+  const match = {
+    status: { $ne: LR_STATUS.CANCELLED },
+    vehicle_owner_company: { $ne: null },
+  };
+  if (filters.from_date || filters.to_date) {
+    match.lr_date = {};
+    if (filters.from_date) match.lr_date.$gte = new Date(filters.from_date);
+    if (filters.to_date) {
+      const end = new Date(filters.to_date);
+      end.setHours(23, 59, 59, 999);
+      match.lr_date.$lte = end;
+    }
+  }
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
+  if (filters.owner_company && mongoose.Types.ObjectId.isValid(filters.owner_company)) {
+    match.vehicle_owner_company = new mongoose.Types.ObjectId(filters.owner_company);
+  }
+
+  const lrs = await LR.find(match)
+    .populate('company', 'name code')
+    .populate('vehicle_owner_company', 'name code')
+    .sort({ lr_date: -1 })
+    .lean();
+
+  const crossCompanyRows = lrs
+    .filter((lr) => {
+      const billCompId = String(lr.company?._id || lr.company || '');
+      const ownerCompId = String(lr.vehicle_owner_company?._id || lr.vehicle_owner_company || '');
+      return billCompId && ownerCompId && billCompId !== ownerCompId;
+    })
+    .map((lr) => ({
+      _id: lr._id,
+      lr_no: lr.lr_no,
+      lr_date: lr.lr_date,
+      billing_company: lr.company?.name || '',
+      billing_company_code: lr.company?.code || '',
+      vehicle_owner_company: lr.vehicle_owner_company?.name || lr.vehicle_owner_company_name || '',
+      vehicle_owner_code: lr.vehicle_owner_company?.code || '',
+      vehicle_number: lr.vehicle_number,
+      vehicle_ownership_snapshot: lr.vehicle_ownership_snapshot || 'OWN',
+      customer_name: lr.customer_name,
+      route: `${lr.from_location || '-'} -> ${lr.to_location || '-'}`,
+      sales_billable: Number(lr.sales_billing?.total_sales_billable) || Number(lr.truck_freight) || 0,
+      fuel_expense: Number(lr.fuel_expense) || 0,
+      driver_advance: Number(lr.driver_advance) || 0,
+      total_expense: Number(lr.total_expense) || 0,
+      dispatch_office_name: lr.dispatch_office_name || '',
+    }));
+
+  const totals = crossCompanyRows.reduce(
+    (acc, r) => {
+      acc.trips += 1;
+      acc.sales += r.sales_billable;
+      acc.fuel += r.fuel_expense;
+      acc.advance += r.driver_advance;
+      acc.expense += r.total_expense;
+      return acc;
+    },
+    { trips: 0, sales: 0, fuel: 0, advance: 0, expense: 0 }
+  );
+
+  return { rows: crossCompanyRows, totals };
+};
+
+/**
+ * Report 15: Customer Quotation Sales vs Actual LR Cost P&L Report
+ */
+export const getQuotationVsActualPnLReport = async (filters = {}) => {
+  const match = { status: { $ne: LR_STATUS.CANCELLED } };
+  if (filters.company && mongoose.Types.ObjectId.isValid(filters.company)) {
+    match.company = new mongoose.Types.ObjectId(filters.company);
+  }
+  if (filters.customer && mongoose.Types.ObjectId.isValid(filters.customer)) {
+    match.customer = new mongoose.Types.ObjectId(filters.customer);
+  }
+  if (filters.vehicle_type) {
+    match.vehicle_ownership_snapshot = filters.vehicle_type;
+  }
+  if (filters.from_date || filters.to_date) {
+    match.lr_date = {};
+    if (filters.from_date) match.lr_date.$gte = new Date(filters.from_date);
+    if (filters.to_date) {
+      const end = new Date(filters.to_date);
+      end.setHours(23, 59, 59, 999);
+      match.lr_date.$lte = end;
+    }
+  }
+
+  const lrs = await LR.find(match)
+    .populate('company', 'name code')
+    .sort({ lr_date: -1 })
+    .lean();
+
+  const records = lrs.map((lr) => {
+    const ownership = lr.vehicle_ownership_snapshot || (lr.vehicle_type === 'Market' ? 'MARKET' : 'OWN');
+    const isMarket = ownership === 'MARKET';
+    const salesBillable = Number(lr.sales_billing?.total_sales_billable) || Number(lr.truck_freight) || Number(lr.freight_amount) || 0;
+    const actualCost = Number(lr.total_expense) || 0;
+    const margin = Math.round((salesBillable - actualCost) * 100) / 100;
+    const marginPct = salesBillable > 0 ? Math.round((margin / salesBillable) * 1000) / 10 : 0;
+
+    return {
+      _id: lr._id,
+      lr_no: lr.lr_no,
+      lr_date: lr.lr_date,
+      company_name: lr.company?.name || '',
+      dispatch_office_name: lr.dispatch_office_name || '',
+      customer_name: lr.customer_name,
+      vehicle_number: lr.vehicle_number,
+      ownership_mode: ownership,
+      route: `${lr.from_location || '-'} -> ${lr.to_location || '-'}`,
+      quotation_no: lr.sales_billing?.quotation_no || '',
+      rate_source: lr.sales_billing?.rate_source || 'None',
+      agreed_freight_rate: Number(lr.sales_billing?.agreed_freight_rate) || 0,
+      sales_billable: salesBillable,
+      fuel_expense: Number(lr.fuel_expense) || 0,
+      driver_advance: Number(lr.driver_advance) || 0,
+      hire_charge: isMarket ? (Number(lr.hire_charge) || 0) : 0,
+      market_deduction_total: isMarket ? (Number(lr.market_deduction_total) || 0) : 0,
+      market_net_payable: isMarket ? (Number(lr.market_net_payable) || 0) : 0,
+      actual_cost: actualCost,
+      margin,
+      margin_pct: marginPct,
+      is_revised: Boolean(lr.is_revised),
+      revision_count: Number(lr.revision_count) || 0,
+    };
+  });
+
+  const totals = records.reduce(
+    (acc, r) => {
+      acc.trips += 1;
+      acc.totalSales += r.sales_billable;
+      acc.totalActualCost += r.actual_cost;
+      acc.totalMargin += r.margin;
+      if (r.ownership_mode === 'MARKET') {
+        acc.marketPayableTotal += r.market_net_payable;
+        acc.marketMargin += r.margin;
+      } else {
+        acc.ownMargin += r.margin;
+      }
+      return acc;
+    },
+    { trips: 0, totalSales: 0, totalActualCost: 0, totalMargin: 0, marketPayableTotal: 0, ownMargin: 0, marketMargin: 0 }
+  );
+  totals.avgMarginPct = totals.totalSales > 0 ? Math.round((totals.totalMargin / totals.totalSales) * 1000) / 10 : 0;
+
+  return { records, totals };
+};
+
 export default {
   getBookingRegisterReport,
   getLRRegisterReport,
@@ -562,4 +1017,9 @@ export default {
   getApproachingCutoffsReport,
   getPendingPODReport,
   getContainerRetentionReport,
+  getOfficeCashbookReport,
+  getFuelPumpLedgerReport,
+  getYardPDPassbookReport,
+  getCrossCompanyFleetReport,
+  getQuotationVsActualPnLReport,
 };

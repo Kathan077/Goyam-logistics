@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { ALL_TRUCK_SIZES, TRUCK_SIZES, ALL_VEHICLE_TYPES, VEHICLE_TYPES } from '../constants/statuses.js';
 import { isExpiringWithinDays, isExpired } from '../utils/dateHelper.js';
 import { masterYearDocSchema } from './sharedDocSchema.js';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 
 /**
  * Vehicle Master Schema based on SRS Section 4.5, 5.1 & Section 7
@@ -32,6 +33,19 @@ const vehicleMasterSchema = new mongoose.Schema(
       default: VEHICLE_TYPES.OWN,
       index: true,
     },
+    ownership_mode: {
+      type: String,
+      enum: ['OWN', 'CONTRACT_OWN', 'MARKET'],
+      default: 'OWN',
+      index: true,
+    },
+    contract_hire: {
+      start_date: { type: Date, default: null },
+      end_date: { type: Date, default: null },
+      rate_amount: { type: Number, default: 0, min: 0 },
+      billing_cycle: { type: String, enum: ['Monthly', 'Annual', 'Fixed', ''], default: 'Annual' },
+      notes: { type: String, trim: true, default: '' },
+    },
     transporter_name: {
       type: String,
       trim: true,
@@ -53,11 +67,16 @@ const vehicleMasterSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    tax_expiry: {
+      type: Date,
+      default: null,
+    },
     // Bidirectional Driver Link
     assigned_driver: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'DriverMaster',
       default: null,
+      set: sanitizeOptionalObjectId,
       index: true,
     },
     assigned_driver_name: {
@@ -70,11 +89,38 @@ const vehicleMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    driver_assigned_from: {
+      type: Date,
+      default: null,
+    },
+    driver_history: {
+      type: [
+        new mongoose.Schema(
+          {
+            driver: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: 'DriverMaster',
+              default: null,
+              set: sanitizeOptionalObjectId,
+            },
+            driver_name: { type: String, trim: true, default: '' },
+            driver_mobile: { type: String, trim: true, default: '' },
+            from_date: { type: Date, default: Date.now },
+            to_date: { type: Date, default: null },
+            is_current: { type: Boolean, default: true },
+            notes: { type: String, trim: true, default: '' },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
     // Operating Company Ownership (All 3 Companies + Market/Other)
     owner_company: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Company',
       default: null,
+      set: sanitizeOptionalObjectId,
       index: true,
     },
     owner_company_name: {
@@ -94,6 +140,36 @@ const vehicleMasterSchema = new mongoose.Schema(
       default: '',
     },
     owner_company_gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    // Linked Customer Master (Market Vehicle Owner / Transporter / Broker)
+    owner_customer: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    owner_customer_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    owner_customer_mobile: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    owner_customer_gstin: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    owner_customer_pan: {
       type: String,
       trim: true,
       uppercase: true,
@@ -136,6 +212,7 @@ vehicleMasterSchema.methods.getDocumentStatus = function () {
     { name: 'Fitness', date: this.fitness_expiry },
     { name: 'Permit', date: this.permit_expiry },
     { name: 'PUC', date: this.puc_expiry },
+    { name: 'Road Tax', date: this.tax_expiry },
   ];
 
   const expiredDocs = [];

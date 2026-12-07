@@ -124,7 +124,10 @@ const resolveCompanySequenceMeta = async (companyId) => {
     companyDoc?.lr_prefix?.trim().toUpperCase() ||
     (shortCode ? `${shortCode}-${baseLrPrefix}` : baseLrPrefix);
 
+  const quotationPrefix = shortCode ? `${shortCode}-QT` : 'QT';
+
   const entryPrefix = shortCode ? `${shortCode}/B` : 'B';
+  const lrEntryPrefix = shortCode ? `${shortCode}/LR` : 'LR';
   const padLength = companyDoc?.sequence_pad_length || 5;
 
   return {
@@ -134,7 +137,9 @@ const resolveCompanySequenceMeta = async (companyId) => {
     shortCode,
     bookingPrefix,
     lrPrefix,
+    quotationPrefix,
     entryPrefix,
+    lrEntryPrefix,
     padLength,
   };
 };
@@ -211,7 +216,9 @@ export const getNextSequenceNumber = async (entity, defaultPrefix, companyId = n
   const prefix =
     normalizedEntity === 'BOOKING'
       ? meta.bookingPrefix || defaultPrefix
-      : meta.lrPrefix || defaultPrefix;
+      : normalizedEntity === 'QUOTATION'
+        ? meta.quotationPrefix || defaultPrefix
+        : meta.lrPrefix || defaultPrefix;
 
   return formatSequenceNumber(prefix, counterRecord.seq, currentYear, meta.padLength);
 };
@@ -221,6 +228,13 @@ export const getNextSequenceNumber = async (entity, defaultPrefix, companyId = n
  */
 export const getNextBookingNumber = async (companyId = null) => {
   return await getNextSequenceNumber('BOOKING', 'BK', companyId);
+};
+
+/**
+ * Generate next unique per-company Quotation / Inquiry Number: <COMP>-QT-YYYY-XXXXX
+ */
+export const getNextQuotationNumber = async (companyId = null) => {
+  return await getNextSequenceNumber('QUOTATION', 'QT', companyId);
 };
 
 /**
@@ -253,6 +267,27 @@ export const getNextEntryNumber = async (companyId = null, finYear = '') => {
 };
 
 /**
+ * Generate strictly independent atomic per-company LR Entry No: <COMP>/LR/<FY>/<00001>
+ * Counts physical LR dispatches independently of Booking Entry No.
+ */
+export const getNextLREntryNumber = async (companyId = null, finYear = '') => {
+  await ensureCounterIndexes();
+
+  const meta = await resolveCompanySequenceMeta(companyId);
+  const resolvedFinYear = (finYear || '').trim() || getDefaultFinYearString();
+  const trackingKey = resolveFinYearTrackingKey(resolvedFinYear);
+
+  const counterRecord = await atomicBumpCounter({
+    company: meta.companyObjectId,
+    entity: 'LR_ENTRY',
+    year: trackingKey,
+  });
+
+  const padded = String(Math.max(1, counterRecord.seq)).padStart(meta.padLength, '0');
+  return `${meta.lrEntryPrefix}/${resolvedFinYear}/${padded}`;
+};
+
+/**
  * Peek next preview sequence without incrementing (for read-only UI live preview)
  */
 export const peekNextSequence = async (entity, defaultPrefix, companyId = null) => {
@@ -273,9 +308,15 @@ export const peekNextSequence = async (entity, defaultPrefix, companyId = null) 
   const prefix =
     normalizedEntity === 'BOOKING'
       ? meta.bookingPrefix || defaultPrefix
-      : meta.lrPrefix || defaultPrefix;
+      : normalizedEntity === 'QUOTATION'
+        ? meta.quotationPrefix || defaultPrefix
+        : meta.lrPrefix || defaultPrefix;
 
   return formatSequenceNumber(prefix, nextSeq, currentYear, meta.padLength);
+};
+
+export const peekNextQuotationNumber = async (companyId = null) => {
+  return await peekNextSequence('QUOTATION', 'QT', companyId);
 };
 
 /**
@@ -297,6 +338,62 @@ export const peekNextEntryNumber = async (companyId = null, finYear = '') => {
   const nextSeq = (counterRecord?.seq || 0) + 1;
   const padded = String(nextSeq).padStart(meta.padLength, '0');
   return `${meta.entryPrefix}/${resolvedFinYear}/${padded}`;
+};
+
+export const peekNextLREntryNumber = async (companyId = null, finYear = '') => {
+  await ensureCounterIndexes();
+
+  const meta = await resolveCompanySequenceMeta(companyId);
+  const resolvedFinYear = (finYear || '').trim() || getDefaultFinYearString();
+  const trackingKey = resolveFinYearTrackingKey(resolvedFinYear);
+
+  const counterRecord = await Counter.findOne({
+    company: meta.companyObjectId,
+    entity: 'LR_ENTRY',
+    year: trackingKey,
+  }).lean();
+
+  const nextSeq = (counterRecord?.seq || 0) + 1;
+  const padded = String(nextSeq).padStart(meta.padLength, '0');
+  return `${meta.lrEntryPrefix}/${resolvedFinYear}/${padded}`;
+};
+
+/**
+ * Generate next unique sequential Driver ID: DRV-0001, DRV-0002, ...
+ * Atomic MongoDB counter bump guarantees race-free numbering under concurrent driver creation.
+ */
+export const getNextDriverId = async (highestExistingSeq = 0) => {
+  await ensureCounterIndexes();
+
+  if (highestExistingSeq > 0) {
+    await Counter.findOneAndUpdate(
+      { company: null, entity: 'DRIVER_ID', year: 0 },
+      { $max: { seq: highestExistingSeq } },
+      { upsert: true, setDefaultsOnInsert: true }
+    );
+  }
+
+  const counterRecord = await atomicBumpCounter({
+    company: null,
+    entity: 'DRIVER_ID',
+    year: 0,
+  });
+
+  return `DRV-${String(Math.max(1, counterRecord.seq)).padStart(4, '0')}`;
+};
+
+/**
+ * Peek next Driver ID without incrementing (for live preview in Driver Registration Modal)
+ */
+export const peekNextDriverId = async (highestExistingSeq = 0) => {
+  await ensureCounterIndexes();
+  const counterRecord = await Counter.findOne({
+    company: null,
+    entity: 'DRIVER_ID',
+    year: 0,
+  }).lean();
+  const baseSeq = Math.max(counterRecord?.seq || 0, highestExistingSeq || 0);
+  return `DRV-${String(baseSeq + 1).padStart(4, '0')}`;
 };
 
 /**
@@ -344,7 +441,11 @@ export default {
   getNextSequenceNumber,
   getNextBookingNumber,
   getNextLRNumber,
+  getNextQuotationNumber,
   getNextEntryNumber,
+  getNextDriverId,
+  peekNextDriverId,
   peekNextSequence,
+  peekNextQuotationNumber,
   peekNextEntryNumber,
 };

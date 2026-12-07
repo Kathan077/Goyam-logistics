@@ -18,10 +18,16 @@ import {
   RotateCcw,
   CheckCircle2,
   X,
+  Building2,
+  Fuel,
+  Wallet,
+  ArrowLeftRight,
+  Plus,
 } from 'lucide-react';
 import AppLayout from '../../components/layout/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import reportService from '../../services/report.service';
+import { officeService } from '../../services/master.service';
 import '../bookings/booking.css';
 import '../opsModules.css';
 import './reports.css';
@@ -35,8 +41,13 @@ const REPORT_TABS = [
   { key: 'cutoffs', label: 'Approaching Cutoffs', icon: Clock, financial: false },
   { key: 'pending-pods', label: 'Pending PODs', icon: FileWarning, financial: false },
   { key: 'container-retention', label: 'Retention & Purge', icon: Archive, financial: false },
+  { key: 'office-cashbook', label: 'Office Petty Cashbook', icon: Building2, financial: false },
+  { key: 'fuel-pumps', label: 'Fuel Pump Statement', icon: Fuel, financial: false },
+  { key: 'yard-pd', label: 'Yard PD Passbook', icon: Wallet, financial: false },
+  { key: 'cross-company-fleet', label: 'Cross-Company Fleet', icon: ArrowLeftRight, financial: false },
   { key: 'customers', label: 'Customer Revenue', icon: TrendingUp, financial: true },
   { key: 'pnl', label: 'Trip P&L Statement', icon: IndianRupee, financial: true },
+  { key: 'quotation-pnl', label: 'Quotation vs Cost P&L', icon: BarChart3, financial: true },
 ];
 
 const formatCurrency = (val) =>
@@ -92,9 +103,17 @@ export const ReportsOverviewPage = () => {
   const [containerCategory, setContainerCategory] = useState('');
   const [operationType, setOperationType] = useState('');
   const [cutoffHours, setCutoffHours] = useState('48');
+  const [selectedOfficeFilter, setSelectedOfficeFilter] = useState('');
+  const [selectedPumpFilter, setSelectedPumpFilter] = useState('');
+  const [selectedYardFilter, setSelectedYardFilter] = useState('');
+  const [allCompaniesScope, setAllCompaniesScope] = useState(true);
+  const [cashTopUpForm, setCashTopUpForm] = useState({ open: false, officeId: '', amount: '', payment_mode: 'Cash Transfer', description: '' });
+  const [cashTopUpSaving, setCashTopUpSaving] = useState(false);
+
+  const canManageCashbook = user?.role === 'ADMIN' || user?.role === 'ACCOUNTS' || Boolean(user?.permissions?.admin_controls?.can_manage_cashbook);
 
   const hasActiveFilters = Boolean(
-    fromDate || toDate || lrCategory || containerCategory || operationType
+    fromDate || toDate || lrCategory || containerCategory || operationType || selectedOfficeFilter || selectedPumpFilter || selectedYardFilter
   );
 
   const clearFilters = () => {
@@ -103,6 +122,9 @@ export const ReportsOverviewPage = () => {
     setLrCategory('');
     setContainerCategory('');
     setOperationType('');
+    setSelectedOfficeFilter('');
+    setSelectedPumpFilter('');
+    setSelectedYardFilter('');
   };
 
   const fetchReport = useCallback(async () => {
@@ -151,6 +173,36 @@ export const ReportsOverviewPage = () => {
         case 'pnl':
           res = await reportService.getProfitAndLoss(dateParams);
           break;
+        case 'office-cashbook':
+          res = await reportService.getOfficeCashbook({
+            ...dateParams,
+            officeId: selectedOfficeFilter || undefined,
+            allCompanies: allCompaniesScope ? 'true' : undefined,
+          });
+          break;
+        case 'fuel-pumps':
+          res = await reportService.getFuelPumpLedger({
+            ...dateParams,
+            pumpId: selectedPumpFilter || undefined,
+            allCompanies: allCompaniesScope ? 'true' : undefined,
+          });
+          break;
+        case 'yard-pd':
+          res = await reportService.getYardPDPassbook({
+            ...dateParams,
+            locationId: selectedYardFilter || undefined,
+            allCompanies: allCompaniesScope ? 'true' : undefined,
+          });
+          break;
+        case 'cross-company-fleet':
+          res = await reportService.getCrossCompanyFleet(dateParams);
+          break;
+        case 'quotation-pnl':
+          res = await reportService.getQuotationVsActualPnL({
+            ...dateParams,
+            allCompanies: allCompaniesScope ? 'true' : undefined,
+          });
+          break;
         default:
           res = { data: [] };
       }
@@ -162,7 +214,26 @@ export const ReportsOverviewPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeReport, fromDate, toDate, lrCategory, containerCategory, operationType, cutoffHours]);
+  }, [activeReport, fromDate, toDate, lrCategory, containerCategory, operationType, cutoffHours, selectedOfficeFilter, selectedPumpFilter, selectedYardFilter, allCompaniesScope]);
+
+  const handleTopUpOfficeCash = async (e) => {
+    e.preventDefault();
+    if (!cashTopUpForm.officeId || !(Number(cashTopUpForm.amount) > 0)) return;
+    try {
+      setCashTopUpSaving(true);
+      await officeService.topUpOfficeCash(cashTopUpForm.officeId, {
+        amount: Number(cashTopUpForm.amount),
+        payment_mode: cashTopUpForm.payment_mode,
+        description: cashTopUpForm.description || 'Admin Petty Cash Issued',
+      });
+      setCashTopUpForm({ open: false, officeId: '', amount: '', payment_mode: 'Cash Transfer', description: '' });
+      fetchReport();
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || err.message || 'Failed to issue cash');
+    } finally {
+      setCashTopUpSaving(false);
+    }
+  };
 
   useEffect(() => {
     fetchReport();
@@ -173,6 +244,19 @@ export const ReportsOverviewPage = () => {
     if (Array.isArray(reportData)) return reportData;
     if (activeReport === 'container-retention') return reportData.activeContainers || [];
     if (activeReport === 'pnl') return reportData.records || [];
+    if (activeReport === 'office-cashbook') {
+      return (reportData.offices || []).flatMap((o) =>
+        (o.transactions || []).map((t) => ({ ...t, _officeName: o.office?.name || t.office_name }))
+      );
+    }
+    if (activeReport === 'fuel-pumps') return reportData.rows || [];
+    if (activeReport === 'yard-pd') {
+      return (reportData.yards || []).flatMap((y) =>
+        (y.transactions || []).map((t) => ({ ...t, _yardName: y.yard?.name || t.yard_name }))
+      );
+    }
+    if (activeReport === 'cross-company-fleet') return reportData.rows || [];
+    if (activeReport === 'quotation-pnl') return reportData.records || [];
     return [];
   }, [reportData, activeReport]);
 
@@ -295,6 +379,56 @@ export const ReportsOverviewPage = () => {
         { caption: 'Total Containers', val: total, sub: `${tot20}x 20ft • ${tot40}x 40ft`, icon: Container, tone: 'icon-blue' },
         { caption: 'Allocated Ready', val: Math.max(0, total - pending), sub: 'Container # assigned', icon: CheckCircle2, tone: 'icon-emerald' },
         { caption: 'Pending Allocation', val: pending, sub: 'Container # awaited', icon: Clock, tone: 'icon-amber' },
+      ];
+    }
+
+    if (activeReport === 'office-cashbook' && reportData?.grandTotals) {
+      const g = reportData.grandTotals;
+      return [
+        { caption: 'Opening Balance', val: formatCurrency(g.opening), sub: `${(reportData.offices || []).length} offices`, icon: Building2, tone: 'icon-blue' },
+        { caption: 'Cash Issued (Credits)', val: formatCurrency(g.credits), sub: 'Admin top-ups', icon: Plus, tone: 'icon-emerald' },
+        { caption: 'LR Cash Spent (Debits)', val: formatCurrency(g.debits), sub: 'All 3 companies', icon: Truck, tone: 'icon-amber' },
+        { caption: 'Net Closing Cash', val: formatCurrency(g.closing), sub: 'Physical cash-in-hand', icon: Wallet, tone: 'icon-orange' },
+      ];
+    }
+
+    if (activeReport === 'fuel-pumps' && reportData?.totals) {
+      const t = reportData.totals;
+      return [
+        { caption: 'Fuel Slips', val: t.slips || 0, sub: `${(reportData.pumpSummaries || []).length} pumps`, icon: Fuel, tone: 'icon-orange' },
+        { caption: 'Total Fuel Litres', val: `${Number(t.totalLtr || 0).toFixed(1)} L`, sub: 'Detailed pumps', icon: Truck, tone: 'icon-blue' },
+        { caption: 'Total Pump Billing', val: formatCurrency(t.totalAmount), sub: `Credit ₹${Number(t.creditBillAmount || 0).toLocaleString('en-IN')}`, icon: IndianRupee, tone: 'icon-amber' },
+        { caption: 'Diesel vs Cash Breakup', val: formatCurrency(t.totalDieselComp), sub: `Cash Component: ${formatCurrency(t.totalCashComp)}`, icon: CheckCircle2, tone: 'icon-emerald' },
+      ];
+    }
+
+    if (activeReport === 'yard-pd' && reportData?.grandTotals) {
+      const g = reportData.grandTotals;
+      return [
+        { caption: 'PD Yards Active', val: (reportData.yards || []).length, sub: `${g.lowAlertCount || 0} low PD alerts`, icon: Wallet, tone: 'icon-blue' },
+        { caption: 'Total PD Deposits', val: formatCurrency(g.totalDeposits), sub: 'Admin top-ups', icon: Plus, tone: 'icon-emerald' },
+        { caption: 'LR PD Deductions', val: formatCurrency(g.totalDebits), sub: 'Auto-debited from LRs', icon: Container, tone: 'icon-amber' },
+        { caption: 'Available PD Balance', val: formatCurrency(g.currentBalance), sub: 'Across yards', icon: IndianRupee, tone: 'icon-orange' },
+      ];
+    }
+
+    if (activeReport === 'cross-company-fleet' && reportData?.totals) {
+      const t = reportData.totals;
+      return [
+        { caption: 'Cross-Company Trips', val: t.trips || 0, sub: 'LR Co ≠ Vehicle Owner Co', icon: ArrowLeftRight, tone: 'icon-orange' },
+        { caption: 'Sales Revenue', val: formatCurrency(t.sales), sub: 'Billed to customer', icon: TrendingUp, tone: 'icon-blue' },
+        { caption: 'Fuel & Advances', val: formatCurrency((t.fuel || 0) + (t.advance || 0)), sub: `Fuel ${formatCurrency(t.fuel)}`, icon: Fuel, tone: 'icon-amber' },
+        { caption: 'Total Trip Expense', val: formatCurrency(t.expense), sub: 'Inter-company transfer', icon: IndianRupee, tone: 'icon-emerald' },
+      ];
+    }
+
+    if (activeReport === 'quotation-pnl' && reportData?.totals) {
+      const t = reportData.totals;
+      return [
+        { caption: 'Quotation Sales Total', val: formatCurrency(t.totalSales), sub: `${t.trips || 0} LRs`, icon: TrendingUp, tone: 'icon-blue' },
+        { caption: 'Actual Trip Cost', val: formatCurrency(t.totalActualCost), sub: `Mkt Payable ${formatCurrency(t.marketPayableTotal)}`, icon: Truck, tone: 'icon-amber' },
+        { caption: 'Gross Margin (Profit)', val: formatCurrency(t.totalMargin), sub: `Avg ${Number(t.avgMarginPct || 0).toFixed(1)}%`, icon: IndianRupee, tone: 'icon-emerald' },
+        { caption: 'Own vs Market Margin', val: formatCurrency(t.ownMargin), sub: `Market Margin: ${formatCurrency(t.marketMargin)}`, icon: BarChart3, tone: 'icon-orange' },
       ];
     }
 
@@ -510,6 +644,95 @@ export const ReportsOverviewPage = () => {
             r.netProfit,
           ])
         );
+      case 'office-cashbook':
+        return downloadCSV(
+          filename,
+          ['Date', 'Office', 'Type', 'Source', 'LR #', 'Company', 'Description', 'Amount (INR)', 'Running Balance'],
+          rowsArray.map((r) => [
+            formatDate(r.txn_date),
+            r._officeName || r.office_name,
+            r.txn_type,
+            r.source_type,
+            r.lr_no || '',
+            r.company_name || '',
+            r.description || '',
+            r.amount,
+            r.running_balance ?? '',
+          ])
+        );
+      case 'fuel-pumps':
+        return downloadCSV(
+          filename,
+          ['LR Date', 'LR #', 'Company', 'Vehicle #', 'Pump', 'Mode', 'Slip #', 'Litres', 'Rate', 'Total (INR)', 'Diesel Part', 'Cash Part', 'Pay Mode', 'Office'],
+          rowsArray.map((r) => [
+            formatDate(r.lr_date),
+            r.lr_no,
+            r.company_name,
+            r.vehicle_number,
+            r.pump_name,
+            r.entry_mode,
+            r.diesel_slip_no,
+            r.diesel_ltr,
+            r.diesel_rate,
+            r.amount,
+            r.diesel_component_amt,
+            r.cash_component_amt,
+            r.payment_mode,
+            r.paid_office_name,
+          ])
+        );
+      case 'yard-pd':
+        return downloadCSV(
+          filename,
+          ['Date', 'Yard', 'Type', 'LR #', 'Company', 'Payment Ref', 'Notes', 'Amount (INR)', 'Running Balance'],
+          rowsArray.map((r) => [
+            formatDate(r.txn_date),
+            r._yardName || r.yard_name,
+            r.txn_type,
+            r.lr_no || '',
+            r.company_name || '',
+            r.payment_ref || '',
+            r.description || '',
+            r.amount,
+            r.running_balance ?? '',
+          ])
+        );
+      case 'cross-company-fleet':
+        return downloadCSV(
+          filename,
+          ['LR Date', 'LR #', 'Billing Company', 'Vehicle Owner Company', 'Vehicle #', 'Ownership', 'Customer', 'Route', 'Sales (INR)', 'Actual Expense (INR)'],
+          rowsArray.map((r) => [
+            formatDate(r.lr_date),
+            r.lr_no,
+            r.billing_company,
+            r.vehicle_owner_company,
+            r.vehicle_number,
+            r.vehicle_ownership_snapshot,
+            r.customer_name,
+            r.route,
+            r.sales_billable,
+            r.total_expense,
+          ])
+        );
+      case 'quotation-pnl':
+        return downloadCSV(
+          filename,
+          ['LR Date', 'LR #', 'Company', 'Customer', 'Vehicle', 'Ownership', 'Quotation #', 'Sales Billable (INR)', 'Actual Cost (INR)', 'Market Net Payable', 'Margin (INR)', 'Margin %'],
+          rowsArray.map((r) => [
+            formatDate(r.lr_date),
+            r.lr_no,
+            r.company_name,
+            r.customer_name,
+            r.vehicle_number,
+            r.ownership_mode,
+            r.quotation_no || '',
+            r.sales_billable,
+            r.actual_cost,
+            r.market_net_payable,
+            r.margin,
+            `${r.margin_pct}%`,
+          ])
+        );
       default:
         return null;
     }
@@ -613,7 +836,7 @@ export const ReportsOverviewPage = () => {
 
           <div className="reports-filter-strip">
             <div className="reports-filter-controls">
-              {['bookings', 'lrs', 'vehicles', 'drivers', 'customers', 'pnl'].includes(
+              {['bookings', 'lrs', 'vehicles', 'drivers', 'customers', 'pnl', 'office-cashbook', 'fuel-pumps', 'yard-pd', 'cross-company-fleet', 'quotation-pnl'].includes(
                 activeReport
               ) && (
                 <>
@@ -687,6 +910,70 @@ export const ReportsOverviewPage = () => {
                 </select>
               )}
 
+              {['office-cashbook', 'fuel-pumps', 'yard-pd', 'quotation-pnl'].includes(activeReport) && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.76rem', fontWeight: 700, color: '#334155', padding: '5px 10px', background: '#F8FAFC', borderRadius: '8px', border: '1px solid #E2E8F0', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={allCompaniesScope}
+                    onChange={(e) => setAllCompaniesScope(e.target.checked)}
+                    style={{ accentColor: '#EA580C' }}
+                  />
+                  <span>All 3 Companies Combined</span>
+                </label>
+              )}
+
+              {activeReport === 'office-cashbook' && Array.isArray(reportData?.allOffices) && (
+                <>
+                  <select
+                    className="reports-select-clean"
+                    value={selectedOfficeFilter}
+                    onChange={(e) => setSelectedOfficeFilter(e.target.value)}
+                  >
+                    <option value="">All Offices (Sanand + Khodiyar)</option>
+                    {reportData.allOffices.map((o) => (
+                      <option key={o._id} value={o._id}>{o.name}</option>
+                    ))}
+                  </select>
+                  {canManageCashbook && (
+                    <button
+                      type="button"
+                      className="btn-create-booking-cta"
+                      style={{ padding: '6px 12px', fontSize: '0.76rem' }}
+                      onClick={() => setCashTopUpForm((p) => ({ ...p, open: !p.open, officeId: p.officeId || reportData.allOffices[0]?._id || '' }))}
+                    >
+                      <Plus size={14} />
+                      <span>Issue Office Cash</span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              {activeReport === 'fuel-pumps' && Array.isArray(reportData?.pumps) && (
+                <select
+                  className="reports-select-clean"
+                  value={selectedPumpFilter}
+                  onChange={(e) => setSelectedPumpFilter(e.target.value)}
+                >
+                  <option value="">All Fuel Pumps</option>
+                  {reportData.pumps.map((p) => (
+                    <option key={p._id} value={p._id}>{p.name}</option>
+                  ))}
+                </select>
+              )}
+
+              {activeReport === 'yard-pd' && Array.isArray(reportData?.yards) && (
+                <select
+                  className="reports-select-clean"
+                  value={selectedYardFilter}
+                  onChange={(e) => setSelectedYardFilter(e.target.value)}
+                >
+                  <option value="">All PD Yards</option>
+                  {reportData.yards.map((y) => (
+                    <option key={y.yard._id} value={y.yard._id}>{y.yard.name}</option>
+                  ))}
+                </select>
+              )}
+
               {hasActiveFilters && (
                 <button type="button" className="reports-clear-btn" onClick={clearFilters}>
                   <RotateCcw size={13} />
@@ -707,7 +994,7 @@ export const ReportsOverviewPage = () => {
                 <strong style={{ color: '#0F172A' }}>Generating report...</strong>
                 <span style={{ fontSize: '0.80rem' }}>Fetching records for {activeCompany?.name || 'workspace'}</span>
               </div>
-            ) : rowsArray.length === 0 ? (
+            ) : rowsArray.length === 0 && !(activeReport === 'office-cashbook' && (reportData?.offices?.length > 0 || cashTopUpForm.open)) && !(activeReport === 'yard-pd' && reportData?.yards?.length > 0) ? (
               <div className="rep-empty-state">
                 <div className="rep-empty-icon">
                   <BarChart3 size={20} />
@@ -1157,6 +1444,295 @@ export const ReportsOverviewPage = () => {
                             style={{ color: Number(r.netProfit) >= 0 ? '#047857' : '#B91C1C' }}
                           >
                             {formatCurrency(r.netProfit)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {activeReport === 'office-cashbook' && (
+                  <div>
+                    {cashTopUpForm.open && canManageCashbook && (
+                      <form onSubmit={handleTopUpOfficeCash} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'flex-end', padding: '12px 14px', background: '#FFF7ED', borderBottom: '1.5px solid #FDBA74' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 800, color: '#9A3412' }}>Office</label>
+                          <select className="reports-select-clean" value={cashTopUpForm.officeId} onChange={(e) => setCashTopUpForm((p) => ({ ...p, officeId: e.target.value }))} required>
+                            <option value="">-- Select Office --</option>
+                            {(reportData?.allOffices || []).map((o) => <option key={o._id} value={o._id}>{o.name}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 800, color: '#9A3412' }}>Amount Issued (₹)</label>
+                          <input type="number" min="1" className="reports-select-clean font-mono" value={cashTopUpForm.amount} onChange={(e) => setCashTopUpForm((p) => ({ ...p, amount: e.target.value }))} placeholder="e.g. 50000" required />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 800, color: '#9A3412' }}>Mode</label>
+                          <select className="reports-select-clean" value={cashTopUpForm.payment_mode} onChange={(e) => setCashTopUpForm((p) => ({ ...p, payment_mode: e.target.value }))}>
+                            <option value="Cash Transfer">Cash Handover</option>
+                            <option value="Bank Withdrawal">Bank Withdrawal</option>
+                            <option value="Opening Adjustment">Opening Adjustment</option>
+                          </select>
+                        </div>
+                        <div style={{ flex: 1, minWidth: '180px' }}>
+                          <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 800, color: '#9A3412' }}>Remarks</label>
+                          <input type="text" className="reports-select-clean" style={{ width: '100%' }} value={cashTopUpForm.description} onChange={(e) => setCashTopUpForm((p) => ({ ...p, description: e.target.value }))} placeholder="Cash issued to office desk" />
+                        </div>
+                        <button type="submit" disabled={cashTopUpSaving} className="btn-create-booking-cta" style={{ padding: '7px 14px' }}>
+                          {cashTopUpSaving ? 'Saving...' : 'Credit Cash'}
+                        </button>
+                      </form>
+                    )}
+
+                    {Array.isArray(reportData?.offices) && reportData.offices.length > 0 && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', padding: '12px 14px', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                        {reportData.offices.map((oSum) => (
+                          <div key={oSum.office._id} style={{ background: '#FFFFFF', border: `1.5px solid ${oSum.is_low_cash ? '#EF4444' : '#E2E8F0'}`, borderRadius: '10px', padding: '10px 12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <strong style={{ fontSize: '0.86rem', color: '#0F172A' }}>{oSum.office.name}</strong>
+                              <span className={`ops-status-pill ${oSum.is_low_cash ? 'is-red' : 'is-green'}`}>
+                                Closing: {formatCurrency(oSum.closing_balance)}
+                              </span>
+                            </div>
+                            <div className="font-mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginTop: '6px', color: '#475569' }}>
+                              <span>Open: {formatCurrency(oSum.opening_balance)}</span>
+                              <span style={{ color: '#047857' }}>+Cr: {formatCurrency(oSum.total_credits)}</span>
+                              <span style={{ color: '#DC2626' }}>-Dr: {formatCurrency(oSum.total_debits)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <table className="bookings-data-table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Office</th>
+                          <th>Type</th>
+                          <th>Source</th>
+                          <th>LR #</th>
+                          <th>Company</th>
+                          <th>Notes</th>
+                          <th>Amount (₹)</th>
+                          <th>Running Bal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rowsArray.map((r, i) => (
+                          <tr key={r._id || i}>
+                            <td className="rep-num">{formatDate(r.txn_date)}</td>
+                            <td style={{ fontWeight: 700 }}>{r._officeName || r.office_name}</td>
+                            <td>
+                              <span className={`ops-status-pill ${r.txn_type === 'CREDIT' ? 'is-green' : 'is-amber'}`}>
+                                {r.txn_type}
+                              </span>
+                            </td>
+                            <td><span className="rep-ref-badge">{r.source_type}</span></td>
+                            <td>{r.lr_no ? <span className="rep-doc-id">{r.lr_no}</span> : '—'}</td>
+                            <td>{r.company_name || '—'}</td>
+                            <td style={{ fontSize: '0.78rem', color: '#475569' }}>{r.description || '—'}</td>
+                            <td className="rep-num" style={{ color: r.txn_type === 'CREDIT' ? '#047857' : '#DC2626', fontWeight: 800 }}>
+                              {r.txn_type === 'CREDIT' ? '+' : '-'}{formatCurrency(r.amount)}
+                            </td>
+                            <td className="rep-num" style={{ fontWeight: 800 }}>{formatCurrency(r.running_balance)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {activeReport === 'fuel-pumps' && (
+                  <div>
+                    {Array.isArray(reportData?.pumpSummaries) && reportData.pumpSummaries.length > 0 && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '10px', padding: '12px 14px', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                        {reportData.pumpSummaries.map((pSum) => (
+                          <div key={pSum.key} style={{ background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '10px', padding: '10px 12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <strong style={{ fontSize: '0.84rem', color: '#0F172A' }}>{pSum.pump_name}</strong>
+                              <span className={`ops-status-pill ${pSum.entry_mode === 'COMBINED_AMOUNT_ONLY' ? 'is-amber' : 'is-blue'}`}>
+                                {pSum.entry_mode === 'COMBINED_AMOUNT_ONLY' ? 'Combined ₹' : 'Ltr × Rate'}
+                              </span>
+                            </div>
+                            <div className="font-mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginTop: '6px', fontWeight: 700 }}>
+                              <span>{pSum.slips_count} slips • {pSum.total_ltr}L</span>
+                              <span style={{ color: '#0F172A' }}>{formatCurrency(pSum.total_amount)}</span>
+                            </div>
+                            {(pSum.total_diesel_component > 0 || pSum.total_cash_component > 0) && (
+                              <div className="font-mono" style={{ fontSize: '0.7rem', color: '#475569', marginTop: '3px' }}>
+                                Breakup: Diesel {formatCurrency(pSum.total_diesel_component)} • Cash {formatCurrency(pSum.total_cash_component)}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <table className="bookings-data-table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>LR #</th>
+                          <th>Company</th>
+                          <th>Vehicle #</th>
+                          <th>Pump</th>
+                          <th>Slip #</th>
+                          <th>Ltr × Rate</th>
+                          <th>Total (₹)</th>
+                          <th>Diesel / Cash Split</th>
+                          <th>Mode &amp; Office</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rowsArray.map((r, i) => (
+                          <tr key={`${r.lr_id}-${i}`}>
+                            <td className="rep-num">{formatDate(r.lr_date)}</td>
+                            <td><span className="rep-doc-id">{r.lr_no}</span></td>
+                            <td>{r.company_name || '—'}</td>
+                            <td><span className="rep-ref-badge">{r.vehicle_number}</span></td>
+                            <td style={{ fontWeight: 700 }}>{r.pump_name}</td>
+                            <td className="font-mono">{r.diesel_slip_no || '—'}</td>
+                            <td className="rep-num">
+                              {r.entry_mode === 'COMBINED_AMOUNT_ONLY'
+                                ? <span className="ops-status-pill is-amber">Combined ₹</span>
+                                : `${r.diesel_ltr}L × ₹${r.diesel_rate}`}
+                            </td>
+                            <td className="rep-num" style={{ fontWeight: 800 }}>{formatCurrency(r.amount)}</td>
+                            <td className="rep-num" style={{ fontSize: '0.75rem' }}>
+                              {r.diesel_component_amt > 0 || r.cash_component_amt > 0
+                                ? `D ${formatCurrency(r.diesel_component_amt)} + C ${formatCurrency(r.cash_component_amt)}`
+                                : '—'}
+                            </td>
+                            <td style={{ fontSize: '0.75rem' }}>{r.payment_mode} • {r.paid_office_name || '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {activeReport === 'yard-pd' && (
+                  <div>
+                    {Array.isArray(reportData?.yards) && reportData.yards.length > 0 && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '10px', padding: '12px 14px', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                        {reportData.yards.map((ySum) => (
+                          <div key={ySum.yard._id} style={{ background: '#FFFFFF', border: `1.5px solid ${ySum.low_balance_alert ? '#EF4444' : '#CBD5E1'}`, borderRadius: '10px', padding: '10px 12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <strong style={{ fontSize: '0.84rem' }}>{ySum.yard.name}</strong>
+                              <span className={`ops-status-pill ${ySum.low_balance_alert ? 'is-red' : 'is-green'}`}>
+                                Bal: {formatCurrency(ySum.current_balance)}
+                              </span>
+                            </div>
+                            <div className="font-mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', marginTop: '6px', color: '#475569' }}>
+                              <span style={{ color: '#047857' }}>+Dep: {formatCurrency(ySum.total_deposits)}</span>
+                              <span style={{ color: '#DC2626' }}>-Used: {formatCurrency(ySum.total_debits)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <table className="bookings-data-table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Yard / CFS</th>
+                          <th>Type</th>
+                          <th>LR #</th>
+                          <th>Company</th>
+                          <th>Ref / Notes</th>
+                          <th>Amount (₹)</th>
+                          <th>Running Bal</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rowsArray.map((r, i) => (
+                          <tr key={r._id || i}>
+                            <td className="rep-num">{formatDate(r.txn_date)}</td>
+                            <td style={{ fontWeight: 700 }}>{r._yardName || r.yard_name}</td>
+                            <td><span className={`ops-status-pill ${r.txn_type === 'CREDIT' ? 'is-green' : 'is-amber'}`}>{r.txn_type}</span></td>
+                            <td>{r.lr_no ? <span className="rep-doc-id">{r.lr_no}</span> : '—'}</td>
+                            <td>{r.company_name || '—'}</td>
+                            <td style={{ fontSize: '0.76rem' }}>{r.payment_ref ? `${r.payment_ref} • ` : ''}{r.description || '—'}</td>
+                            <td className="rep-num" style={{ color: r.txn_type === 'CREDIT' ? '#047857' : '#DC2626', fontWeight: 800 }}>
+                              {r.txn_type === 'CREDIT' ? '+' : '-'}{formatCurrency(r.amount)}
+                            </td>
+                            <td className="rep-num" style={{ fontWeight: 800 }}>{formatCurrency(r.running_balance)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {activeReport === 'cross-company-fleet' && (
+                  <table className="bookings-data-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>LR #</th>
+                        <th>LR Billing Co.</th>
+                        <th>Vehicle Owner Co.</th>
+                        <th>Vehicle #</th>
+                        <th>Ownership</th>
+                        <th>Customer &amp; Route</th>
+                        <th>Sales (₹)</th>
+                        <th>Expense (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rowsArray.map((r, i) => (
+                        <tr key={r._id || i}>
+                          <td className="rep-num">{formatDate(r.lr_date)}</td>
+                          <td><span className="rep-doc-id">{r.lr_no}</span></td>
+                          <td style={{ fontWeight: 700, color: '#1D4ED8' }}>{r.billing_company}</td>
+                          <td style={{ fontWeight: 700, color: '#C2410C' }}>{r.vehicle_owner_company}</td>
+                          <td><span className="rep-ref-badge">{r.vehicle_number}</span></td>
+                          <td><span className="ops-status-pill is-purple">{r.vehicle_ownership_snapshot}</span></td>
+                          <td style={{ fontSize: '0.78rem' }}><strong>{r.customer_name}</strong> • {r.route}</td>
+                          <td className="rep-num">{formatCurrency(r.sales_billable)}</td>
+                          <td className="rep-num" style={{ fontWeight: 700 }}>{formatCurrency(r.total_expense)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {activeReport === 'quotation-pnl' && (
+                  <table className="bookings-data-table">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>LR #</th>
+                        <th>Company &amp; Office</th>
+                        <th>Customer</th>
+                        <th>Vehicle &amp; Mode</th>
+                        <th>Quotation</th>
+                        <th>Sales Billable (₹)</th>
+                        <th>Actual Cost (₹)</th>
+                        <th>Market Payable (₹)</th>
+                        <th>Margin (₹ / %)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rowsArray.map((r, i) => (
+                        <tr key={r._id || i}>
+                          <td className="rep-num">{formatDate(r.lr_date)}</td>
+                          <td>
+                            <span className="rep-doc-id">{r.lr_no}</span>
+                            {r.is_revised && <span className="ops-status-pill is-amber" style={{ marginLeft: '4px' }}>RE-{r.revision_count}</span>}
+                          </td>
+                          <td style={{ fontSize: '0.78rem' }}>{r.company_name} • {r.dispatch_office_name || '—'}</td>
+                          <td style={{ fontWeight: 600 }}>{r.customer_name || '—'}</td>
+                          <td>
+                            <span className="rep-ref-badge">{r.vehicle_number}</span>
+                            <span className="ops-status-pill is-blue" style={{ marginLeft: '4px' }}>{r.ownership_mode}</span>
+                          </td>
+                          <td className="font-mono">{r.quotation_no || 'Manual'}</td>
+                          <td className="rep-num" style={{ color: '#0369A1', fontWeight: 800 }}>{formatCurrency(r.sales_billable)}</td>
+                          <td className="rep-num">{formatCurrency(r.actual_cost)}</td>
+                          <td className="rep-num">{r.ownership_mode === 'MARKET' ? formatCurrency(r.market_net_payable) : '—'}</td>
+                          <td className="rep-num" style={{ color: r.margin >= 0 ? '#047857' : '#B91C1C', fontWeight: 800 }}>
+                            {formatCurrency(r.margin)} ({r.margin_pct}%)
                           </td>
                         </tr>
                       ))}

@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import './ConsignorConsigneeMaster.model.js';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 import {
   ALL_LR_STATUSES,
   LR_STATUS,
@@ -69,6 +71,36 @@ const lrContainerSchema = new mongoose.Schema(
       type: Number,
       default: null,
       min: [0, 'Cargo weight cannot be negative.'],
+    },
+    cargo_weight_unit: {
+      type: String,
+      enum: ['KG', 'MT'],
+      default: 'MT',
+    },
+    max_gross_weight: {
+      type: Number,
+      default: 0,
+      min: [0, 'Max gross weight cannot be negative.'],
+    },
+    loose_length: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    loose_width: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    loose_height: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    loose_dim_unit: {
+      type: String,
+      enum: ['cm', 'ft', 'm', 'in'],
+      default: 'ft',
     },
     packages_description: {
       type: String,
@@ -163,6 +195,7 @@ const lrStatusHistorySchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     notes: {
       type: String,
@@ -241,11 +274,12 @@ const lrSchema = new mongoose.Schema(
     shipping_line: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'ShippingLineMaster',
-      required: true,
+      default: null,
+      set: sanitizeOptionalObjectId,
     },
     shipping_line_name: {
       type: String,
-      required: true,
+      default: '',
       trim: true,
     },
     consignor: {
@@ -253,11 +287,56 @@ const lrSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    consignor_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ConsignorConsigneeMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    consignor_address: { type: String, trim: true, default: '' },
+    consignor_city: { type: String, trim: true, default: '' },
+    consignor_state: { type: String, trim: true, default: '' },
+    consignor_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    consignor_mobile: { type: String, trim: true, default: '' },
     consignee: {
       type: String,
       required: true,
       trim: true,
     },
+    consignee_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ConsignorConsigneeMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    consignee_address: { type: String, trim: true, default: '' },
+    consignee_city: { type: String, trim: true, default: '' },
+    consignee_state: { type: String, trim: true, default: '' },
+    consignee_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    consignee_mobile: { type: String, trim: true, default: '' },
+    factory_unit_number: { type: String, trim: true, default: '' },
+    factory_unit_name: { type: String, trim: true, default: '' },
+    factory_area_name: { type: String, trim: true, default: '' },
+    factory_area_code: { type: String, trim: true, uppercase: true, default: '' },
+    factory_unit_address: { type: String, trim: true, default: '' },
+    billing_mode: {
+      type: String,
+      enum: ['DIRECT', 'REFERRED_PARTY', 'CUSTOM_BILLING_PARTY'],
+      default: 'DIRECT',
+    },
+    billing_party: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    billing_party_name: { type: String, trim: true, default: '' },
+    billing_party_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    billing_party_pan: { type: String, trim: true, uppercase: true, default: '' },
+    billing_party_address: { type: String, trim: true, default: '' },
+    billing_party_state_code: { type: String, trim: true, default: '' },
 
     // Section B: Vehicle and Driver
     vehicle_type: {
@@ -276,6 +355,36 @@ const lrSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'VehicleMaster',
       default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    vehicle_ownership_snapshot: {
+      type: String,
+      enum: ['OWN', 'CONTRACT_OWN', 'MARKET'],
+      default: 'OWN',
+    },
+    vehicle_owner_company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    vehicle_owner_company_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    dispatch_office: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'OfficeMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    dispatch_office_name: {
+      type: String,
+      trim: true,
+      default: '',
     },
     vehicle_number: {
       type: String,
@@ -298,26 +407,46 @@ const lrSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'DriverMaster',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     driver_name: {
       type: String,
-      required: [true, 'Driver name is required.'],
       trim: true,
+      default: '',
     },
     driver_mobile: {
       type: String,
-      required: [true, 'Driver mobile is required.'],
       trim: true,
+      default: '',
     },
     driver_licence_number: {
       type: String,
-      required: [true, 'Driver licence number is required.'],
       uppercase: true,
       trim: true,
+      default: '',
     },
     driver_licence_expiry: {
       type: Date,
-      required: [true, 'Driver licence expiry date is required.'],
+      default: null,
+    },
+    driver_pilot_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    driver_pilot_mobile: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    kyc_incomplete: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    kyc_missing_items: {
+      type: [String],
+      default: [],
     },
 
     // Section C: Container details
@@ -487,12 +616,58 @@ const lrSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    fuel_entries: {
+      type: [
+        new mongoose.Schema(
+          {
+            fuel_pump: { type: mongoose.Schema.Types.ObjectId, ref: 'FuelPumpMaster', default: null, set: sanitizeOptionalObjectId },
+            pump_name: { type: String, trim: true, default: '' },
+            entry_mode: {
+              type: String,
+              enum: ['DETAILED_LTR_RATE', 'COMBINED_AMOUNT_ONLY'],
+              default: 'DETAILED_LTR_RATE',
+            },
+            diesel_slip_no: { type: String, trim: true, uppercase: true, default: '' },
+            diesel_ltr: { type: Number, default: 0, min: 0 },
+            diesel_rate: { type: Number, default: 0, min: 0 },
+            amount: { type: Number, default: 0, min: 0 },
+            diesel_component_amt: { type: Number, default: 0, min: 0 },
+            cash_component_amt: { type: Number, default: 0, min: 0 },
+            paid_by: {
+              type: String,
+              enum: ['Company', 'Market Owner', 'Driver'],
+              default: 'Company',
+            },
+            payment_mode: {
+              type: String,
+              enum: ['Pump Credit Bill', 'Cash', 'Online / Bank'],
+              default: 'Pump Credit Bill',
+            },
+            paid_office: { type: mongoose.Schema.Types.ObjectId, ref: 'OfficeMaster', default: null, set: sanitizeOptionalObjectId },
+            paid_office_name: { type: String, trim: true, default: '' },
+            fuel_date: { type: Date, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     balance_freight: {
       type: Number,
       default: 0,
     },
 
     // 8 Incidental Surcharges from ERP
+    detention_days: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    detention_rate_per_day: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     detention_charge: {
       type: Number,
       default: 0,
@@ -550,10 +725,75 @@ const lrSchema = new mongoose.Schema(
       default: 0,
       min: [0, 'Loading/unloading expense cannot be negative.'],
     },
+    loading_unloading_location: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     hire_charge: {
       type: Number,
       default: 0,
       min: [0, 'Market hire charge cannot be negative.'],
+    },
+    expense_paid_by: {
+      driver_advance: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      detention_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      loading_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      weighment_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      washing_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      handling_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      repair_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      kb_amount: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      extra_charge: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+      toll_expense: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+    },
+    expense_payment_modes: {
+      driver_advance: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      detention_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      loading_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      weighment_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      washing_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      handling_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      repair_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      kb_amount: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+      extra_charge: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+    },
+    expense_offices: {
+      type: Map,
+      of: String,
+      default: {},
+    },
+    expense_yards: {
+      type: Map,
+      of: String,
+      default: {},
+    },
+    expense_yard_ids: {
+      type: Map,
+      of: String,
+      default: {},
+    },
+    sales_billing: {
+      quotation: { type: mongoose.Schema.Types.ObjectId, ref: 'Inquiry', default: null, set: sanitizeOptionalObjectId },
+      quotation_no: { type: String, trim: true, uppercase: true, default: '' },
+      agreed_freight_rate: { type: Number, default: 0, min: 0 },
+      billable_charges_total: { type: Number, default: 0, min: 0 },
+      total_sales_billable: { type: Number, default: 0, min: 0 },
+      rate_source: {
+        type: String,
+        enum: ['Quotation Auto', 'Manual Override', 'None'],
+        default: 'None',
+      },
+      sales_remarks: { type: String, trim: true, default: '' },
+    },
+    market_deduction_total: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    market_net_payable: {
+      type: Number,
+      default: 0,
     },
     other_expenses: {
       type: [otherExpenseSchema],
@@ -583,7 +823,7 @@ const lrSchema = new mongoose.Schema(
       hand_j_no: { type: String, trim: true, default: '' },
     },
 
-    // Itemized Charges Breakdown Grid
+    // Itemized Charges Breakdown Grid (Unified Actual Trip / Yard / Other Charges)
     charges_breakdown: [
       {
         category: { type: String, trim: true, default: '' },
@@ -593,21 +833,30 @@ const lrSchema = new mongoose.Schema(
         amount: { type: Number, default: 0, min: 0 },
         rcm: { type: Boolean, default: false },
         cash_type: { type: String, trim: true, default: '' },
+        paid_by: { type: String, enum: ['Company', 'Market Owner'], default: 'Company' },
+        payment_mode: { type: String, enum: ['Cash', 'PD Account', 'Online / Bank'], default: 'Cash' },
+        yard_id: { type: mongoose.Schema.Types.ObjectId, ref: 'LocationMaster', default: null, set: sanitizeOptionalObjectId },
+        yard_name: { type: String, trim: true, default: '' },
+        paid_office: { type: mongoose.Schema.Types.ObjectId, ref: 'OfficeMaster', default: null, set: sanitizeOptionalObjectId },
+        paid_office_name: { type: String, trim: true, default: '' },
+        remarks: { type: String, trim: true, default: '' },
       },
     ],
 
     // Commercial Billing Overrides & Header Metadata
-    billing_party_name: { type: String, trim: true, default: '' },
     company_account: { type: String, trim: true, default: '' },
     financial_year: { type: String, trim: true, default: '' },
-    book_type: { type: String, trim: true, default: 'Container Export' },
-    operation_type: { type: String, enum: ['Import', 'Export'], default: 'Export', index: true },
-    commercial_doc_type: { type: String, enum: ['BE', 'SB'], default: 'SB' },
+    book_type: { type: String, trim: true, default: 'Containerized' },
+    operation_type: { type: String, enum: ['Import', 'Export', 'Domestic'], default: 'Export', index: true },
+    commercial_doc_type: { type: String, enum: ['BE', 'SB', 'DOM'], default: 'SB' },
     commercial_doc_no: { type: String, trim: true, uppercase: true, default: '' },
     commercial_doc_date: { type: Date, default: null },
     shipping_line_seal_no: { type: String, trim: true, uppercase: true, default: '' },
     e_seal_no: { type: String, trim: true, uppercase: true, default: '' },
     entry_no: { type: String, trim: true, default: '' },
+    lr_entry_no: { type: String, trim: true, uppercase: true, default: '', index: true },
+    job_no: { type: String, trim: true, uppercase: true, default: '', index: true },
+    booking_container_line_id: { type: mongoose.Schema.Types.ObjectId, default: null, set: sanitizeOptionalObjectId, index: true },
     sailing_date: { type: Date, default: null },
     particulars: { type: String, trim: true, default: '' },
     be_invoice_no: { type: String, trim: true, default: '' },
@@ -627,6 +876,11 @@ const lrSchema = new mongoose.Schema(
     },
     payload_capacity: { type: Number, default: 0, min: 0 },
     tare_weight: { type: Number, default: 0, min: 0 },
+    max_gross_weight: { type: Number, default: 0, min: 0 },
+    loose_length: { type: Number, default: null, min: 0 },
+    loose_width: { type: Number, default: null, min: 0 },
+    loose_height: { type: Number, default: null, min: 0 },
+    loose_dim_unit: { type: String, enum: ['cm', 'ft', 'm', 'in'], default: 'ft' },
 
     // Section G: Proof of Delivery (POD) & Remarks
     pod_url: {
@@ -641,6 +895,7 @@ const lrSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     remarks: {
       type: String,
@@ -672,9 +927,50 @@ const lrSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     status_history: {
       type: [lrStatusHistorySchema],
+      default: [],
+    },
+    revision_count: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    is_revised: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    revision_history: {
+      type: [
+        new mongoose.Schema(
+          {
+            revision_no: { type: Number, required: true },
+            edited_by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, set: sanitizeOptionalObjectId },
+            edited_by_name: { type: String, trim: true, default: '' },
+            edited_by_role: { type: String, trim: true, default: '' },
+            edited_at: { type: Date, default: Date.now },
+            reason: { type: String, trim: true, default: '' },
+            changes: {
+              type: [
+                new mongoose.Schema(
+                  {
+                    field: { type: String, trim: true },
+                    label: { type: String, trim: true },
+                    old_value: { type: mongoose.Schema.Types.Mixed, default: null },
+                    new_value: { type: mongoose.Schema.Types.Mixed, default: null },
+                  },
+                  { _id: false }
+                ),
+              ],
+              default: [],
+            },
+          },
+          { _id: false }
+        ),
+      ],
       default: [],
     },
     downloads_count: {
@@ -685,11 +981,13 @@ const lrSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     updated_by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
   },
   {
@@ -722,18 +1020,102 @@ lrSchema.pre('save', function (next) {
     this.driver_advance = this.kick_off_money;
   }
 
-  // Auto-calculate Diesel Amount if litres and rate provided
-  const ltr = Number(this.diesel_ltr) || 0;
-  const rate = Number(this.diesel_rate) || 0;
-  if (ltr > 0 && rate > 0) {
-    this.diesel_amount = Math.round(ltr * rate * 100) / 100;
-  }
-  if (this.diesel_amount && !this.fuel_expense) {
+  // Multi-row Fuel Entries aggregation (Supports Ltr x Rate OR Munikrupa Combined Total ₹)
+  if (Array.isArray(this.fuel_entries) && this.fuel_entries.length > 0) {
+    let totalLtr = 0;
+    let totalFuelAmt = 0;
+    for (const fe of this.fuel_entries) {
+      const fLtr = Number(fe.diesel_ltr) || 0;
+      const fRate = Number(fe.diesel_rate) || 0;
+      const manualAmt = Number(fe.amount) || 0;
+      const dieselComp = Number(fe.diesel_component_amt) || 0;
+      const cashComp = Number(fe.cash_component_amt) || 0;
+      const fAmt =
+        fLtr > 0 && fRate > 0
+          ? Math.round(fLtr * fRate * 100) / 100
+          : manualAmt > 0
+          ? manualAmt
+          : Math.round((dieselComp + cashComp) * 100) / 100;
+      fe.amount = fAmt;
+      totalLtr += fLtr;
+      totalFuelAmt += fAmt;
+    }
+    this.diesel_ltr = Math.round(totalLtr * 100) / 100;
+    this.diesel_amount = Math.round(totalFuelAmt * 100) / 100;
     this.fuel_expense = this.diesel_amount;
+    if (this.diesel_ltr > 0) {
+      this.diesel_rate = Math.round((this.diesel_amount / this.diesel_ltr) * 100) / 100;
+    }
+    this.fuel_pump = this.fuel_entries.map((f) => f.pump_name).filter(Boolean).join(', ') || this.fuel_pump;
+    this.diesel_slip_no = this.fuel_entries.map((f) => f.diesel_slip_no).filter(Boolean).join(', ') || this.diesel_slip_no;
+  } else {
+    // Legacy single Diesel Amount calculation if litres and rate provided
+    const ltr = Number(this.diesel_ltr) || 0;
+    const rate = Number(this.diesel_rate) || 0;
+    if (ltr > 0 && rate > 0) {
+      this.diesel_amount = Math.round(ltr * rate * 100) / 100;
+    }
+    if (this.diesel_amount && !this.fuel_expense) {
+      this.fuel_expense = this.diesel_amount;
+    }
+  }
+
+  // Per-Day Detention Calculator (days * rate)
+  const dDays = Number(this.detention_days) || 0;
+  const dRate = Number(this.detention_rate_per_day) || 0;
+  if (dDays > 0 && dRate > 0 && (this.isModified('detention_days') || this.isModified('detention_rate_per_day') || !this.detention_charge)) {
+    this.detention_charge = Math.round(dDays * dRate * 100) / 100;
+  }
+
+  // Market Vehicle Settlement Ledger: Net Balance = Agreed Hire Charge - Company-Paid Deductions
+  const isMarketLR = this.vehicle_type === VEHICLE_TYPES.MARKET || this.vehicle_ownership_snapshot === 'MARKET' || (Number(this.hire_charge) || 0) > 0;
+  if (isMarketLR) {
+    const paidByMap = this.expense_paid_by || {};
+    let deductions = 0;
+
+    if (Array.isArray(this.fuel_entries) && this.fuel_entries.length > 0) {
+      deductions += this.fuel_entries
+        .filter((fe) => (fe.paid_by || 'Company') === 'Company')
+        .reduce((acc, fe) => acc + (Number(fe.amount) || 0), 0);
+    } else {
+      deductions += Number(this.diesel_amount || this.fuel_expense) || 0;
+    }
+
+    const paidKeyAmounts = [
+      ['driver_advance', Number(this.driver_advance || this.kick_off_money) || 0],
+      ['detention_charge', Number(this.detention_charge) || 0],
+      ['loading_charge', Number(this.loading_charge) || 0],
+      ['weighment_charge', Number(this.weighment_charge) || 0],
+      ['washing_charge', Number(this.washing_charge) || 0],
+      ['handling_charge', Number(this.handling_charge) || 0],
+      ['repair_charge', Number(this.repair_charge) || 0],
+      ['kb_amount', Number(this.kb_amount) || 0],
+      ['extra_charge', Number(this.extra_charge) || 0],
+      ['toll_expense', Number(this.toll_expense) || 0],
+    ];
+    for (const [k, amt] of paidKeyAmounts) {
+      if (amt > 0 && (paidByMap[k] || 'Company') === 'Company') {
+        deductions += amt;
+      }
+    }
+    if (Array.isArray(this.charges_breakdown)) {
+      for (const cb of this.charges_breakdown) {
+        const cbAmt = Number(cb.amount ?? cb.bill_amt) || 0;
+        if (cbAmt > 0 && (cb.paid_by || 'Company') === 'Company') {
+          deductions += cbAmt;
+        }
+      }
+    }
+    const baseHire = Number(this.hire_charge || this.truck_freight || this.freight_amount) || 0;
+    this.market_deduction_total = Math.round(deductions * 100) / 100;
+    this.market_net_payable = Math.round((baseHire - this.market_deduction_total) * 100) / 100;
+  } else {
+    this.market_deduction_total = 0;
+    this.market_net_payable = 0;
   }
 
   // Auto-calculate Net Balance Freight
-  const freight = Number(this.truck_freight || this.freight_amount) || 0;
+  const freight = isMarketLR ? Number(this.hire_charge || this.truck_freight || this.freight_amount) || 0 : (Number(this.truck_freight || this.freight_amount) || 0);
   const adv = Number(this.driver_advance || this.kick_off_money) || 0;
   const diesel = Number(this.diesel_amount || this.fuel_expense) || 0;
   this.balance_freight = Math.round((freight - adv - diesel) * 100) / 100;
@@ -748,11 +1130,13 @@ lrSchema.pre('save', function (next) {
     this.financial_year = `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
   }
 
-  // Operation Type & Commercial Doc Classification (Import -> BE, Export -> SB)
+  // Operation Type & Commercial Doc Classification (Import -> BE, Export -> SB, Domestic -> DOM)
   if (!this.operation_type) {
-    this.operation_type = String(this.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export';
+    const bt = String(this.book_type || '').toLowerCase();
+    this.operation_type = bt.includes('import') ? 'Import' : bt.includes('domestic') ? 'Domestic' : 'Export';
   }
-  this.commercial_doc_type = this.operation_type === 'Import' ? 'BE' : 'SB';
+  this.commercial_doc_type =
+    this.operation_type === 'Import' ? 'BE' : this.operation_type === 'Domestic' ? 'DOM' : 'SB';
 
   if (this.isModified('commercial_doc_no') && this.commercial_doc_no !== undefined) {
     this.be_invoice_no = this.commercial_doc_no;
@@ -848,21 +1232,44 @@ lrSchema.pre('save', function (next) {
     (Number(this.repair_charge) || 0) +
     (Number(this.kb_amount) || 0);
 
-  // Sum of all individual trip expenses
+  // Include dynamic charges_breakdown sum as well
+  let dynamicChargesSum = 0;
+  if (Array.isArray(this.charges_breakdown)) {
+    dynamicChargesSum = this.charges_breakdown.reduce(
+      (sum, row) => sum + ((row.paid_by || 'Company') === 'Company' ? (Number(row.amount ?? row.bill_amt) || 0) : 0),
+      0
+    );
+  }
+
+  // Sum of all individual Company-incurred trip expenses
+  const effectiveHire = isMarketLR ? (Number(this.hire_charge) || 0) : 0;
   const expenseSum =
     (Number(this.kick_off_money) || 0) +
     (Number(this.fuel_expense) || 0) +
     (Number(this.toll_expense) || 0) +
     (Number(this.maintenance_expense) || 0) +
     (Number(this.loading_unloading_expense) || 0) +
-    (Number(this.hire_charge) || 0) +
+    effectiveHire +
     surchargesSum +
+    dynamicChargesSum +
     otherSum;
 
   this.total_expense = Math.round(expenseSum * 100) / 100;
 
-  // Profit per LR calculation
-  this.profit = Math.round((freight - this.total_expense) * 100) / 100;
+  // Profit per LR calculation: Sales Billable (Quotation/Freight) minus Actual Trip Purchase/Cost
+  const effectiveSalesRev =
+    Number(this.sales_billing?.total_sales_billable) ||
+    Number(this.sales_billing?.agreed_freight_rate) ||
+    Number(this.truck_freight || this.freight_amount) ||
+    0;
+  if (this.sales_billing) {
+    const baseSalesFreight = Number(this.sales_billing.agreed_freight_rate) || 0;
+    const baseSalesSurcharges = Number(this.sales_billing.billable_charges_total) || 0;
+    if (!this.sales_billing.total_sales_billable && (baseSalesFreight > 0 || baseSalesSurcharges > 0)) {
+      this.sales_billing.total_sales_billable = Math.round((baseSalesFreight + baseSalesSurcharges) * 100) / 100;
+    }
+  }
+  this.profit = Math.round((effectiveSalesRev - this.total_expense) * 100) / 100;
 
   // If status is Closed, lock the LR (SRS Section 8 rule)
   if (this.status === LR_STATUS.CLOSED) {

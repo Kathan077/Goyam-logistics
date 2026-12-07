@@ -12,7 +12,9 @@ export const loginUser = async ({ email, password, req = null }) => {
   const cleanEmail = email.trim().toLowerCase();
 
   // Find user and explicitly select password field
-  const user = await User.findOne({ email: cleanEmail }).select('+password');
+  const user = await User.findOne({ email: cleanEmail })
+    .populate('default_office', 'name code city')
+    .select('+password');
 
   if (!user || !(await user.comparePassword(password))) {
     throw ApiError.unauthorized('Invalid email or password.', ERROR_CODES.INVALID_CREDENTIALS);
@@ -119,7 +121,7 @@ export const createUser = async (userData, adminUser = null, req = null) => {
  * Fetch authenticated user profile
  */
 export const getUserProfile = async (userId) => {
-  const user = await User.findById(userId);
+  const user = await User.findById(userId).populate('default_office', 'name code city');
   if (!user) {
     throw ApiError.notFound('User profile not found.', ERROR_CODES.USER_NOT_FOUND);
   }

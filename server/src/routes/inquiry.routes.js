@@ -11,8 +11,11 @@ const router = Router();
 router.use(authenticate);
 router.use(authorizeModule('inquiries'));
 
+router.get('/next-preview', inquiryController.getNextQuotationPreview);
+router.get('/match-rate', inquiryController.matchCustomerRateCard);
 router.get('/stats', inquiryController.getInquiryStats);
 router.get('/', inquiryController.getInquiries);
+router.get('/:id/quotation-pdf', inquiryController.downloadQuotationPdf);
 router.get('/:id', inquiryController.getInquiryById);
 
 router.post(

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import {
   X,
   Building2,
@@ -18,9 +18,13 @@ import {
   ShieldCheck,
   Upload,
   Download,
-  ExternalLink
+  ExternalLink,
+  Truck
 } from 'lucide-react';
 import customerService from '../../services/customer.service';
+import vehicleService from '../../services/vehicle.service';
+import { consignorService } from '../../services/master.service';
+import ConsignorFormModal from './ConsignorFormModal';
 import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
 import {
@@ -30,6 +34,8 @@ import {
   triggerBlobPdfDownload,
 } from '../../utils/customerDocUtils';
 import './customers.css';
+
+const LazyVehicleFormModal = lazy(() => import('./VehicleFormModal'));
 
 const DESIGNATION_PRESETS = [
   'Director',
@@ -83,7 +89,13 @@ export const CustomerFormModal = ({
   isOpen,
   onClose,
   customerToEdit = null,
-  onSuccess
+  onSuccess,
+  isNested = false,
+  allowQuickVehicle = true,
+  allowQuickSubParty = true,
+  defaultPartyCategory = 'CUSTOMER',
+  defaultCustomerCategory = 'BOTH',
+  prefillOwner = null,
 }) => {
   const isEditMode = Boolean(customerToEdit);
   const { activeCompany } = useAuth();
@@ -93,7 +105,28 @@ export const CustomerFormModal = ({
     company: '',
     code: '',
     name: '',
+    common_name: '',
+    customer_category: 'BOTH',
+    party_category: 'CUSTOMER',
+    ledger_group: 'Sundry Debtors',
+    area_name: '',
+    area_code: '',
     address: '',
+    courier_same_as_gst: false,
+    courier_address: '',
+    courier_city: '',
+    courier_state: '',
+    courier_pincode: '',
+    pincode: '',
+    party_roles: {
+      is_customer: true,
+      is_consignor: false,
+      is_consignee: false,
+      is_billing_party: false,
+      is_cha_forwarder: false,
+    },
+    party_link_rules: [],
+    factory_addresses: [],
     city: '',
     state: '',
     state_code: '',
@@ -111,12 +144,48 @@ export const CustomerFormModal = ({
     ref_type: '',
     ref_person_name: '',
     ref_person_designation: '',
+    billing_mode: 'DIRECT',
+    billing_party: '',
+    billing_party_name: '',
+    billing_party_gstin: '',
+    billing_party_pan: '',
+    billing_party_address: '',
+    billing_party_city: '',
+    billing_party_state: '',
+    billing_party_state_code: '',
+    billing_party_contact_person: '',
+    billing_party_phone: '',
+    billing_party_email: '',
+    billing_party_tds: '',
     tds: '',
     opening_balance_cr: '',
     opening_balance_db: '',
     opening_balance_bills: [],
     documents: buildInitialCustomerDocuments(),
     isActive: true,
+  });
+
+  // Quick CHA / Forwarder & Billing Party Popup states (keep hooks before early return)
+  const [showQuickSubPartyModal, setShowQuickSubPartyModal] = useState(false);
+  const [quickSubPartyTarget, setQuickSubPartyTarget] = useState('CHA');
+  const [autoRegisterCha, setAutoRegisterCha] = useState(true);
+  const [autoRegisterBillingParty, setAutoRegisterBillingParty] = useState(true);
+  const [showBillingPopup, setShowBillingPopup] = useState(false);
+  const [billingPopupError, setBillingPopupError] = useState('');
+  const [billingDraft, setBillingDraft] = useState({
+    billing_mode: 'CUSTOM_BILLING_PARTY',
+    billing_party: '',
+    billing_party_name: '',
+    billing_party_gstin: '',
+    billing_party_pan: '',
+    billing_party_address: '',
+    billing_party_city: '',
+    billing_party_state: '',
+    billing_party_state_code: '',
+    billing_party_contact_person: '',
+    billing_party_phone: '',
+    billing_party_email: '',
+    billing_party_tds: '',
   });
 
   // Pending document files queued on New Customer creation before customer ID exists
@@ -126,6 +195,17 @@ export const CustomerFormModal = ({
 
   // Available customers for "Referred By / Customer Reference" dropdown
   const [referenceOptions, setReferenceOptions] = useState([]);
+
+  // Bidirectional Vehicle Master Owner Sync state
+  const [allVehicles, setAllVehicles] = useState([]);
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState([]);
+  const [attachVehiclePick, setAttachVehiclePick] = useState('');
+  const [showQuickVehicleModal, setShowQuickVehicleModal] = useState(false);
+
+  // Linked Consignors & Consignees (Multi-link per Customer)
+  const [linkedConsignors, setLinkedConsignors] = useState([]);
+  const [pendingConsignorIds, setPendingConsignorIds] = useState([]);
+  const [showConsignorModal, setShowConsignorModal] = useState(false);
 
   // State for adding a new bill line in "Balance Brief Information"
   const [newBill, setNewBill] = useState({
@@ -146,10 +226,59 @@ export const CustomerFormModal = ({
           company: customerToEdit.company?._id || customerToEdit.company || activeCompany?._id || '',
           code: customerToEdit.code || '',
           name: customerToEdit.name || '',
+          common_name: customerToEdit.common_name || '',
+          customer_category: customerToEdit.customer_category || 'BOTH',
+          party_category: customerToEdit.party_category || 'CUSTOMER',
+          area_name: customerToEdit.area_name || '',
+          area_code: customerToEdit.area_code || '',
           address: customerToEdit.address || '',
+          pincode: customerToEdit.pincode || '',
+          party_roles: {
+            is_customer: customerToEdit.party_roles?.is_customer !== false,
+            is_consignor: Boolean(customerToEdit.party_roles?.is_consignor),
+            is_consignee: Boolean(customerToEdit.party_roles?.is_consignee),
+            is_billing_party: Boolean(customerToEdit.party_roles?.is_billing_party),
+            is_cha_forwarder:
+              Boolean(customerToEdit.party_roles?.is_cha_forwarder) ||
+              customerToEdit.customer_category === 'CHA_FORWARDER',
+          },
+          party_link_rules: Array.isArray(customerToEdit.party_link_rules)
+            ? customerToEdit.party_link_rules.map((r) => ({
+                operation_type: r.operation_type || 'All',
+                consignor_id: r.consignor_id?._id || r.consignor_id || '',
+                consignor_name: r.consignor_id?.name || r.consignor_name || '',
+                consignee_id: r.consignee_id?._id || r.consignee_id || '',
+                consignee_name: r.consignee_id?.name || r.consignee_name || '',
+                billing_party_id: r.billing_party_id?._id || r.billing_party_id || '',
+                billing_party_name: r.billing_party_id?.name || r.billing_party_name || '',
+                factory_unit_number: r.factory_unit_number || '',
+                is_default: Boolean(r.is_default),
+                notes: r.notes || '',
+              }))
+            : [],
+          factory_addresses: Array.isArray(customerToEdit.factory_addresses)
+            ? customerToEdit.factory_addresses.map((fa, faIdx) => ({
+                unit_number: fa.unit_number || `Unit ${faIdx + 1}`,
+                unit_name: fa.unit_name || '',
+                area_name: fa.area_name || '',
+                area_code: fa.area_code || '',
+                address: fa.address || '',
+                city: fa.city || '',
+                state: fa.state || '',
+                pincode: fa.pincode || '',
+                contact_person: fa.contact_person || '',
+                contact_no: fa.contact_no || '',
+              }))
+            : [],
           city: customerToEdit.city || '',
           state: customerToEdit.state || '',
           state_code: customerToEdit.state_code || '',
+          ledger_group: customerToEdit.ledger_group || (['VEHICLE_OWNER', 'TRANSPORTER'].includes(customerToEdit.party_category) ? 'Sundry Creditors' : 'Sundry Debtors'),
+          courier_same_as_gst: Boolean(customerToEdit.courier_same_as_gst),
+          courier_address: customerToEdit.courier_address || '',
+          courier_city: customerToEdit.courier_city || '',
+          courier_state: customerToEdit.courier_state || '',
+          courier_pincode: customerToEdit.courier_pincode || '',
           gstin: customerToEdit.gstin || '',
           pan_no: customerToEdit.pan_no || '',
           contact_person: customerToEdit.contact_person || '',
@@ -172,6 +301,33 @@ export const CustomerFormModal = ({
           ref_type: customerToEdit.ref_type || '',
           ref_person_name: customerToEdit.ref_person_name || '',
           ref_person_designation: customerToEdit.ref_person_designation || '',
+          billing_mode: customerToEdit.billing_mode || 'DIRECT',
+          billing_party: customerToEdit.billing_party?._id || customerToEdit.billing_party || '',
+          billing_party_name:
+            customerToEdit.billing_party?.name || customerToEdit.billing_party_name || customerToEdit.name || '',
+          billing_party_gstin:
+            customerToEdit.billing_party?.gstin || customerToEdit.billing_party_gstin || '',
+          billing_party_pan:
+            customerToEdit.billing_party?.pan_no || customerToEdit.billing_party_pan || '',
+          billing_party_address:
+            customerToEdit.billing_party?.address || customerToEdit.billing_party_address || '',
+          billing_party_city:
+            customerToEdit.billing_party?.city || customerToEdit.billing_party_city || '',
+          billing_party_state:
+            customerToEdit.billing_party?.state || customerToEdit.billing_party_state || '',
+          billing_party_state_code:
+            customerToEdit.billing_party?.state_code || customerToEdit.billing_party_state_code || '',
+          billing_party_contact_person:
+            customerToEdit.billing_party?.contact_person || customerToEdit.billing_party_contact_person || '',
+          billing_party_phone:
+            customerToEdit.billing_party?.phone ||
+            customerToEdit.billing_party?.contact_no ||
+            customerToEdit.billing_party_phone ||
+            '',
+          billing_party_email:
+            customerToEdit.billing_party?.email || customerToEdit.billing_party_email || '',
+          billing_party_tds:
+            customerToEdit.billing_party?.tds || customerToEdit.billing_party_tds || '',
           tds: customerToEdit.tds || '',
           opening_balance_cr: customerToEdit.opening_balance_cr ?? '',
           opening_balance_db: customerToEdit.opening_balance_db ?? '',
@@ -181,22 +337,57 @@ export const CustomerFormModal = ({
           documents: buildInitialCustomerDocuments(customerToEdit.documents),
           isActive: customerToEdit.isActive !== false,
         });
+        const initialOwnedIds = Array.isArray(customerToEdit.owned_vehicles)
+          ? customerToEdit.owned_vehicles
+              .map((ov) => (typeof ov?.vehicle === 'object' ? ov.vehicle?._id : ov?.vehicle))
+              .filter(Boolean)
+          : [];
+        setSelectedVehicleIds(initialOwnedIds);
       } else {
+        const initGst = (prefillOwner?.gstin || '').toUpperCase();
+        const initPan =
+          (prefillOwner?.pan_no || '').toUpperCase() ||
+          (initGst.length >= 12 ? initGst.substring(2, 12) : '');
+        const initStateCode = initGst.length >= 2 ? initGst.substring(0, 2) : '';
+        const initPhone = prefillOwner?.phone || '';
+        const initName = prefillOwner?.name || '';
+
         setFormData({
           company: activeCompany?._id || '',
           code: '',
-          name: '',
+          name: initName,
+          common_name: initName,
+          customer_category: defaultCustomerCategory || 'BOTH',
+          party_category: defaultPartyCategory || 'CUSTOMER',
+          ledger_group: ['VEHICLE_OWNER', 'TRANSPORTER'].includes(defaultPartyCategory) ? 'Sundry Creditors' : 'Sundry Debtors',
+          area_name: '',
+          area_code: '',
           address: '',
+          courier_same_as_gst: false,
+          courier_address: '',
+          courier_city: '',
+          courier_state: '',
+          courier_pincode: '',
+          pincode: '',
+          party_roles: {
+            is_customer: true,
+            is_consignor: false,
+            is_consignee: false,
+            is_billing_party: false,
+            is_cha_forwarder: defaultCustomerCategory === 'CHA_FORWARDER',
+          },
+          party_link_rules: [],
+          factory_addresses: [],
           city: '',
           state: '',
-          state_code: '',
-          gstin: '',
-          pan_no: '',
-          contact_person: '',
-          phone: '',
-          contact_no: '',
+          state_code: initStateCode,
+          gstin: initGst,
+          pan_no: initPan,
+          contact_person: initName,
+          phone: initPhone,
+          contact_no: initPhone,
           email: '',
-          contact_persons: buildDefaultContactPersons(),
+          contact_persons: buildDefaultContactPersons([], initName, initPhone),
           remarks: '',
           referred_by: '',
           referred_by_name: '',
@@ -204,6 +395,19 @@ export const CustomerFormModal = ({
           ref_type: '',
           ref_person_name: '',
           ref_person_designation: '',
+          billing_mode: 'DIRECT',
+          billing_party: '',
+          billing_party_name: initName,
+          billing_party_gstin: initGst,
+          billing_party_pan: initPan,
+          billing_party_address: '',
+          billing_party_city: '',
+          billing_party_state: '',
+          billing_party_state_code: initStateCode,
+          billing_party_contact_person: initName,
+          billing_party_phone: initPhone,
+          billing_party_email: '',
+          billing_party_tds: '',
           tds: '',
           opening_balance_cr: '',
           opening_balance_db: '',
@@ -211,14 +415,32 @@ export const CustomerFormModal = ({
           documents: buildInitialCustomerDocuments(),
           isActive: true,
         });
+        setSelectedVehicleIds([]);
       }
+      setAttachVehiclePick('');
+      setShowQuickVehicleModal(false);
+      setShowConsignorModal(false);
+      setPendingConsignorIds([]);
+      if (customerToEdit?._id) {
+        consignorService
+          .getConsignors({ customer_id: customerToEdit._id, isActive: true, limit: 100 })
+          .then((res) => {
+            const list = res?.data?.items || res?.data || [];
+            setLinkedConsignors(Array.isArray(list) ? list : []);
+          })
+          .catch(() => setLinkedConsignors([]));
+      } else {
+        setLinkedConsignors([]);
+      }
+      setShowBillingPopup(false);
+      setBillingPopupError('');
       setPendingDocFiles({});
       setUploadingDocType('');
       setNewBill({ against_bill: '', bill_date: '', amount: '' });
       setErrors({});
       setServerError(null);
 
-      // Load existing customers for Referred By dropdown
+      // Load existing customers (for Referred By) & Vehicles (for Owner Fleet Sync)
       customerService
         .getCustomers({ company: activeCompany?._id, limit: 500 })
         .then((res) => {
@@ -226,8 +448,16 @@ export const CustomerFormModal = ({
           setReferenceOptions(Array.isArray(list) ? list : []);
         })
         .catch(() => setReferenceOptions([]));
+
+      vehicleService
+        .getVehicles({ limit: 500 })
+        .then((res) => {
+          const vList = res?.data?.vehicles || res?.data || [];
+          setAllVehicles(Array.isArray(vList) ? vList : []);
+        })
+        .catch(() => setAllVehicles([]));
     }
-  }, [isOpen, customerToEdit, activeCompany]);
+  }, [isOpen, customerToEdit, activeCompany, defaultPartyCategory, prefillOwner]);
 
   if (!isOpen) return null;
 
@@ -259,6 +489,15 @@ export const CustomerFormModal = ({
         updated.contact_no = val;
       } else if (name === 'contact_no') {
         updated.phone = val;
+      }
+
+      // Auto-map Accounting Ledger Group when Party Category changes
+      if (name === 'party_category') {
+        if (['VEHICLE_OWNER', 'TRANSPORTER'].includes(val) && prev.ledger_group === 'Sundry Debtors') {
+          updated.ledger_group = 'Sundry Creditors';
+        } else if (['CUSTOMER', 'BOTH'].includes(val) && prev.ledger_group === 'Sundry Creditors') {
+          updated.ledger_group = 'Sundry Debtors';
+        }
       }
 
       return updated;
@@ -536,9 +775,51 @@ export const CustomerFormModal = ({
 
       const payload = {
         name: formData.name.trim(),
+        common_name: (formData.common_name || '').trim(),
+        customer_category: formData.customer_category || 'BOTH',
+        area_name: (formData.area_name || '').trim(),
+        area_code: (formData.area_code || '').trim().toUpperCase(),
+        pincode: (formData.pincode || '').trim(),
+        party_roles: formData.party_roles,
+        party_link_rules: (formData.party_link_rules || [])
+          .map((r) => ({
+            operation_type: r.operation_type || 'All',
+            consignor_id: r.consignor_id || null,
+            consignor_name: (r.consignor_name || '').trim(),
+            consignee_id: r.consignee_id || null,
+            consignee_name: (r.consignee_name || '').trim(),
+            billing_party_id: r.billing_party_id || null,
+            billing_party_name: (r.billing_party_name || '').trim(),
+            factory_unit_number: (r.factory_unit_number || '').trim(),
+            is_default: Boolean(r.is_default),
+            notes: (r.notes || '').trim(),
+          }))
+          .filter((r) => r.consignor_name || r.consignee_name || r.billing_party_name || r.consignor_id || r.consignee_id || r.billing_party_id),
         code: formData.code.trim() || undefined,
         company: formData.company || activeCompany?._id || undefined,
+        party_category: formData.party_category || 'CUSTOMER',
+        ledger_group: formData.ledger_group || 'Sundry Debtors',
+        owned_vehicle_ids: selectedVehicleIds,
         address: formData.address.trim(),
+        courier_same_as_gst: Boolean(formData.courier_same_as_gst),
+        courier_address: (formData.courier_same_as_gst ? formData.address : formData.courier_address || '').trim(),
+        courier_city: (formData.courier_same_as_gst ? formData.city : formData.courier_city || '').trim(),
+        courier_state: (formData.courier_same_as_gst ? formData.state : formData.courier_state || '').trim(),
+        courier_pincode: (formData.courier_same_as_gst ? formData.pincode : formData.courier_pincode || '').trim(),
+        factory_addresses: (formData.factory_addresses || [])
+          .map((fa, idx) => ({
+            unit_number: (fa.unit_number || '').trim() || `Unit ${idx + 1}`,
+            unit_name: (fa.unit_name || '').trim(),
+            area_name: (fa.area_name || '').trim(),
+            area_code: (fa.area_code || '').trim().toUpperCase(),
+            address: (fa.address || '').trim(),
+            city: (fa.city || '').trim(),
+            state: (fa.state || '').trim(),
+            pincode: (fa.pincode || '').trim(),
+            contact_person: (fa.contact_person || '').trim(),
+            contact_no: (fa.contact_no || '').trim(),
+          }))
+          .filter((fa) => fa.unit_name || fa.address || fa.city || fa.pincode || fa.area_name || fa.area_code),
         city: formData.city.trim(),
         state: formData.state.trim(),
         state_code: formData.state_code.trim(),
@@ -556,6 +837,21 @@ export const CustomerFormModal = ({
         ref_type: (formData.ref_type || '').trim(),
         ref_person_name: (formData.ref_person_name || '').trim(),
         ref_person_designation: (formData.ref_person_designation || '').trim(),
+        auto_register_cha: autoRegisterCha,
+        auto_register_billing_party: autoRegisterBillingParty,
+        billing_mode: formData.billing_mode || 'DIRECT',
+        billing_party: formData.billing_party || null,
+        billing_party_name: (formData.billing_party_name || '').trim(),
+        billing_party_gstin: (formData.billing_party_gstin || '').trim().toUpperCase(),
+        billing_party_pan: (formData.billing_party_pan || '').trim().toUpperCase(),
+        billing_party_address: (formData.billing_party_address || '').trim(),
+        billing_party_city: (formData.billing_party_city || '').trim(),
+        billing_party_state: (formData.billing_party_state || '').trim(),
+        billing_party_state_code: (formData.billing_party_state_code || '').trim(),
+        billing_party_contact_person: (formData.billing_party_contact_person || '').trim(),
+        billing_party_phone: (formData.billing_party_phone || '').trim(),
+        billing_party_email: (formData.billing_party_email || '').trim().toLowerCase(),
+        billing_party_tds: (formData.billing_party_tds || '').trim(),
         tds: formData.tds.trim(),
         opening_balance_cr: parseFloat(formData.opening_balance_cr) || 0,
         opening_balance_db: parseFloat(formData.opening_balance_db) || 0,
@@ -584,6 +880,12 @@ export const CustomerFormModal = ({
       } else {
         const res = await customerService.createCustomer(payload);
         createdCustomer = res?.data || res;
+      }
+
+      if (createdCustomer?._id && pendingConsignorIds.length > 0) {
+        for (const pcId of pendingConsignorIds) {
+          await consignorService.updateConsignor(pcId, { customer_id: createdCustomer._id }).catch(() => {});
+        }
       }
 
       // Upload any queued files selected before saving (or new files pending upload)
@@ -618,8 +920,194 @@ export const CustomerFormModal = ({
     0
   );
 
+  const handleAttachExistingVehicle = (vehId) => {
+    if (!vehId) return;
+    setSelectedVehicleIds((prev) => (prev.includes(vehId) ? prev : [...prev, vehId]));
+    setAttachVehiclePick('');
+    setFormData((prev) => ({
+      ...prev,
+      party_category: prev.party_category === 'CUSTOMER' ? 'BOTH' : prev.party_category,
+    }));
+  };
+
+  const handleDetachVehicle = (vehId) => {
+    setSelectedVehicleIds((prev) => prev.filter((id) => id !== vehId));
+  };
+
+  const handleQuickVehicleCreated = (createdVeh) => {
+    const vObj = createdVeh?.data || createdVeh;
+    if (!vObj?._id) return;
+    setAllVehicles((prev) => {
+      const exists = prev.some((v) => v._id === vObj._id);
+      return exists ? prev.map((v) => (v._id === vObj._id ? vObj : v)) : [vObj, ...prev];
+    });
+    setSelectedVehicleIds((prev) => (prev.includes(vObj._id) ? prev : [...prev, vObj._id]));
+    setFormData((prev) => ({
+      ...prev,
+      party_category: prev.party_category === 'CUSTOMER' ? 'BOTH' : prev.party_category,
+    }));
+  };
+
+  const applyBillingPartyFromDoc = (docObj, modeOverride = null) => {
+    if (!docObj) return;
+    setFormData((prev) => ({
+      ...prev,
+      ...(modeOverride ? { billing_mode: modeOverride } : {}),
+      billing_party: docObj._id || '',
+      billing_party_name: docObj.name || '',
+      billing_party_gstin: docObj.gstin || '',
+      billing_party_pan: docObj.pan_no || '',
+      billing_party_address: docObj.address || '',
+      billing_party_city: docObj.city || '',
+      billing_party_state: docObj.state || '',
+      billing_party_state_code: docObj.state_code || '',
+      billing_party_contact_person: docObj.contact_person || '',
+      billing_party_phone: docObj.phone || docObj.contact_no || '',
+      billing_party_email: docObj.email || '',
+      billing_party_tds: docObj.tds || '',
+    }));
+  };
+
+  const openBillingPopup = (modeOverride = null) => {
+    const nextMode = modeOverride || (formData.billing_mode === 'REFERRED_PARTY' ? 'REFERRED_PARTY' : 'CUSTOM_BILLING_PARTY');
+    const isFreshFromDirect = formData.billing_mode === 'DIRECT' && nextMode === 'CUSTOM_BILLING_PARTY';
+    setBillingPopupError('');
+    setBillingDraft({
+      billing_mode: nextMode,
+      billing_party: isFreshFromDirect ? '' : (formData.billing_party || ''),
+      billing_party_name: isFreshFromDirect ? '' : (formData.billing_party_name || ''),
+      billing_party_gstin: isFreshFromDirect ? '' : (formData.billing_party_gstin || ''),
+      billing_party_pan: isFreshFromDirect ? '' : (formData.billing_party_pan || ''),
+      billing_party_address: isFreshFromDirect ? '' : (formData.billing_party_address || ''),
+      billing_party_city: isFreshFromDirect ? '' : (formData.billing_party_city || ''),
+      billing_party_state: isFreshFromDirect ? '' : (formData.billing_party_state || ''),
+      billing_party_state_code: isFreshFromDirect ? '' : (formData.billing_party_state_code || ''),
+      billing_party_contact_person: isFreshFromDirect ? '' : (formData.billing_party_contact_person || ''),
+      billing_party_phone: isFreshFromDirect ? '' : (formData.billing_party_phone || ''),
+      billing_party_email: isFreshFromDirect ? '' : (formData.billing_party_email || ''),
+      billing_party_tds: isFreshFromDirect ? '' : (formData.billing_party_tds || ''),
+    });
+    setShowBillingPopup(true);
+  };
+
+  const handleSaveBillingPopup = () => {
+    if (!String(billingDraft.billing_party_name || '').trim()) {
+      setBillingPopupError('Billing Party Name is required.');
+      return;
+    }
+    setFormData((prev) => ({
+      ...prev,
+      billing_mode: billingDraft.billing_mode || 'CUSTOM_BILLING_PARTY',
+      billing_party: billingDraft.billing_party || '',
+      billing_party_name: (billingDraft.billing_party_name || '').trim(),
+      billing_party_gstin: (billingDraft.billing_party_gstin || '').trim().toUpperCase(),
+      billing_party_pan: (billingDraft.billing_party_pan || '').trim().toUpperCase(),
+      billing_party_address: (billingDraft.billing_party_address || '').trim(),
+      billing_party_city: (billingDraft.billing_party_city || '').trim(),
+      billing_party_state: (billingDraft.billing_party_state || '').trim(),
+      billing_party_state_code: (billingDraft.billing_party_state_code || '').trim(),
+      billing_party_contact_person: (billingDraft.billing_party_contact_person || '').trim(),
+      billing_party_phone: (billingDraft.billing_party_phone || '').trim(),
+      billing_party_email: (billingDraft.billing_party_email || '').trim().toLowerCase(),
+      billing_party_tds: (billingDraft.billing_party_tds || '').trim(),
+    }));
+    setBillingPopupError('');
+    setShowBillingPopup(false);
+  };
+
+  const handleBillingModeChange = (mode) => {
+    if (mode === 'DIRECT') {
+      setFormData((prev) => ({
+        ...prev,
+        billing_mode: 'DIRECT',
+        billing_party: '',
+        billing_party_name: prev.name || '',
+        billing_party_gstin: prev.gstin || '',
+        billing_party_pan: prev.pan_no || '',
+        billing_party_address: prev.address || '',
+        billing_party_city: prev.city || '',
+        billing_party_state: prev.state || '',
+        billing_party_state_code: prev.state_code || '',
+        billing_party_contact_person: prev.contact_person || '',
+        billing_party_phone: prev.phone || prev.contact_no || '',
+        billing_party_email: prev.email || '',
+        billing_party_tds: prev.tds || '',
+      }));
+    } else if (mode === 'REFERRED_PARTY') {
+      const matchedRef =
+        referenceOptions.find((c) => c._id === formData.referred_by) ||
+        referenceOptions.find(
+          (c) =>
+            formData.ref_company_name &&
+            c.name?.trim().toLowerCase() === formData.ref_company_name.trim().toLowerCase()
+        );
+      setFormData((prev) => ({
+        ...prev,
+        billing_mode: 'REFERRED_PARTY',
+        billing_party: matchedRef?._id || prev.referred_by || '',
+        billing_party_name: matchedRef?.name || prev.ref_company_name || '',
+        billing_party_gstin: matchedRef?.gstin || '',
+        billing_party_pan: matchedRef?.pan_no || '',
+        billing_party_address: matchedRef?.address || '',
+        billing_party_city: matchedRef?.city || '',
+        billing_party_state: matchedRef?.state || '',
+        billing_party_state_code: matchedRef?.state_code || '',
+        billing_party_contact_person: matchedRef?.contact_person || prev.ref_person_name || '',
+        billing_party_phone: matchedRef?.phone || matchedRef?.contact_no || '',
+        billing_party_email: matchedRef?.email || '',
+        billing_party_tds: matchedRef?.tds || '',
+      }));
+    } else {
+      setFormData((prev) => ({
+        ...prev,
+        billing_mode: 'CUSTOM_BILLING_PARTY',
+      }));
+      openBillingPopup('CUSTOM_BILLING_PARTY');
+    }
+  };
+
+  const handleQuickSubPartyCreated = (createdDoc) => {
+    const cObj = createdDoc?.data || createdDoc;
+    if (!cObj?._id) return;
+    setReferenceOptions((prev) => {
+      const exists = prev.some((c) => c._id === cObj._id);
+      return exists ? prev.map((c) => (c._id === cObj._id ? cObj : c)) : [cObj, ...prev];
+    });
+    if (quickSubPartyTarget === 'CHA') {
+      setFormData((prev) => ({
+        ...prev,
+        referred_by: cObj._id,
+        referred_by_name: cObj.name || '',
+        ref_company_name: cObj.name || '',
+        ref_type: prev.ref_type || 'CHA / Forwarder',
+        ...(prev.billing_mode === 'REFERRED_PARTY'
+          ? {
+              billing_party: cObj._id,
+              billing_party_name: cObj.name || '',
+              billing_party_gstin: cObj.gstin || '',
+              billing_party_pan: cObj.pan_no || '',
+              billing_party_address: cObj.address || '',
+              billing_party_city: cObj.city || '',
+              billing_party_state: cObj.state || '',
+              billing_party_state_code: cObj.state_code || '',
+              billing_party_contact_person: cObj.contact_person || '',
+              billing_party_phone: cObj.phone || cObj.contact_no || '',
+              billing_party_email: cObj.email || '',
+              billing_party_tds: cObj.tds || '',
+            }
+          : {}),
+      }));
+    } else {
+      applyBillingPartyFromDoc(cObj, 'CUSTOM_BILLING_PARTY');
+    }
+  };
+
   return (
-    <div className="modal-overlay-backdrop" onClick={onClose}>
+    <div
+      className="modal-overlay-backdrop"
+      style={isNested ? { zIndex: 1300 } : undefined}
+      onClick={onClose}
+    >
       <div
         className="customer-modal-window modal-window-large"
         onClick={(e) => e.stopPropagation()}
@@ -679,12 +1167,61 @@ export const CustomerFormModal = ({
                     <div className="category-header-icon-pill">
                       <Building2 size={14} />
                     </div>
-                    <span>1. Company Profile & Details</span>
+                    <span>1. Company Profile &amp; Unified Party Roles</span>
                   </div>
-                  <span className="category-section-step-pill">Entity Profile</span>
+                  <span className="category-section-step-pill">Single-Entry Profile</span>
                 </div>
 
-                <div className="form-grid-row form-grid-code-name">
+                {/* 4-Role Checkboxes: Single Master Entry Fulfills Customer / Consignor / Consignee / Billing */}
+                <div style={{ background: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '9px', padding: '8px 10px', marginBottom: '10px' }}>
+                  <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#475569', marginBottom: '5px', textTransform: 'uppercase' }}>
+                    Active Party Roles (Single Entry Used Everywhere Checked)
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    {[
+                      { key: 'is_customer', label: 'Customer', color: '#1D4ED8' },
+                      { key: 'is_consignor', label: 'Consignor (Dispatch)', color: '#C2410C' },
+                      { key: 'is_consignee', label: 'Consignee (Delivery)', color: '#047857' },
+                      { key: 'is_billing_party', label: 'Billing Party (Invoice)', color: '#7C3AED' },
+                      { key: 'is_cha_forwarder', label: 'CHA / Forwarder', color: '#0369A1' },
+                    ].map((r) => (
+                      <label
+                        key={r.key}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          color: formData.party_roles?.[r.key] ? r.color : '#64748B',
+                          cursor: 'pointer',
+                          background: formData.party_roles?.[r.key] ? '#FFFFFF' : 'transparent',
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          border: `1px solid ${formData.party_roles?.[r.key] ? r.color : '#E2E8F0'}`,
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(formData.party_roles?.[r.key])}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              party_roles: {
+                                ...(prev.party_roles || {}),
+                                [r.key]: e.target.checked,
+                              },
+                            }))
+                          }
+                          style={{ accentColor: r.color }}
+                        />
+                        <span>{r.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="form-grid-row" style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr 1.2fr', gap: '10px' }}>
                   <div className="form-group-field">
                     <label className="field-label">Customer Code</label>
                     <input
@@ -699,7 +1236,7 @@ export const CustomerFormModal = ({
 
                   <div className="form-group-field">
                     <label className="field-label">
-                      Customer / Company Name <span className="required-star">*</span>
+                      Legal / Company Name <span className="required-star">*</span>
                     </label>
                     <input
                       type="text"
@@ -712,13 +1249,108 @@ export const CustomerFormModal = ({
                     />
                     {errors.name && <span className="field-error-hint">{errors.name}</span>}
                   </div>
+
+                  <div className="form-group-field">
+                    <label className="field-label">Common / Trade Name</label>
+                    <input
+                      type="text"
+                      name="common_name"
+                      placeholder="Short / Popular name (e.g. AB Logistics)"
+                      value={formData.common_name}
+                      onChange={handleChange}
+                      className="field-input"
+                    />
+                  </div>
+                </div>
+
+                <div className="form-grid-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 0.7fr', gap: '10px' }}>
+                  <div className="form-group-field">
+                    <label className="field-label">Customer Category (Exim)</label>
+                    <select
+                      name="customer_category"
+                      value={formData.customer_category}
+                      onChange={handleChange}
+                      className="field-input font-bold"
+                    >
+                      <option value="EXPORTER">Exporter</option>
+                      <option value="IMPORTER">Importer</option>
+                      <option value="BOTH">Importer &amp; Exporter (Both)</option>
+                      <option value="CHA_FORWARDER">CHA / Forwarder</option>
+                      <option value="DOMESTIC">Domestic Cargo Party</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group-field">
+                    <label className="field-label">Party / Fleet Role</label>
+                    <select
+                      name="party_category"
+                      value={formData.party_category}
+                      onChange={handleChange}
+                      className="field-input font-bold"
+                    >
+                      <option value="CUSTOMER">Customer / Billing Party</option>
+                      <option value="VEHICLE_OWNER">Vehicle Owner / Fleet</option>
+                      <option value="TRANSPORTER">Transporter / Broker</option>
+                      <option value="BOTH">Both (Customer &amp; Owner)</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group-field">
+                    <label className="field-label">Account / Ledger Group</label>
+                    <select
+                      name="ledger_group"
+                      value={formData.ledger_group || 'Sundry Debtors'}
+                      onChange={handleChange}
+                      className="field-input font-bold"
+                      style={{ color: formData.ledger_group === 'Sundry Creditors' ? '#B45309' : '#047857' }}
+                    >
+                      <option value="Sundry Debtors">Sundry Debtors (Customer)</option>
+                      <option value="Sundry Creditors">Sundry Creditors (Vendor/Owner)</option>
+                      <option value="Other">Other Ledger</option>
+                    </select>
+                  </div>
+
+                  <div className="form-group-field">
+                    <label className="field-label">Common Area Name</label>
+                    <input
+                      type="text"
+                      name="area_name"
+                      placeholder="e.g. Sanand GIDC"
+                      value={formData.area_name}
+                      onChange={handleChange}
+                      className="field-input"
+                    />
+                  </div>
+
+                  <div className="form-group-field">
+                    <label className="field-label">Area Code</label>
+                    <input
+                      type="text"
+                      name="area_code"
+                      placeholder="SND-01"
+                      value={formData.area_code}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          area_code: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      className="field-input font-mono font-bold text-uppercase"
+                    />
+                  </div>
                 </div>
 
                 <div className="form-group-field">
-                  <label className="field-label">Full Address</label>
+                  <label className="field-label">
+                    GST / Registered Address
+                    <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600, marginLeft: '6px' }}>
+                      (Statutory Tax Invoice / GST Address)
+                    </span>
+                  </label>
                   <textarea
                     name="address"
-                    placeholder="Office / Factory plot address, Industrial area..."
+                    placeholder="Registered GST billing office address..."
                     value={formData.address}
                     onChange={handleChange}
                     className="field-textarea"
@@ -726,13 +1358,631 @@ export const CustomerFormModal = ({
                   />
                 </div>
 
+                {/* Separate Courier / Postal Dispatch Address */}
+                <div
+                  style={{
+                    background: '#F0F9FF',
+                    border: '1px solid #BAE6FD',
+                    borderRadius: '9px',
+                    padding: '8px 10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <label className="field-label" style={{ margin: 0, color: '#0369A1' }}>
+                      Courier / Postal Address
+                      <span style={{ fontSize: '0.66rem', color: '#0284C7', fontWeight: 600, marginLeft: '6px' }}>
+                        (For POD &amp; Hard-Copy Bill Dispatch)
+                      </span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.73rem', fontWeight: 700, color: '#0F172A', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.courier_same_as_gst)}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setFormData((prev) => ({
+                            ...prev,
+                            courier_same_as_gst: checked,
+                            ...(checked
+                              ? {
+                                  courier_address: prev.address || '',
+                                  courier_city: prev.city || '',
+                                  courier_state: prev.state || '',
+                                  courier_pincode: prev.pincode || '',
+                                }
+                              : {}),
+                          }));
+                        }}
+                      />
+                      <span>Same as GST Address</span>
+                    </label>
+                  </div>
+                  <textarea
+                    name="courier_address"
+                    placeholder="Separate courier / mailing address (street, floor, landmark)..."
+                    value={formData.courier_same_as_gst ? formData.address : formData.courier_address}
+                    onChange={handleChange}
+                    disabled={Boolean(formData.courier_same_as_gst)}
+                    className="field-textarea"
+                    style={{ background: formData.courier_same_as_gst ? '#E0F2FE' : '#FFFFFF' }}
+                    rows={1}
+                  />
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.7fr', gap: '6px' }}>
+                    <input
+                      type="text"
+                      name="courier_city"
+                      placeholder="Courier City"
+                      value={formData.courier_same_as_gst ? formData.city : formData.courier_city}
+                      onChange={handleChange}
+                      disabled={Boolean(formData.courier_same_as_gst)}
+                      className="field-input"
+                      style={{ background: formData.courier_same_as_gst ? '#E0F2FE' : '#FFFFFF', fontSize: '0.74rem' }}
+                    />
+                    <input
+                      type="text"
+                      name="courier_state"
+                      placeholder="Courier State"
+                      value={formData.courier_same_as_gst ? formData.state : formData.courier_state}
+                      onChange={handleChange}
+                      disabled={Boolean(formData.courier_same_as_gst)}
+                      className="field-input"
+                      style={{ background: formData.courier_same_as_gst ? '#E0F2FE' : '#FFFFFF', fontSize: '0.74rem' }}
+                    />
+                    <input
+                      type="text"
+                      name="courier_pincode"
+                      placeholder="Courier Pincode"
+                      maxLength={6}
+                      value={formData.courier_same_as_gst ? formData.pincode : formData.courier_pincode}
+                      onChange={handleChange}
+                      disabled={Boolean(formData.courier_same_as_gst)}
+                      className="field-input font-mono"
+                      style={{ background: formData.courier_same_as_gst ? '#E0F2FE' : '#FFFFFF', fontSize: '0.74rem' }}
+                    />
+                  </div>
+                </div>
+
+                {/* Multiple Numbered Factory / Plant Units with + Add Button */}
                 <div className="form-group-field">
-                  <label className="field-label">
-                    <span>Referred By / Customer Reference</span>
-                    <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
-                      Company Name &rarr; CHA / Forwarder &rarr; Person &rarr; Designation
-                    </span>
-                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px' }}>
+                    <label className="field-label" style={{ margin: 0 }}>
+                      Factory / Plant Units ({(formData.factory_addresses || []).length})
+                      <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
+                        Unit 1, Unit 2, Unit 3... + Area Code (Auto-picks in LR)
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => {
+                          const nextNum = (prev.factory_addresses?.length || 0) + 1;
+                          return {
+                            ...prev,
+                            factory_addresses: [
+                              ...(Array.isArray(prev.factory_addresses) ? prev.factory_addresses : []),
+                              {
+                                unit_number: `Unit ${nextNum}`,
+                                unit_name: `Plant ${nextNum}`,
+                                area_name: prev.area_name || '',
+                                area_code: prev.area_code || '',
+                                address: '',
+                                city: prev.city || '',
+                                state: prev.state || '',
+                                pincode: '',
+                                contact_person: '',
+                                contact_no: '',
+                              },
+                            ],
+                          };
+                        })
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 10px',
+                        borderRadius: '7px',
+                        border: '1px solid #FDBA74',
+                        background: '#FFF7ED',
+                        color: '#C2410C',
+                        fontSize: '0.73rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                      title="Add numbered Unit / Plant factory address"
+                    >
+                      <Plus size={13} />
+                      <span>Add Unit / Factory</span>
+                    </button>
+                  </div>
+
+                  {Array.isArray(formData.factory_addresses) && formData.factory_addresses.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {formData.factory_addresses.map((fa, faIdx) => (
+                        <div
+                          key={`fa-${faIdx}`}
+                          style={{
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
+                            borderRadius: '9px',
+                            padding: '8px 10px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '6px',
+                          }}
+                        >
+                          <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr 1fr 0.7fr auto', gap: '6px', alignItems: 'center' }}>
+                            <SelectWithOther
+                              className="field-input font-mono font-bold"
+                              style={{ background: '#FFFFFF' }}
+                              value={fa.unit_number || `Unit ${faIdx + 1}`}
+                              inputPlaceholder="e.g. Unit 1 / Shed A"
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], unit_number: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            >
+                              {['Unit 1', 'Unit 2', 'Unit 3', 'Unit 4', 'Unit 5', 'Unit 6'].map((u) => (
+                                <option key={u} value={u}>{u}</option>
+                              ))}
+                            </SelectWithOther>
+                            <input
+                              type="text"
+                              className="field-input"
+                              style={{ fontWeight: 700, background: '#FFFFFF' }}
+                              placeholder="Unit / Plant Name"
+                              value={fa.unit_name || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], unit_name: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="field-input"
+                              style={{ background: '#FFFFFF' }}
+                              placeholder="Area Name"
+                              value={fa.area_name || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], area_name: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="field-input font-mono font-bold text-uppercase"
+                              style={{ background: '#FFFFFF' }}
+                              placeholder="Area Code"
+                              value={fa.area_code || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], area_code: e.target.value.toUpperCase() };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  factory_addresses: (prev.factory_addresses || []).filter((_, i) => i !== faIdx),
+                                }))
+                              }
+                              style={{
+                                background: '#FEF2F2',
+                                border: '1px solid #FECACA',
+                                color: '#DC2626',
+                                borderRadius: '6px',
+                                padding: '6px',
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                              }}
+                              title="Remove unit"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+
+                          <textarea
+                            rows={1}
+                            className="field-textarea"
+                            style={{ background: '#FFFFFF' }}
+                            placeholder="Plot / GIDC / MIDC full factory address..."
+                            value={fa.address || ''}
+                            onChange={(e) => {
+                              const list = [...formData.factory_addresses];
+                              list[faIdx] = { ...list[faIdx], address: e.target.value };
+                              setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                            }}
+                          />
+
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.8fr 0.7fr 1fr 1fr', gap: '6px' }}>
+                            <input
+                              type="text"
+                              className="field-input"
+                              style={{ background: '#FFFFFF', fontSize: '0.74rem' }}
+                              placeholder="City"
+                              value={fa.city || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], city: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="field-input"
+                              style={{ background: '#FFFFFF', fontSize: '0.74rem' }}
+                              placeholder="State"
+                              value={fa.state || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], state: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="field-input font-mono"
+                              style={{ background: '#FFFFFF', fontSize: '0.74rem' }}
+                              placeholder="Pincode"
+                              maxLength={6}
+                              value={fa.pincode || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], pincode: e.target.value.replace(/\D/g, '').slice(0, 6) };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="field-input"
+                              style={{ background: '#FFFFFF', fontSize: '0.74rem' }}
+                              placeholder="Plant Contact"
+                              value={fa.contact_person || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], contact_person: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="tel"
+                              className="field-input font-mono"
+                              style={{ background: '#FFFFFF', fontSize: '0.74rem' }}
+                              placeholder="Plant Phone"
+                              value={fa.contact_no || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], contact_no: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: '0.74rem', color: '#94A3B8', fontStyle: 'italic' }}>
+                      No factory units added yet. Click &ldquo;+ Add Unit / Factory&rdquo; to add Unit 1, Unit 2 with Area &amp; Address.
+                    </p>
+                  )}
+                </div>
+
+                {/* Multiple Linked Consignors & Consignees for Customer */}
+                <div className="form-group-field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px' }}>
+                    <label className="field-label" style={{ margin: 0 }}>
+                      Linked Consignors &amp; Consignees ({linkedConsignors.length})
+                      <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
+                        Auto-shown on Booking &amp; LR when Customer selected
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowConsignorModal(true)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 10px',
+                        borderRadius: '7px',
+                        border: '1px solid #93C5FD',
+                        background: '#EFF6FF',
+                        color: '#1D4ED8',
+                        fontSize: '0.73rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Plus size={13} />
+                      <span>Add Consignor / Consignee</span>
+                    </button>
+                  </div>
+
+                  {linkedConsignors.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {linkedConsignors.map((cc) => (
+                        <div
+                          key={cc._id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            background: '#F8FAFC',
+                            border: '1px solid #CBD5E1',
+                            borderRadius: '8px',
+                            padding: '6px 10px',
+                            fontSize: '0.76rem',
+                          }}
+                        >
+                          <div>
+                            <strong style={{ color: '#0F172A' }}>{cc.name}</strong>
+                            <span style={{ marginLeft: '6px', fontSize: '0.69rem', fontWeight: 800, color: '#1D4ED8', background: '#DBEAFE', padding: '1px 6px', borderRadius: '999px' }}>
+                              {cc.party_role}
+                            </span>
+                            {(cc.address || cc.city) && (
+                              <div style={{ fontSize: '0.71rem', color: '#475569', marginTop: '2px' }}>
+                                {[cc.address, cc.city, cc.state, cc.pincode].filter(Boolean).join(', ')}
+                                {cc.gstin ? ` • GSTIN: ${cc.gstin}` : ''}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: '0.74rem', color: '#94A3B8', fontStyle: 'italic' }}>
+                      No linked Consignor / Consignee yet. Add multiple dispatch/delivery parties here or via &ldquo;+&rdquo; in Booking/LR.
+                    </p>
+                  )}
+                </div>
+
+                {/* 4-Way Operation-Aware Party Link Matrix (Export / Import / Domestic -> Auto-fills All 4 in Booking & LR) */}
+                <div className="form-group-field" style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '10px', padding: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' }}>
+                    <label className="field-label" style={{ margin: 0, color: '#0369A1' }}>
+                      4-Way Party Link Matrix ({(formData.party_link_rules || []).length})
+                      <span style={{ fontSize: '0.67rem', color: '#0284C7', fontWeight: 600, display: 'block' }}>
+                        Set Export / Import / Domestic defaults: Customer → Consignor → Consignee → Billing Party
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          party_link_rules: [
+                            ...(prev.party_link_rules || []),
+                            {
+                              operation_type: 'Export',
+                              consignor_id: customerToEdit?._id || '',
+                              consignor_name: prev.name || '',
+                              consignee_id: '',
+                              consignee_name: '',
+                              billing_party_id: customerToEdit?._id || '',
+                              billing_party_name: prev.name || '',
+                              factory_unit_number: '',
+                              is_default: (prev.party_link_rules || []).length === 0,
+                              notes: '',
+                            },
+                          ],
+                        }))
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 10px',
+                        borderRadius: '7px',
+                        border: '1px solid #7DD3FC',
+                        background: '#FFFFFF',
+                        color: '#0369A1',
+                        fontSize: '0.73rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Plus size={13} /> Add Link Rule
+                    </button>
+                  </div>
+
+                  {(formData.party_link_rules || []).length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {formData.party_link_rules.map((rule, rIdx) => {
+                        const partyChoices = [
+                          ...(formData.name
+                            ? [{ _id: customerToEdit?._id || '__SELF__', name: `${formData.name} (Self Customer)` , rawName: formData.name }]
+                            : []),
+                          ...linkedConsignors.map((cc) => ({ _id: cc._id, name: cc.name, rawName: cc.name })),
+                          ...referenceOptions
+                            .filter((refC) => refC._id !== customerToEdit?._id && !linkedConsignors.some((l) => l._id === refC._id))
+                            .map((refC) => ({ _id: refC._id, name: refC.name, rawName: refC.name })),
+                        ];
+                        const updateRule = (patch) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            party_link_rules: prev.party_link_rules.map((item, idx) => (idx === rIdx ? { ...item, ...patch } : item)),
+                          }));
+
+                        return (
+                          <div key={`rule-${rIdx}`} style={{ background: '#FFFFFF', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1fr 1fr auto', gap: '6px', alignItems: 'center' }}>
+                              <select
+                                className="field-input font-bold"
+                                value={rule.operation_type}
+                                onChange={(e) => updateRule({ operation_type: e.target.value })}
+                              >
+                                <option value="Export">Export</option>
+                                <option value="Import">Import</option>
+                                <option value="Domestic">Domestic</option>
+                                <option value="All">All Operations</option>
+                              </select>
+
+                              <select
+                                className="field-input"
+                                value={rule.factory_unit_number || ''}
+                                onChange={(e) => updateRule({ factory_unit_number: e.target.value })}
+                              >
+                                <option value="">-- Any Factory Unit --</option>
+                                {(formData.factory_addresses || []).map((fa, fIdx) => {
+                                  const uNo = fa.unit_number || `Unit ${fIdx + 1}`;
+                                  return (
+                                    <option key={uNo} value={uNo}>
+                                      {uNo}{fa.unit_name ? ` (${fa.unit_name})` : ''}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+
+                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.71rem', fontWeight: 700, color: '#0369A1', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(rule.is_default)}
+                                  onChange={(e) => updateRule({ is_default: e.target.checked })}
+                                />
+                                <span>Default for {rule.operation_type}</span>
+                              </label>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    party_link_rules: prev.party_link_rules.filter((_, idx) => idx !== rIdx),
+                                  }))
+                                }
+                                style={{ border: 'none', background: '#FEF2F2', color: '#DC2626', borderRadius: '6px', padding: '4px 6px', cursor: 'pointer' }}
+                                title="Remove Link Rule"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                              <div>
+                                <label className="field-label" style={{ fontSize: '0.65rem' }}>Consignor (From)</label>
+                                <select
+                                  className="field-input"
+                                  value={rule.consignor_id || ''}
+                                  onChange={(e) => {
+                                    const pick = partyChoices.find((p) => p._id === e.target.value);
+                                    updateRule({
+                                      consignor_id: e.target.value === '__SELF__' ? '' : e.target.value,
+                                      consignor_name: pick ? pick.rawName : '',
+                                    });
+                                  }}
+                                >
+                                  <option value="">-- Pick Consignor --</option>
+                                  {partyChoices.map((p) => (
+                                    <option key={`cnor-${p._id}`} value={p._id}>{p.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="field-label" style={{ fontSize: '0.65rem' }}>Consignee (To)</label>
+                                <select
+                                  className="field-input"
+                                  value={rule.consignee_id || ''}
+                                  onChange={(e) => {
+                                    const pick = partyChoices.find((p) => p._id === e.target.value);
+                                    updateRule({
+                                      consignee_id: e.target.value === '__SELF__' ? '' : e.target.value,
+                                      consignee_name: pick ? pick.rawName : '',
+                                    });
+                                  }}
+                                >
+                                  <option value="">-- Pick Consignee --</option>
+                                  {partyChoices.map((p) => (
+                                    <option key={`cnee-${p._id}`} value={p._id}>{p.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="field-label" style={{ fontSize: '0.65rem' }}>Billing Party</label>
+                                <select
+                                  className="field-input"
+                                  value={rule.billing_party_id || ''}
+                                  onChange={(e) => {
+                                    const pick = partyChoices.find((p) => p._id === e.target.value);
+                                    updateRule({
+                                      billing_party_id: e.target.value === '__SELF__' ? '' : e.target.value,
+                                      billing_party_name: pick ? pick.rawName : '',
+                                    });
+                                  }}
+                                >
+                                  <option value="">-- Pick Billing Party --</option>
+                                  {partyChoices.map((p) => (
+                                    <option key={`bp-${p._id}`} value={p._id}>{p.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: '0.72rem', color: '#0369A1' }}>
+                      Tip: Add Export / Import / Domestic rules once to auto-fill Consignor, Consignee &amp; Billing Party automatically in Booking &amp; LR!
+                    </p>
+                  )}
+                </div>
+
+                <div className="form-group-field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px', gap: '8px', flexWrap: 'wrap' }}>
+                    <label className="field-label" style={{ margin: 0 }}>
+                      <span>Referred By / CHA / Forwarder</span>
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {formData.ref_company_name && !formData.referred_by && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.69rem', fontWeight: 700, color: '#0369A1', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={autoRegisterCha}
+                            onChange={(e) => setAutoRegisterCha(e.target.checked)}
+                            style={{ accentColor: '#0284C7' }}
+                          />
+                          <span>Auto-register CHA</span>
+                        </label>
+                      )}
+                      {allowQuickSubParty && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuickSubPartyTarget('CHA');
+                            setShowQuickSubPartyModal(true);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '3px 9px',
+                            borderRadius: '6px',
+                            border: '1px solid #93C5FD',
+                            background: '#EFF6FF',
+                            color: '#1D4ED8',
+                            fontSize: '0.71rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                          }}
+                          title="Register a new CHA / Forwarder in Customer Master immediately"
+                        >
+                          <Plus size={12} />
+                          <span>Register CHA / Forwarder</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <div className="form-grid-referral-4">
                     <div className="form-group-field">
                       <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
@@ -742,8 +1992,8 @@ export const CustomerFormModal = ({
                         name="ref_company_name"
                         value={formData.ref_company_name}
                         className="field-input"
-                        otherLabel="Other (Type Company Manually)..."
-                        inputPlaceholder="Type company name..."
+                        otherLabel="Other (Type & Auto-Register)..."
+                        inputPlaceholder="Type CHA / Forwarder name..."
                         onChange={(e) => {
                           const val = e.target.value;
                           const matched = referenceOptions.find(
@@ -756,6 +2006,22 @@ export const CustomerFormModal = ({
                             ref_company_name: val,
                             referred_by: matched ? matched._id : '',
                             referred_by_name: matched ? matched.name : val.trim(),
+                            ...(prev.billing_mode === 'REFERRED_PARTY' && matched
+                              ? {
+                                  billing_party: matched._id,
+                                  billing_party_name: matched.name || '',
+                                  billing_party_gstin: matched.gstin || '',
+                                  billing_party_pan: matched.pan_no || '',
+                                  billing_party_address: matched.address || '',
+                                  billing_party_city: matched.city || '',
+                                  billing_party_state: matched.state || '',
+                                  billing_party_state_code: matched.state_code || '',
+                                  billing_party_contact_person: matched.contact_person || '',
+                                  billing_party_phone: matched.phone || matched.contact_no || '',
+                                  billing_party_email: matched.email || '',
+                                  billing_party_tds: matched.tds || '',
+                                }
+                              : {}),
                           }));
                         }}
                       >
@@ -764,7 +2030,7 @@ export const CustomerFormModal = ({
                           .filter((c) => !customerToEdit || c._id !== customerToEdit._id)
                           .map((c) => (
                             <option key={c._id} value={c.name}>
-                              {c.name}{c.code ? ` (${c.code})` : ''}{c.city ? ` - ${c.city}` : ''}
+                              {c.name}{c.customer_category === 'CHA_FORWARDER' ? ' [CHA]' : ''}{c.code ? ` (${c.code})` : ''}{c.city ? ` - ${c.city}` : ''}
                             </option>
                           ))}
                       </SelectWithOther>
@@ -974,6 +2240,129 @@ export const CustomerFormModal = ({
                   </div>
                 </div>
               </div>
+
+              {/* Section 2B: Owned / Linked Vehicles (Bidirectional Sync with Vehicle Master) */}
+              <div className="form-category-card">
+                <div className="category-card-header">
+                  <div className="category-card-header-left">
+                    <div className="category-header-icon-pill" style={{ background: '#FFF7ED', color: '#EA580C' }}>
+                      <Truck size={14} />
+                    </div>
+                    <span>Owned / Supplied Vehicles ({selectedVehicleIds.length})</span>
+                  </div>
+                  <span className="category-section-step-pill" style={{ background: '#FFF7ED', color: '#C2410C' }}>
+                    Vehicle Master Sync
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap' }}>
+                  <select
+                    className="field-input"
+                    style={{ flex: 1, minWidth: '190px' }}
+                    value={attachVehiclePick}
+                    onChange={(e) => handleAttachExistingVehicle(e.target.value)}
+                  >
+                    <option value="">-- Attach Existing Vehicle from Fleet --</option>
+                    {allVehicles
+                      .filter((v) => !selectedVehicleIds.includes(v._id))
+                      .map((v) => (
+                        <option key={v._id} value={v._id}>
+                          {v.vehicle_number} ({v.truck_size} • {v.type})
+                          {v.owner_customer_name ? ` [Curr Owner: ${v.owner_customer_name}]` : ''}
+                        </option>
+                      ))}
+                  </select>
+
+                  {allowQuickVehicle && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickVehicleModal(true)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid #FDBA74',
+                        background: '#FFF7ED',
+                        color: '#C2410C',
+                        fontWeight: 800,
+                        fontSize: '0.76rem',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title="Create new vehicle in Vehicle Master and link to this Owner"
+                    >
+                      <Plus size={14} />
+                      <span>Add Vehicle</span>
+                    </button>
+                  )}
+                </div>
+
+                {selectedVehicleIds.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {selectedVehicleIds.map((vid) => {
+                      const vehObj =
+                        allVehicles.find((v) => v._id === vid) ||
+                        (customerToEdit?.owned_vehicles || []).find(
+                          (ov) => (typeof ov.vehicle === 'object' ? ov.vehicle?._id : ov.vehicle) === vid
+                        );
+                      const plate = vehObj?.vehicle_number || vehObj?.vehicle?.vehicle_number || vid;
+                      const size = vehObj?.truck_size || vehObj?.vehicle?.truck_size || '';
+                      const drvName = vehObj?.assigned_driver_name || vehObj?.vehicle?.assigned_driver_name || '';
+
+                      return (
+                        <div
+                          key={vid}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            padding: '6px 10px',
+                            borderRadius: '8px',
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
+                            fontSize: '0.78rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <Truck size={13} color="#EA580C" />
+                            <span className="font-mono font-bold" style={{ color: '#0F172A' }}>{plate}</span>
+                            {size && (
+                              <span style={{ fontSize: '0.7rem', color: '#475569', background: '#E2E8F0', padding: '1px 6px', borderRadius: '4px' }}>
+                                {size}
+                              </span>
+                            )}
+                            {drvName && (
+                              <span style={{ fontSize: '0.71rem', color: '#64748B' }}>Driver: {drvName}</span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDetachVehicle(vid)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: '#DC2626',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              padding: '2px',
+                            }}
+                            title="Unlink vehicle from this owner"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p style={{ margin: 0, fontSize: '0.75rem', color: '#94A3B8', fontStyle: 'italic' }}>
+                    No vehicles linked yet. Pick from dropdown or click &ldquo;+ Add Vehicle&rdquo;.
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* ── RIGHT COLUMN: TAX & BALANCES ── */}
@@ -1031,6 +2420,166 @@ export const CustomerFormModal = ({
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* Section 3B: Billing Party Option (Direct vs Referred CHA vs Custom Billing Party) */}
+              <div className="form-category-card">
+                <div className="category-card-header">
+                  <div className="category-card-header-left">
+                    <div className="category-header-icon-pill" style={{ background: '#EFF6FF', color: '#1D4ED8' }}>
+                      <Building2 size={14} />
+                    </div>
+                    <span>Billing Party Configuration (Whom to Bill)</span>
+                  </div>
+                  <span className="category-section-step-pill" style={{ background: '#EFF6FF', color: '#1D4ED8' }}>
+                    Direct / Referred / 3rd Party
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                  {[
+                    { id: 'DIRECT', label: 'Direct (Bill to Self Customer)' },
+                    { id: 'REFERRED_PARTY', label: 'Referred Party (Bill to CHA / Forwarder)' },
+                    { id: 'CUSTOM_BILLING_PARTY', label: 'Dedicated / 3rd-Party Billing Party' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleBillingModeChange(opt.id)}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: `1px solid ${formData.billing_mode === opt.id ? '#2563EB' : '#CBD5E1'}`,
+                        background: formData.billing_mode === opt.id ? '#EFF6FF' : '#FFFFFF',
+                        color: formData.billing_mode === opt.id ? '#1D4ED8' : '#475569',
+                        fontSize: '0.73rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {formData.billing_mode === 'DIRECT' && (
+                  <div
+                    onClick={() => openBillingPopup('CUSTOM_BILLING_PARTY')}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') openBillingPopup('CUSTOM_BILLING_PARTY');
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      fontSize: '0.78rem',
+                      color: '#334155',
+                      background: '#F8FAFC',
+                      padding: '10px 12px',
+                      borderRadius: '9px',
+                      border: '1px dashed #CBD5E1',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                        Billing Party Name
+                      </div>
+                      <div style={{ fontWeight: 800, color: '#0F172A' }}>
+                        {formData.name || 'Self Customer (Direct Billing)'}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '5px 9px',
+                        borderRadius: '7px',
+                        background: '#EFF6FF',
+                        color: '#1D4ED8',
+                        border: '1px solid #BFDBFE',
+                        fontSize: '0.71rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      <Plus size={12} /> Add / Change Billing Party
+                    </span>
+                  </div>
+                )}
+
+                {formData.billing_mode !== 'DIRECT' && (
+                  <div
+                    onClick={() => openBillingPopup(formData.billing_mode)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') openBillingPopup(formData.billing_mode);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      background: '#EFF6FF',
+                      padding: '10px 12px',
+                      borderRadius: '9px',
+                      border: '1px solid #93C5FD',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '0.67rem', fontWeight: 700, color: '#1D4ED8', textTransform: 'uppercase' }}>
+                        Selected Billing Party Name
+                      </div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0F172A', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {formData.billing_party_name || 'Tap here to enter Billing Party details...'}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      <span
+                        style={{
+                          padding: '5px 9px',
+                          borderRadius: '7px',
+                          background: '#FFFFFF',
+                          color: '#1D4ED8',
+                          border: '1px solid #93C5FD',
+                          fontSize: '0.71rem',
+                          fontWeight: 800,
+                        }}
+                      >
+                        {formData.billing_party_name ? 'View / Edit' : 'Add Details'}
+                      </span>
+                      {formData.billing_party_name && (
+                        <button
+                          type="button"
+                          title="Reset to Direct Billing"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleBillingModeChange('DIRECT');
+                          }}
+                          style={{
+                            width: '26px',
+                            height: '26px',
+                            borderRadius: '7px',
+                            border: '1px solid #FCA5A5',
+                            background: '#FEF2F2',
+                            color: '#DC2626',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Section 4: Opening Balances & Brief Bills Breakdown */}
@@ -1388,6 +2937,318 @@ export const CustomerFormModal = ({
           </div>
         </form>
       </div>
+
+      {/* Nested Quick-Add Vehicle Modal for Vehicle Owners */}
+      {showQuickVehicleModal && (
+        <Suspense fallback={null}>
+          <LazyVehicleFormModal
+            isOpen={showQuickVehicleModal}
+            isNested={true}
+            allowQuickOwner={false}
+            defaultOwnerCustomer={
+              customerToEdit?._id
+                ? {
+                    _id: customerToEdit._id,
+                    name: formData.name || customerToEdit.name,
+                    phone: formData.phone || customerToEdit.phone,
+                    gstin: formData.gstin || customerToEdit.gstin,
+                    pan_no: formData.pan_no || customerToEdit.pan_no,
+                  }
+                : null
+            }
+            onClose={() => setShowQuickVehicleModal(false)}
+            onSuccess={handleQuickVehicleCreated}
+          />
+        </Suspense>
+      )}
+      {/* Focused Billing Party Details Popup */}
+      {showBillingPopup && (
+        <div
+          className="modal-overlay-backdrop"
+          style={{ zIndex: 1350 }}
+          onClick={() => setShowBillingPopup(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            style={{
+              width: 'min(640px, 95vw)',
+              background: '#FFFFFF',
+              borderRadius: '14px',
+              boxShadow: '0 24px 60px rgba(15, 23, 42, 0.28)',
+              border: '1px solid #E2E8F0',
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+              maxHeight: '90vh',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: '#DBEAFE', color: '#1D4ED8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Building2 size={18} />
+                </div>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, color: '#0F172A' }}>
+                    Billing Party Details
+                  </h4>
+                  <p style={{ margin: 0, fontSize: '0.73rem', color: '#64748B' }}>
+                    Fill all billing details — only the Party Name appears in Customer Form
+                  </p>
+                </div>
+              </div>
+              <button type="button" className="modal-close-btn" onClick={() => setShowBillingPopup(false)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ padding: '16px 18px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {billingPopupError && (
+                <div style={{ padding: '8px 10px', borderRadius: '8px', background: '#FEF2F2', border: '1px solid #FCA5A5', color: '#B91C1C', fontSize: '0.76rem', fontWeight: 700 }}>
+                  {billingPopupError}
+                </div>
+              )}
+
+              <div>
+                <label className="field-label" style={{ fontSize: '0.71rem' }}>Quick Pick Existing Party from Customer Master (Optional)</label>
+                <select
+                  className="field-input"
+                  value={billingDraft.billing_party || ''}
+                  onChange={(e) => {
+                    const bpId = e.target.value;
+                    if (!bpId) {
+                      setBillingDraft((prev) => ({ ...prev, billing_party: '' }));
+                      return;
+                    }
+                    const matched = referenceOptions.find((c) => c._id === bpId);
+                    if (matched) {
+                      setBillingDraft((prev) => ({
+                        ...prev,
+                        billing_party: matched._id,
+                        billing_party_name: matched.name || '',
+                        billing_party_gstin: matched.gstin || '',
+                        billing_party_pan: matched.pan_no || '',
+                        billing_party_address: matched.address || '',
+                        billing_party_city: matched.city || '',
+                        billing_party_state: matched.state || '',
+                        billing_party_state_code: matched.state_code || '',
+                        billing_party_contact_person: matched.contact_person || '',
+                        billing_party_phone: matched.phone || matched.contact_no || '',
+                        billing_party_email: matched.email || '',
+                        billing_party_tds: matched.tds || '',
+                      }));
+                    }
+                  }}
+                >
+                  <option value="">-- Enter New Billing Party Below or Select Existing --</option>
+                  {referenceOptions.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.name}{c.gstin ? ` (${c.gstin})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 0.8fr', gap: '8px' }}>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>Billing Party Name *</label>
+                  <input
+                    type="text"
+                    value={billingDraft.billing_party_name}
+                    onChange={(e) => {
+                      setBillingPopupError('');
+                      setBillingDraft((prev) => ({ ...prev, billing_party: '', billing_party_name: e.target.value }));
+                    }}
+                    placeholder="Legal Billing Party Name"
+                    className="field-input font-bold"
+                    autoFocus
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>GSTIN (15 chars)</label>
+                  <input
+                    type="text"
+                    maxLength={15}
+                    value={billingDraft.billing_party_gstin}
+                    onChange={(e) => {
+                      const gst = e.target.value.toUpperCase();
+                      setBillingDraft((prev) => ({
+                        ...prev,
+                        billing_party_gstin: gst,
+                        billing_party_pan: gst.length >= 12 && !prev.billing_party_pan ? gst.substring(2, 12) : prev.billing_party_pan,
+                        billing_party_state_code: gst.length >= 2 && !prev.billing_party_state_code ? gst.substring(0, 2) : prev.billing_party_state_code,
+                      }));
+                    }}
+                    placeholder="24ABCDE1234F1Z5"
+                    className="field-input font-mono text-uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>PAN Number</label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={billingDraft.billing_party_pan}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_pan: e.target.value.toUpperCase() }))}
+                    placeholder="ABCDE1234F"
+                    className="field-input font-mono text-uppercase"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="field-label" style={{ fontSize: '0.71rem' }}>Registered Billing Address</label>
+                <input
+                  type="text"
+                  value={billingDraft.billing_party_address}
+                  onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_address: e.target.value }))}
+                  placeholder="Plot / Street / Industrial Estate..."
+                  className="field-input"
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.6fr', gap: '8px' }}>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>City</label>
+                  <input
+                    type="text"
+                    value={billingDraft.billing_party_city}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_city: e.target.value }))}
+                    placeholder="City"
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>State</label>
+                  <input
+                    type="text"
+                    value={billingDraft.billing_party_state}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_state: e.target.value }))}
+                    placeholder="Gujarat"
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>State Code</label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={billingDraft.billing_party_state_code}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_state_code: e.target.value }))}
+                    placeholder="24"
+                    className="field-input font-mono"
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 0.7fr', gap: '8px' }}>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>Contact Person</label>
+                  <input
+                    type="text"
+                    value={billingDraft.billing_party_contact_person}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_contact_person: e.target.value }))}
+                    placeholder="Accounts Head"
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>Phone / Mobile</label>
+                  <input
+                    type="tel"
+                    value={billingDraft.billing_party_phone}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_phone: e.target.value }))}
+                    placeholder="98XXXXXXXX"
+                    className="field-input font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>Billing Email</label>
+                  <input
+                    type="email"
+                    value={billingDraft.billing_party_email}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_email: e.target.value }))}
+                    placeholder="accounts@party.com"
+                    className="field-input"
+                  />
+                </div>
+                <div>
+                  <label className="field-label" style={{ fontSize: '0.71rem' }}>TDS</label>
+                  <input
+                    type="text"
+                    value={billingDraft.billing_party_tds}
+                    onChange={(e) => setBillingDraft((prev) => ({ ...prev, billing_party_tds: e.target.value }))}
+                    placeholder="e.g. 2% 194C"
+                    className="field-input"
+                  />
+                </div>
+              </div>
+
+              {!billingDraft.billing_party && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.75rem', fontWeight: 700, color: '#0369A1', cursor: 'pointer', marginTop: '2px' }}>
+                  <input
+                    type="checkbox"
+                    checked={autoRegisterBillingParty}
+                    onChange={(e) => setAutoRegisterBillingParty(e.target.checked)}
+                    style={{ accentColor: '#0284C7' }}
+                  />
+                  <span>Auto-register this Billing Party in Customer Master when saving Customer</span>
+                </label>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '12px 18px', borderTop: '1px solid #E2E8F0', background: '#F8FAFC' }}>
+              <button type="button" className="btn-modal-cancel" onClick={() => setShowBillingPopup(false)}>
+                Cancel
+              </button>
+              <button type="button" className="btn-modal-save" onClick={handleSaveBillingPopup}>
+                Add Billing Party
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Nested Quick-Add CHA / Forwarder Modal */}
+      {showQuickSubPartyModal && (
+        <CustomerFormModal
+          isOpen={showQuickSubPartyModal}
+          isNested={true}
+          allowQuickVehicle={false}
+          allowQuickSubParty={false}
+          defaultCustomerCategory={quickSubPartyTarget === 'CHA' ? 'CHA_FORWARDER' : 'BOTH'}
+          onClose={() => setShowQuickSubPartyModal(false)}
+          onSuccess={handleQuickSubPartyCreated}
+        />
+      )}
+
+      {/* Quick-Add Unified Party (4 Roles) Linked Under Customer */}
+      {showConsignorModal && (
+        <ConsignorFormModal
+          isOpen={showConsignorModal}
+          isNested={true}
+          defaultRole="Both"
+          defaultCustomerId={customerToEdit?._id || ''}
+          defaultCustomerName={formData.name || customerToEdit?.name || ''}
+          customersList={referenceOptions}
+          onClose={() => setShowConsignorModal(false)}
+          onSuccess={(createdCC) => {
+            if (!createdCC?._id) return;
+            setLinkedConsignors((prev) =>
+              prev.some((x) => x._id === createdCC._id) ? prev : [...prev, createdCC]
+            );
+            setReferenceOptions((prev) =>
+              prev.some((x) => x._id === createdCC._id) ? prev : [createdCC, ...prev]
+            );
+            if (!customerToEdit?._id) {
+              setPendingConsignorIds((prev) =>
+                prev.includes(createdCC._id) ? prev : [...prev, createdCC._id]
+              );
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -6435,3 +6435,17 @@
     border-radius: 8px !important;
   }
 }
+
+.booking-field-manual-req {
+  border-left: 3.5px solid #EA580C !important;
+  border-color: #94A3B8;
+  background: #FFFFFF !important;
+  color: #0F172A !important;
+  font-weight: 700 !important;
+}
+
+.booking-field-optional {
+  background: #F8FAFC !important;
+  border-color: #E2E8F0 !important;
+  color: #475569 !important;
+}

@@ -359,9 +359,10 @@ export const LRListPage = () => {
                 }}
                 title="Filter by Import (BE) or Export (SB)"
               >
-                <option value="ALL">All Ops (BE/SB)</option>
+                <option value="ALL">All Ops (BE/SB/DOM)</option>
                 <option value="Export">Export (SB)</option>
                 <option value="Import">Import (BE)</option>
+                <option value="Domestic">Domestic (INV/E-Way)</option>
               </select>
 
               <select
@@ -549,6 +550,33 @@ export const LRListPage = () => {
                                   title="Click to view full LR dossier"
                                 >
                                   <span className="lr-num-text font-mono font-bold">#{lr.lr_no}</span>
+                                  {(lr.is_revised || (Number(lr.revision_count) || 0) > 0) && (
+                                    <span
+                                      className="font-mono"
+                                      style={{ fontSize: '0.62rem', background: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', borderRadius: '4px', padding: '1px 5px', fontWeight: 800 }}
+                                      title={`Revised ${lr.revision_count || 1} time(s) — Click LR to inspect edit history`}
+                                    >
+                                      RE-{lr.revision_count || 1}
+                                    </span>
+                                  )}
+                                  {lr.lr_entry_no && (
+                                    <span
+                                      className="font-mono"
+                                      style={{ fontSize: '0.64rem', background: '#ECFDF5', color: '#065F46', border: '1px solid #A7F3D0', borderRadius: '4px', padding: '1px 5px', fontWeight: 800 }}
+                                      title="LR Entry Number"
+                                    >
+                                      {lr.lr_entry_no}
+                                    </span>
+                                  )}
+                                  {lr.dispatch_office_name && (
+                                    <span
+                                      className="font-mono"
+                                      style={{ fontSize: '0.6rem', background: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE', borderRadius: '4px', padding: '1px 5px', fontWeight: 700 }}
+                                      title={`Dispatch / Cash Office: ${lr.dispatch_office_name}`}
+                                    >
+                                      {lr.dispatch_office_name.replace(' Office', '')}
+                                    </span>
+                                  )}
                                   <button
                                     type="button"
                                     className="lr-btn-copy-mini"
@@ -617,10 +645,10 @@ export const LRListPage = () => {
                                   )}
                                   {lr.operation_type && (
                                     <span
-                                      className={`lr-tag ${lr.operation_type === 'Import' ? 'tag-blue' : 'tag-amber'}`}
-                                      title={lr.operation_type === 'Import' ? 'Import (BE - Bill of Entry)' : 'Export (SB - Shipping Bill)'}
+                                      className={`lr-tag ${lr.operation_type === 'Import' ? 'tag-blue' : lr.operation_type === 'Domestic' ? 'tag-emerald' : 'tag-amber'}`}
+                                      title={lr.operation_type === 'Import' ? 'Import (BE - Bill of Entry)' : lr.operation_type === 'Domestic' ? 'Domestic Movement' : 'Export (SB - Shipping Bill)'}
                                     >
-                                      {lr.operation_type === 'Import' ? 'IMP • BE' : 'EXP • SB'}
+                                      {lr.operation_type === 'Import' ? 'IMP • BE' : lr.operation_type === 'Domestic' ? 'DOM' : 'EXP • SB'}
                                     </span>
                                   )}
                                 </div>
@@ -675,12 +703,13 @@ export const LRListPage = () => {
                                   )}
                                   {Boolean(lr.commercial_doc_no || lr.be_invoice_no) && (() => {
                                     const isImp = lr.operation_type === 'Import' || String(lr.book_type || '').toLowerCase().includes('import');
-                                    const docPrefix = isImp ? 'BE' : 'SB';
+                                    const isDom = lr.operation_type === 'Domestic' || String(lr.book_type || '').toLowerCase().includes('domestic');
+                                    const docPrefix = isImp ? 'BE' : isDom ? 'DOM' : 'SB';
                                     const docVal = lr.commercial_doc_no || lr.be_invoice_no;
                                     return (
                                       <span
                                         className="lr-tag tag-amber font-mono"
-                                        title={`${isImp ? 'BE (Bill of Entry)' : 'SB (Shipping Bill)'}: ${docVal}`}
+                                        title={`${isImp ? 'BE (Bill of Entry)' : isDom ? 'Domestic Inv / E-Way' : 'SB (Shipping Bill)'}: ${docVal}`}
                                       >
                                         <span className="pro-tag-text">{docPrefix}:{docVal}</span>
                                       </span>
@@ -709,6 +738,23 @@ export const LRListPage = () => {
                                   <span className="truck-class-badge">
                                     {lr.truck_size || primaryContainer.container_size || '20 ft'}
                                   </span>
+                                  {lr.kyc_incomplete && (
+                                    <span
+                                      style={{
+                                        background: '#FEE2E2',
+                                        border: '1px solid #FCA5A5',
+                                        color: '#B91C1C',
+                                        fontSize: '0.62rem',
+                                        fontWeight: 850,
+                                        padding: '1px 6px',
+                                        borderRadius: '6px',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                      title={(lr.kyc_missing_items || []).join(', ')}
+                                    >
+                                      ⚠ KYC Pending
+                                    </span>
+                                  )}
                                 </div>
                               </div>
 

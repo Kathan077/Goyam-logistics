@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   Package,
   Building2,
-  Ship
+  Ship,
+  Download,
 } from 'lucide-react';
 import AppLayout from '../../components/layout/AppLayout';
 import inquiryService from '../../services/inquiry.service';
@@ -46,6 +47,7 @@ export const InquiriesPage = () => {
   const [selectedSource, setSelectedSource] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [selectedOpType, setSelectedOpType] = useState('ALL');
+  const [selectedGaugeType, setSelectedGaugeType] = useState('ALL');
   const [selectedFinYear, setSelectedFinYear] = useState('ALL');
 
   // Modals
@@ -67,6 +69,7 @@ export const InquiriesPage = () => {
         inquiry_source: selectedSource === 'ALL' ? undefined : selectedSource,
         status: selectedStatus === 'ALL' ? undefined : selectedStatus,
         operation_type: selectedOpType === 'ALL' ? undefined : selectedOpType,
+        gauge_type: selectedGaugeType === 'ALL' ? undefined : selectedGaugeType,
         financial_year: selectedFinYear === 'ALL' ? undefined : selectedFinYear,
         search: debouncedSearch.trim() || undefined,
       };
@@ -84,14 +87,15 @@ export const InquiriesPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?._id, selectedSource, selectedStatus, selectedOpType, selectedFinYear, debouncedSearch]);
+  }, [activeCompany?._id, selectedSource, selectedStatus, selectedOpType, selectedGaugeType, selectedFinYear, debouncedSearch]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
   const handleDelete = async (inq) => {
-    if (!window.confirm(`Delete Inquiry ${inq.inquiry_no}?`)) return;
+    const code = inq.quotation_no || inq.inquiry_no;
+    if (!window.confirm(`Delete Quotation / Inquiry ${code}?`)) return;
     try {
       await inquiryService.deleteInquiry(inq._id);
       loadData();
@@ -100,8 +104,24 @@ export const InquiriesPage = () => {
     }
   };
 
+  const handleDownloadQuotationPdf = async (inq) => {
+    try {
+      const blob = await inquiryService.downloadQuotationPdf(inq._id);
+      const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Quotation_${(inq.quotation_no || inq.inquiry_no || 'QT').replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert(err?.message || 'Failed to download Quotation PDF.');
+    }
+  };
+
   return (
-    <AppLayout title="Inquiry Management" breadcrumb="Operations / Trade Inquiries">
+    <AppLayout title="Quotations & Enquiries" breadcrumb="Operations / Quotations & Enquiries">
       <div className="bookings-page-shell">
         {/* Header Bar */}
         <div className="bookings-action-header">
@@ -113,14 +133,14 @@ export const InquiriesPage = () => {
               <div className="bookings-header-breadcrumb">
                 <span className="crumb-root">Operations</span>
                 <span className="crumb-sep">/</span>
-                <span className="crumb-badge">Inquiries</span>
+                <span className="crumb-badge">Quotations &amp; Enquiries</span>
               </div>
               <div className="bookings-header-title-row">
-                <h1 className="bookings-header-title">Trade Inquiries</h1>
+                <h1 className="bookings-header-title">Quotations &amp; Trade Enquiries</h1>
                 <span className="bookings-count-pill font-mono">{stats.total || inquiries.length} Total</span>
               </div>
               <p className="bookings-header-subtitle">
-                Lead &amp; Quotation Tracking by Source (<strong>CHA</strong> / <strong>Forwarder</strong>) &bull; {activeCompany?.name || 'All Companies'}
+                Auto-Numbered Quotes &bull; <strong>CHA</strong> / <strong>Forwarder</strong> / <strong>Direct</strong> / <strong>Other Entity</strong> &bull; {activeCompany?.name || 'All Companies'}
               </p>
             </div>
           </div>
@@ -139,7 +159,7 @@ export const InquiriesPage = () => {
               }}
             >
               <Plus size={16} />
-              <span>New Inquiry</span>
+              <span>New Quotation</span>
             </button>
           </div>
         </div>
@@ -205,11 +225,13 @@ export const InquiriesPage = () => {
             className="ops-filter-select"
             value={selectedSource}
             onChange={(e) => setSelectedSource(e.target.value)}
-            title="Filter by Inquiry Source (CHA or Forwarder)"
+            title="Filter by Source"
           >
-            <option value="ALL">All Sources (CHA / Fwd)</option>
+            <option value="ALL">All Sources</option>
             <option value="CHA">Source: CHA</option>
             <option value="Forwarder">Source: Forwarder</option>
+            <option value="Direct Customer">Direct Customer</option>
+            <option value="Other Entity">Other Entity / State</option>
           </select>
 
           <select
@@ -220,6 +242,17 @@ export const InquiriesPage = () => {
             <option value="ALL">All Ops</option>
             <option value="Export">Export</option>
             <option value="Import">Import</option>
+            <option value="Domestic">Domestic</option>
+          </select>
+
+          <select
+            className="ops-filter-select"
+            value={selectedGaugeType}
+            onChange={(e) => setSelectedGaugeType(e.target.value)}
+          >
+            <option value="ALL">All Gauge</option>
+            <option value="In-Gauge">In-Gauge</option>
+            <option value="Out-of-Gauge">Out-of-Gauge (OOG)</option>
           </select>
 
           <select
@@ -260,11 +293,11 @@ export const InquiriesPage = () => {
             <table className="bookings-data-table">
               <thead>
                 <tr>
-                  <th>Inquiry # &amp; Date</th>
-                  <th>Inquiry Source (CHA / Forwarder)</th>
+                  <th>Quotation # &amp; Date</th>
+                  <th>Source &amp; Mobile</th>
                   <th>Customer / Shipper</th>
-                  <th>Route &amp; Operation</th>
-                  <th>Container &amp; Quote</th>
+                  <th>4-Stage Route &amp; Gauge</th>
+                  <th>Cargo, Dimensions &amp; Quote</th>
                   <th>Status</th>
                   <th style={{ textAlign: 'center' }}>Actions</th>
                 </tr>
@@ -285,6 +318,20 @@ export const InquiriesPage = () => {
                 ) : (
                   inquiries.map((inq) => {
                     const isCHA = inq.inquiry_source === 'CHA';
+                    const isOOG = inq.gauge_type === 'Out-of-Gauge';
+                    const cLines = Array.isArray(inq.container_lines) && inq.container_lines.length > 0
+                      ? inq.container_lines
+                      : [{
+                          container_size: inq.container_size || '20 ft',
+                          container_type: inq.container_type || 'Dry',
+                          quantity: inq.container_quantity || 1,
+                          is_loose: inq.is_loose,
+                          length: inq.cargo_length,
+                          width: inq.cargo_width,
+                          height: inq.cargo_height,
+                          dimension_unit: inq.dimension_unit || 'ft',
+                        }];
+                    const dimRow = cLines.find((r) => (Number(r.length) || 0) > 0 || (Number(r.width) || 0) > 0 || (Number(r.height) || 0) > 0);
                     return (
                       <tr key={inq._id} className="booking-row">
                         <td>
@@ -293,7 +340,7 @@ export const InquiriesPage = () => {
                             style={{ color: '#0C3866', cursor: 'pointer' }}
                             onClick={() => setInspectInquiry(inq)}
                           >
-                            {inq.inquiry_no}
+                            {inq.quotation_no || inq.inquiry_no}
                           </div>
                           <div style={{ fontSize: '0.73rem', color: '#64748B', marginTop: '2px' }}>
                             {inq.inquiry_date ? new Date(inq.inquiry_date).toLocaleDateString('en-IN') : ''} &bull; FY {inq.financial_year}
@@ -301,39 +348,60 @@ export const InquiriesPage = () => {
                         </td>
 
                         <td>
-                          <span className={`ops-status-pill ${isCHA ? 'is-blue' : 'is-purple'}`}>
-                            {inq.inquiry_source}
+                          <span className={`ops-status-pill ${isCHA ? 'is-blue' : inq.inquiry_source === 'Direct Customer' ? 'is-green' : inq.inquiry_source === 'Other Entity' ? 'is-amber' : 'is-purple'}`}>
+                            {inq.inquiry_source}{inq.source_entity_type ? ` • ${inq.source_entity_type}` : ''}
                           </span>
                           {inq.source_name && (
                             <div style={{ fontSize: '0.77rem', fontWeight: 700, color: '#0F172A', marginTop: '4px' }}>
                               {inq.source_name}
                             </div>
                           )}
-                          {inq.source_contact && (
-                            <div style={{ fontSize: '0.71rem', color: '#64748B' }}>{inq.source_contact}</div>
+                          {(inq.source_mobile || inq.source_contact || inq.source_state) && (
+                            <div style={{ fontSize: '0.71rem', color: '#64748B' }}>
+                              {[inq.source_mobile || inq.source_contact, inq.source_state].filter(Boolean).join(' • ')}
+                            </div>
                           )}
                         </td>
 
                         <td>
                           <div style={{ fontWeight: 700, color: '#0F172A' }}>{inq.customer_name}</div>
-                          {inq.commodity && <div style={{ fontSize: '0.73rem', color: '#64748B', marginTop: '2px' }}>{inq.commodity}</div>}
+                          {inq.customer_mobile && (
+                            <div className="font-mono" style={{ fontSize: '0.71rem', color: '#475569' }}>{inq.customer_mobile}</div>
+                          )}
+                          {inq.commodity && <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '2px' }}>{inq.commodity}</div>}
                         </td>
 
                         <td>
-                          <span className={`ops-status-pill ${inq.operation_type === 'Import' ? 'is-blue' : 'is-amber'}`}>
-                            {inq.operation_type}
-                          </span>
-                          <div style={{ fontSize: '0.77rem', color: '#334155', marginTop: '4px' }}>
-                            {inq.pickup_location || 'Pickup TBD'} <ArrowRight size={11} style={{ display: 'inline' }} /> {inq.drop_location || 'Drop TBD'}
+                          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                            <span className={`ops-status-pill ${inq.operation_type === 'Import' ? 'is-blue' : inq.operation_type === 'Domestic' ? 'is-green' : 'is-amber'}`}>
+                              {inq.operation_type}
+                            </span>
+                            <span className={`ops-status-pill ${isOOG ? 'is-danger' : 'is-green'}`} style={isOOG ? { background: '#FEE2E2', color: '#B91C1C' } : undefined}>
+                              {isOOG ? 'OOG' : 'In-Gauge'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: '#334155', marginTop: '4px' }}>
+                            {inq.empty_start_location ? `${inq.empty_start_location} → ` : ''}
+                            {inq.loaded_pickup_location || inq.pickup_location || 'Pickup TBD'} <ArrowRight size={11} style={{ display: 'inline' }} /> {inq.loaded_container_drop_location || inq.drop_location || 'Drop TBD'}
                           </div>
                         </td>
 
                         <td>
-                          <div className="font-mono" style={{ fontSize: '0.78rem', fontWeight: 700 }}>
-                            {inq.container_quantity || 1} × {inq.container_size} {inq.container_type} ({inq.container_category})
+                          <div className="font-mono" style={{ fontSize: '0.76rem', fontWeight: 700 }}>
+                            {cLines.map((l) => `${l.quantity || 1}×${l.container_size === 'Other' && l.custom_size ? l.custom_size : l.container_size}`).join(', ')}
                           </div>
+                          {dimRow && (
+                            <div className="font-mono" style={{ fontSize: '0.71rem', color: '#B45309', fontWeight: 700, marginTop: '2px' }}>
+                              Dim: {dimRow.length || 0}×{dimRow.width || 0}×{dimRow.height || 0} {dimRow.dimension_unit || 'ft'}
+                            </div>
+                          )}
                           <div className="font-mono" style={{ fontSize: '0.82rem', color: '#059669', fontWeight: 800, marginTop: '2px' }}>
-                            ₹{(Number(inq.rate_quoted) || 0).toLocaleString('en-IN')}
+                            ₹{(Number(inq.total_charges) || Number(inq.rate_quoted) || 0).toLocaleString('en-IN')}
+                            {Array.isArray(inq.charges) && inq.charges.length > 0 && (
+                              <span style={{ fontSize: '0.68rem', color: '#64748B', fontWeight: 600, marginLeft: '4px' }}>
+                                ({inq.charges.length} chg)
+                              </span>
+                            )}
                           </div>
                         </td>
 
@@ -354,15 +422,23 @@ export const InquiriesPage = () => {
                             <button
                               type="button"
                               className="ops-action-btn"
-                              title="View Inquiry & Source Details"
+                              title="View Quotation Details"
                               onClick={() => setInspectInquiry(inq)}
                             >
                               <Eye size={14} />
                             </button>
                             <button
                               type="button"
+                              className="ops-action-btn"
+                              title="Download Quotation PDF"
+                              onClick={() => handleDownloadQuotationPdf(inq)}
+                            >
+                              <Download size={14} />
+                            </button>
+                            <button
+                              type="button"
                               className="ops-action-btn is-primary"
-                              title="Edit Inquiry"
+                              title="Edit Quotation"
                               onClick={() => {
                                 setEditingInquiry(inq);
                                 setIsFormOpen(true);
@@ -374,7 +450,7 @@ export const InquiriesPage = () => {
                               <button
                                 type="button"
                                 className="ops-action-btn is-danger"
-                                title="Delete Inquiry"
+                                title="Delete Quotation"
                                 onClick={() => handleDelete(inq)}
                               >
                                 <Trash2 size={14} />

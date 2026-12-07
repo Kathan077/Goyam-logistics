@@ -14,9 +14,12 @@ import {
   FileText,
   Plus,
   User,
-  ExternalLink
+  ExternalLink,
+  Eye,
+  Clock
 } from 'lucide-react';
 import { resolveUploadedFileUrl } from '../../utils/customerDocUtils';
+import './vehicles.css';
 
 export const VehicleDetailsDrawer = ({
   isOpen,
@@ -25,6 +28,7 @@ export const VehicleDetailsDrawer = ({
   onEdit,
   onCreateLR,
   onInspectDriver,
+  onInspectOwner,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -74,6 +78,7 @@ export const VehicleDetailsDrawer = ({
     { name: 'Vehicle Fitness Certificate', ...getDocStatus(vehicle.fitness_expiry) },
     { name: 'National / State Permit', ...getDocStatus(vehicle.permit_expiry) },
     { name: 'Pollution Under Control (PUC)', ...getDocStatus(vehicle.puc_expiry) },
+    { name: 'Annual / State Road Tax', ...getDocStatus(vehicle.tax_expiry) },
   ];
 
   const hasExpired = docs.some((d) => d.status === 'expired');
@@ -267,35 +272,79 @@ export const VehicleDetailsDrawer = ({
               </div>
             )}
             {(vehicle.assigned_driver || vehicle.assigned_driver_name) && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.82rem', color: '#475569' }}>Assigned Driver</span>
-                <button
-                  type="button"
-                  className="linked-partner-chip"
-                  onClick={() =>
-                    onInspectDriver &&
-                    onInspectDriver(vehicle.assigned_driver || { _id: vehicle.assigned_driver, name: vehicle.assigned_driver_name })
-                  }
-                  title="Inspect linked driver profile"
-                >
-                  <User size={12} />
-                  <span>{vehicle.assigned_driver?.name || vehicle.assigned_driver_name}</span>
-                  {(vehicle.assigned_driver?.mobile || vehicle.assigned_driver_mobile) && (
-                    <span className="font-mono" style={{ opacity: 0.8 }}>
-                      • {vehicle.assigned_driver?.mobile || vehicle.assigned_driver_mobile}
-                    </span>
-                  )}
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#0F172A' }}>
+                    {vehicle.assigned_driver?.name || vehicle.assigned_driver_name}
+                    {(vehicle.assigned_driver?.mobile || vehicle.assigned_driver_mobile) && (
+                      <span className="font-mono" style={{ color: '#64748B', fontWeight: 600, marginLeft: '5px' }}>
+                        ({vehicle.assigned_driver?.mobile || vehicle.assigned_driver_mobile})
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="linked-partner-chip"
+                    onClick={() =>
+                      onInspectDriver &&
+                      onInspectDriver(vehicle.assigned_driver || { _id: vehicle.assigned_driver, name: vehicle.assigned_driver_name })
+                    }
+                    title="View full Driver KYC, Joining Date, Bank Details & Print PDF"
+                  >
+                    <Eye size={12} />
+                    <span>View Driver</span>
+                  </button>
+                </div>
               </div>
             )}
-            {(vehicle.type === 'Market' || vehicle.owner_details) && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                <span style={{ fontSize: '0.82rem', color: '#475569' }}>
-                  {vehicle.type === 'Market' ? 'Transporter / Owner' : 'Owner Details'}
+            {vehicle.driver_assigned_from && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span style={{ fontSize: '0.82rem', color: '#475569' }}>Current Driver Since</span>
+                <span className="font-mono" style={{ fontSize: '0.78rem', fontWeight: 700, color: '#15803D' }}>
+                  {new Date(vehicle.driver_assigned_from).toLocaleDateString('en-IN', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
                 </span>
-                <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A', textAlign: 'right' }}>
-                  {vehicle.transporter_name || vehicle.owner_details || '-'}
-                </span>
+              </div>
+            )}
+            {(vehicle.type === 'Market' || vehicle.owner_customer || vehicle.owner_details) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.82rem', color: '#475569' }}>
+                    {vehicle.type === 'Market' ? 'Transporter / Owner' : 'Owner Details'}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0F172A', textAlign: 'right' }}>
+                      {vehicle.owner_customer?.name ||
+                        vehicle.owner_customer_name ||
+                        vehicle.transporter_name ||
+                        vehicle.owner_details ||
+                        '-'}
+                    </span>
+                    {(vehicle.owner_customer?._id || vehicle.owner_customer) && onInspectOwner && (
+                      <button
+                        type="button"
+                        className="linked-partner-chip"
+                        style={{ background: '#EFF6FF', borderColor: '#BFDBFE', color: '#1D4ED8' }}
+                        onClick={() => onInspectOwner(vehicle.owner_customer)}
+                        title="Open Owner profile in Customer Master"
+                      >
+                        <Eye size={12} />
+                        <span>Customer Profile</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {(vehicle.owner_customer_mobile || vehicle.owner_customer_gstin || vehicle.owner_customer_pan) && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap', fontSize: '0.73rem', color: '#64748B' }} className="font-mono">
+                    {vehicle.owner_customer_mobile && <span>Mob: {vehicle.owner_customer_mobile}</span>}
+                    {vehicle.owner_customer_gstin && <span>GST: {vehicle.owner_customer_gstin}</span>}
+                    {vehicle.owner_customer_pan && <span>PAN: {vehicle.owner_customer_pan}</span>}
+                  </div>
+                )}
               </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -347,20 +396,23 @@ export const VehicleDetailsDrawer = ({
             ))}
           </div>
 
-          {/* Year-Wise Uploaded Compliance Files */}
-          {Array.isArray(vehicle.documents) && vehicle.documents.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
-                Year-Wise Uploaded Documents ({vehicle.documents.length})
-              </span>
-              {vehicle.documents.map((ydoc, idx) => {
-                const st = getDocStatus(ydoc.expiry_date);
+          {/* Driver Assignment History Timeline (From Date -> To Date) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Clock size={13} color="#EA580C" /> Driver Tenure History (Current &amp; Past Drivers)
+            </span>
+
+            {Array.isArray(vehicle.driver_history) && vehicle.driver_history.length > 0 ? (
+              [...vehicle.driver_history].reverse().map((hRow, idx) => {
+                const fromDt = hRow.from_date ? new Date(hRow.from_date) : null;
+                const endDt = hRow.to_date ? new Date(hRow.to_date) : new Date();
+                const days = fromDt ? Math.max(1, Math.ceil((endDt - fromDt) / (1000 * 60 * 60 * 24))) : null;
                 return (
                   <div
-                    key={ydoc.doc_id || ydoc._id || idx}
+                    key={hRow._id || idx}
                     style={{
-                      background: '#F8FAFC',
-                      border: '1px solid #E2E8F0',
+                      background: hRow.is_current ? '#FFF7ED' : '#F8FAFC',
+                      border: `1px solid ${hRow.is_current ? '#FED7AA' : '#E2E8F0'}`,
                       borderRadius: '10px',
                       padding: '10px 12px',
                       display: 'flex',
@@ -371,19 +423,95 @@ export const VehicleDetailsDrawer = ({
                   >
                     <div style={{ minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                        {ydoc.doc_year && (
-                          <span
-                            className="font-mono"
-                            style={{
-                              fontSize: '0.67rem',
-                              fontWeight: 800,
-                              background: '#EFF6FF',
-                              color: '#1D4ED8',
-                              padding: '1px 6px',
-                              borderRadius: '5px',
-                            }}
-                          >
-                            FY {ydoc.doc_year}
+                        <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0F172A' }}>
+                          {hRow.driver_name || 'Pilot'}
+                        </span>
+                        {hRow.is_current ? (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 850, background: '#DCFCE7', color: '#166534', padding: '1px 6px', borderRadius: '99px', border: '1px solid #86EFAC' }}>
+                            CURRENT
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 800, background: '#E2E8F0', color: '#475569', padding: '1px 6px', borderRadius: '99px' }}>
+                            PAST
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono" style={{ fontSize: '0.7rem', color: '#64748B', marginTop: '3px' }}>
+                        {fromDt ? fromDt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                        {' → '}
+                        {hRow.is_current
+                          ? 'Present'
+                          : hRow.to_date
+                          ? new Date(hRow.to_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                          : '—'}
+                        {days ? ` (${days}d)` : ''}
+                      </div>
+                    </div>
+
+                    {hRow.driver && onInspectDriver && (
+                      <button
+                        type="button"
+                        className="linked-partner-chip"
+                        onClick={() => onInspectDriver({ _id: hRow.driver, name: hRow.driver_name })}
+                        title="View complete KYC & Dossier for this driver"
+                      >
+                        <Eye size={12} />
+                        <span>View</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <div style={{ background: '#F8FAFC', border: '1px dashed #CBD5E1', borderRadius: '10px', padding: '10px 12px', fontSize: '0.75rem', color: '#64748B' }}>
+                {vehicle.assigned_driver_name
+                  ? `Currently assigned to ${vehicle.assigned_driver_name}. Past history will log automatically when driver changes.`
+                  : 'No driver assignment history recorded yet.'}
+              </div>
+            )}
+          </div>
+
+          {/* Year-Wise & Common Uploaded Compliance Files */}
+          {Array.isArray(vehicle.documents) && vehicle.documents.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
+                Uploaded Documents ({vehicle.documents.length})
+              </span>
+              {vehicle.documents.map((ydoc, idx) => {
+                const isLife = Boolean(ydoc.is_lifetime || ydoc.doc_scope === 'COMMON');
+                const st = isLife ? { status: 'valid', label: 'Lifetime / Permanent' } : getDocStatus(ydoc.expiry_date);
+                return (
+                  <div
+                    key={ydoc.doc_id || ydoc._id || idx}
+                    style={{
+                      background: isLife ? '#F0FDF4' : '#F8FAFC',
+                      border: `1px solid ${isLife ? '#BBF7D0' : '#E2E8F0'}`,
+                      borderRadius: '10px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span
+                          className="font-mono"
+                          style={{
+                            fontSize: '0.67rem',
+                            fontWeight: 800,
+                            background: isLife ? '#DCFCE7' : '#EFF6FF',
+                            color: isLife ? '#166534' : '#1D4ED8',
+                            padding: '1px 6px',
+                            borderRadius: '5px',
+                          }}
+                        >
+                          {isLife ? 'COMMON' : `FY ${ydoc.doc_year || '—'}`}
+                        </span>
+                        {ydoc.is_extra && (
+                          <span style={{ fontSize: '0.62rem', fontWeight: 800, background: '#DBEAFE', color: '#1E40AF', padding: '1px 5px', borderRadius: '4px' }}>
+                            EXTRA
                           </span>
                         )}
                         <span style={{ fontSize: '0.8rem', fontWeight: 750, color: '#0F172A' }}>
@@ -391,7 +519,14 @@ export const VehicleDetailsDrawer = ({
                         </span>
                       </div>
                       <div style={{ fontSize: '0.7rem', color: '#64748B', marginTop: '3px' }}>
-                        {st.formatted ? `Valid Until: ${st.formatted}` : 'No validation date'}
+                        {isLife
+                          ? ydoc.issue_date
+                            ? `Registered: ${new Date(ydoc.issue_date).toISOString().slice(0, 10)} (Permanent)`
+                            : 'Lifetime / Permanent Document'
+                          : st.formatted
+                          ? `Valid Until: ${st.formatted}`
+                          : 'No validation date'}
+                        {ydoc.remarks ? ` • ${ydoc.remarks}` : ''}
                       </div>
                     </div>
 

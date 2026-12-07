@@ -1,9 +1,12 @@
 import { User } from '../models/User.model.js';
+import { OfficeMaster } from '../models/OfficeMaster.model.js';
+import mongoose from 'mongoose';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { USER_ROLES } from '../constants/roles.js';
 import { logAuditEvent } from '../middlewares/auditLogger.middleware.js';
+import { safeRegex } from '../utils/regexHelper.js';
 
 /**
  * Controller managing User & Employee Accounts with Role & Field-Level Access Control
@@ -18,7 +21,7 @@ export const userController = {
       const query = {};
 
       if (search && search.trim()) {
-        const regex = new RegExp(search.trim(), 'i');
+        const regex = safeRegex(search);
         query.$or = [{ name: regex }, { email: regex }, { phone: regex }];
       }
 
@@ -30,7 +33,10 @@ export const userController = {
         query.isActive = status === 'Active' || status === 'true';
       }
 
-      const users = await User.find(query).select('-password').sort({ createdAt: -1 });
+      const users = await User.find(query)
+        .populate('default_office', 'name code city')
+        .select('-password')
+        .sort({ createdAt: -1 });
 
       const processedUsers = users.map(u => {
         const obj = u.toObject();
@@ -52,7 +58,9 @@ export const userController = {
   async getUserById(req, res, next) {
     try {
       const { id } = req.params;
-      const user = await User.findById(id).select('-password');
+      const user = await User.findById(id)
+        .populate('default_office', 'name code city')
+        .select('-password');
       if (!user) {
         throw ApiError.notFound('Employee not found.', ERROR_CODES.USER_NOT_FOUND);
       }
@@ -71,7 +79,7 @@ export const userController = {
    */
   async createUser(req, res, next) {
     try {
-      const { name, email, password, phone, role, isActive, permissions } = req.body;
+      const { name, email, password, phone, role, isActive, default_office, default_office_name, permissions } = req.body;
 
       if (!name || !name.trim()) {
         throw ApiError.badRequest('Employee name is required.');
@@ -113,7 +121,27 @@ export const userController = {
           billing: permissions?.booking_fields?.billing ?? false,
           vouchers: permissions?.booking_fields?.vouchers ?? false,
         },
+        admin_controls: {
+          can_edit_vehicle_ownership:
+            permissions?.admin_controls?.can_edit_vehicle_ownership ?? (assignedRole === USER_ROLES.ADMIN),
+          can_manage_quotations:
+            permissions?.admin_controls?.can_manage_quotations ?? (assignedRole === USER_ROLES.ADMIN || assignedRole === USER_ROLES.ACCOUNTS),
+          can_manage_cashbook:
+            permissions?.admin_controls?.can_manage_cashbook ?? (assignedRole === USER_ROLES.ADMIN || assignedRole === USER_ROLES.ACCOUNTS),
+          can_manage_masters:
+            permissions?.admin_controls?.can_manage_masters ?? (assignedRole === USER_ROLES.ADMIN),
+        },
       };
+
+      let resolvedOfficeId = null;
+      let resolvedOfficeName = String(default_office_name || '').trim();
+      if (default_office && mongoose.Types.ObjectId.isValid(String(default_office))) {
+        const offDoc = await OfficeMaster.findById(default_office).select('name').lean();
+        if (offDoc) {
+          resolvedOfficeId = offDoc._id;
+          resolvedOfficeName = offDoc.name;
+        }
+      }
 
       const newUser = await User.create({
         name: name.trim(),
@@ -123,6 +151,8 @@ export const userController = {
         phone: phone ? phone.trim() : '',
         role: assignedRole,
         isActive: isActive !== false,
+        default_office: resolvedOfficeId,
+        default_office_name: resolvedOfficeName,
         permissions: finalPermissions,
       });
 
@@ -147,7 +177,7 @@ export const userController = {
   async updateUser(req, res, next) {
     try {
       const { id } = req.params;
-      const { name, email, phone, role, isActive, permissions, password } = req.body;
+      const { name, email, phone, role, isActive, default_office, default_office_name, permissions, password } = req.body;
 
       const user = await User.findById(id);
       if (!user) {
@@ -170,6 +200,17 @@ export const userController = {
       if (role) user.role = role;
       if (isActive !== undefined) user.isActive = Boolean(isActive);
 
+      if (default_office !== undefined) {
+        if (default_office && mongoose.Types.ObjectId.isValid(String(default_office))) {
+          const offDoc = await OfficeMaster.findById(default_office).select('name').lean();
+          user.default_office = offDoc ? offDoc._id : null;
+          user.default_office_name = offDoc?.name || String(default_office_name || '').trim();
+        } else {
+          user.default_office = null;
+          user.default_office_name = String(default_office_name || '').trim();
+        }
+      }
+
       if (permissions) {
         user.permissions = {
           modules: {
@@ -179,6 +220,10 @@ export const userController = {
           booking_fields: {
             ...user.permissions?.booking_fields,
             ...permissions.booking_fields,
+          },
+          admin_controls: {
+            ...user.permissions?.admin_controls,
+            ...permissions.admin_controls,
           },
         };
       }

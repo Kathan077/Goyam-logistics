@@ -42,6 +42,24 @@ const locationMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    has_pd_account: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    pd_opening_balance: {
+      type: Number,
+      default: 0,
+    },
+    pd_current_balance: {
+      type: Number,
+      default: 0,
+    },
+    pd_low_alert_threshold: {
+      type: Number,
+      default: 10000,
+      min: 0,
+    },
     isActive: {
       type: Boolean,
       default: true,

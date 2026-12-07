@@ -40,6 +40,26 @@ export const reportService = {
   async getProfitAndLoss(params = {}) {
     return api.get('/reports/pnl', { params });
   },
+
+  async getOfficeCashbook(params = {}) {
+    return api.get('/reports/office-cashbook', { params });
+  },
+
+  async getFuelPumpLedger(params = {}) {
+    return api.get('/reports/fuel-pumps', { params });
+  },
+
+  async getYardPDPassbook(params = {}) {
+    return api.get('/reports/yard-pd', { params });
+  },
+
+  async getCrossCompanyFleet(params = {}) {
+    return api.get('/reports/cross-company-fleet', { params });
+  },
+
+  async getQuotationVsActualPnL(params = {}) {
+    return api.get('/reports/quotation-pnl', { params });
+  },
 };
 
 export default reportService;

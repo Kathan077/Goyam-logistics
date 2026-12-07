@@ -4,6 +4,7 @@ import { LR } from '../models/LR.model.js';
 import { Setting } from '../models/Setting.model.js';
 import { ShippingLineMaster } from '../models/ShippingLineMaster.model.js';
 import { CustomerMaster } from '../models/CustomerMaster.model.js';
+import { ConsignorConsigneeMaster } from '../models/ConsignorConsigneeMaster.model.js';
 import {
   BOOKING_STATUS,
   LR_STATUS,
@@ -18,6 +19,7 @@ import {
   getNextBookingNumber,
   getNextLRNumber,
   getNextEntryNumber,
+  getNextLREntryNumber,
   getDefaultFinYearString,
   isAutoSequenceInput,
   saveWithAutoSequenceRetry,
@@ -25,6 +27,21 @@ import {
 import { registerContainersForLR } from './containerRegister.service.js';
 import { validateIsoContainer } from '../utils/isoContainerValidator.js';
 import { normalizeMovementFields } from '../utils/routeMovementSync.js';
+import { normalizeObjectIdFields, sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
+import { safeRegex } from '../utils/regexHelper.js';
+import { evaluateLrKycCompliance } from './fleetLinkSync.service.js';
+
+const BOOKING_OPTIONAL_OBJECT_IDS = [
+  'shipping_line',
+  'consignor_id',
+  'consignee_id',
+  'billing_party',
+  'vehicle',
+  'driver',
+  'dispatch_office',
+];
+import { resolveLRVehicleAndOfficeMeta } from './lr.service.js';
+import { syncLRFinancialLedgers } from './ledgerSync.service.js';
 
 /**
  * Check for duplicate Shipping Line Booking Reference Number
@@ -73,6 +90,56 @@ export const checkDuplicateShippingLineRef = async (
 };
 
 /**
+ * Validate Booking date consistency, duplicate container numbers within the same booking,
+ * and weight sanity (Cargo Weight vs Max Gross Weight).
+ */
+const assertBookingIntegrityRules = ({ bookingDate, validationDate, containerLines = [] }) => {
+  if (bookingDate && validationDate) {
+    const bDt = new Date(bookingDate);
+    const vDt = new Date(validationDate);
+    if (!isNaN(bDt.getTime()) && !isNaN(vDt.getTime())) {
+      const bDay = new Date(bDt.getFullYear(), bDt.getMonth(), bDt.getDate()).getTime();
+      const vDay = new Date(vDt.getFullYear(), vDt.getMonth(), vDt.getDate()).getTime();
+      if (vDay < bDay) {
+        throw new ApiError(
+          400,
+          'Booking Validation Date cannot be earlier than the Liner Booking Date.',
+          ERROR_CODES.VALIDATION_ERROR
+        );
+      }
+    }
+  }
+
+  const seenContainers = new Set();
+  for (let i = 0; i < (containerLines || []).length; i += 1) {
+    const line = containerLines[i] || {};
+    const cNo = String(line.container_no || '').trim().toUpperCase();
+    const isLoose = String(line.container_size || '').trim().toLowerCase() === 'loose';
+    if (!isLoose && cNo) {
+      if (seenContainers.has(cNo)) {
+        throw new ApiError(
+          409,
+          `Duplicate container number '${cNo}' found on multiple rows within the same Booking.`,
+          ERROR_CODES.CONTAINER_ALREADY_IN_USE
+        );
+      }
+      seenContainers.add(cNo);
+    }
+
+    const maxGrossMt = Number(line.max_gross_weight) || 0;
+    const rawCargoWt = Number(line.cargo_weight) || 0;
+    const cargoMt = line.cargo_weight_unit === 'KG' ? rawCargoWt / 1000 : rawCargoWt;
+    if (maxGrossMt > 0 && cargoMt > maxGrossMt) {
+      throw new ApiError(
+        400,
+        `Container Row #${i + 1}: Cargo weight (${cargoMt.toFixed(2)} MT) cannot exceed Max Gross Weight (${maxGrossMt} MT).`,
+        ERROR_CODES.VALIDATION_ERROR
+      );
+    }
+  }
+};
+
+/**
  * Create a new Booking
  * Rule (SRS 3.1 & 3.4): Auto-generates BK-YYYY-XXXXX, validates duplicate ref, creates Draft or Confirmed.
  *
@@ -81,6 +148,7 @@ export const checkDuplicateShippingLineRef = async (
  * @returns {Promise<{ booking: object, warning?: string }>}
  */
 export const createBooking = async (bookingData, userId) => {
+  normalizeObjectIdFields(bookingData, BOOKING_OPTIONAL_OBJECT_IDS);
   // 0. Allow custom/Other manual Shipping Line or Customer names cleanly by resolving or creating Master record
   if (bookingData.shipping_line && !mongoose.Types.ObjectId.isValid(String(bookingData.shipping_line))) {
     const manualLineName = String(bookingData.shipping_line).trim();
@@ -121,6 +189,112 @@ export const createBooking = async (bookingData, userId) => {
     }
   }
 
+  // Enrich factory unit & default Billing Party from linked CustomerMaster if not overridden
+  if (bookingData.customer && mongoose.Types.ObjectId.isValid(String(bookingData.customer))) {
+    const custFull = await CustomerMaster.findById(bookingData.customer)
+      .select(
+        'name gstin pan_no address city state state_code phone contact_no factory_addresses billing_mode billing_party billing_party_name billing_party_gstin billing_party_pan billing_party_address billing_party_state_code party_link_rules'
+      )
+      .lean();
+    if (custFull) {
+      // Apply Operation-Aware 4-Way Party Link Rule if present and caller didn't explicitly supply
+      if (Array.isArray(custFull.party_link_rules) && custFull.party_link_rules.length > 0) {
+        const targetOp = bookingData.operation_type || 'Export';
+        const matchedRule =
+          custFull.party_link_rules.find((r) => r.operation_type === targetOp && r.is_default) ||
+          custFull.party_link_rules.find((r) => r.operation_type === targetOp) ||
+          custFull.party_link_rules.find((r) => r.operation_type === 'All' && r.is_default) ||
+          custFull.party_link_rules.find((r) => r.operation_type === 'All');
+        if (matchedRule) {
+          if (!bookingData.consignor && !bookingData.consignor_id && (matchedRule.consignor_id || matchedRule.consignor_name)) {
+            bookingData.consignor_id = matchedRule.consignor_id || null;
+            bookingData.consignor = matchedRule.consignor_name || '';
+          }
+          if (!bookingData.consignee && !bookingData.consignee_id && (matchedRule.consignee_id || matchedRule.consignee_name)) {
+            bookingData.consignee_id = matchedRule.consignee_id || null;
+            bookingData.consignee = matchedRule.consignee_name || '';
+          }
+          if (!bookingData.billing_party_name && !bookingData.billing_party && (matchedRule.billing_party_id || matchedRule.billing_party_name)) {
+            bookingData.billing_party = matchedRule.billing_party_id || null;
+            bookingData.billing_party_name = matchedRule.billing_party_name || '';
+            if (matchedRule.billing_party_id) {
+              const bpDoc = await CustomerMaster.findById(matchedRule.billing_party_id)
+                .select('name gstin pan_no address city state state_code')
+                .lean();
+              if (bpDoc) {
+                bookingData.billing_mode =
+                  bookingData.billing_mode || (bpDoc._id.toString() === custFull._id.toString() ? 'DIRECT' : 'CUSTOM_BILLING_PARTY');
+                bookingData.billing_party_name = bpDoc.name;
+                bookingData.billing_party_gstin = bpDoc.gstin || '';
+                bookingData.billing_party_pan = bpDoc.pan_no || '';
+                bookingData.billing_party_address = [bpDoc.address, bpDoc.city, bpDoc.state].filter(Boolean).join(', ');
+                bookingData.billing_party_state_code = bpDoc.state_code || '';
+              }
+            }
+          }
+          if (!bookingData.factory_unit_number && matchedRule.factory_unit_number) {
+            bookingData.factory_unit_number = matchedRule.factory_unit_number;
+          }
+        }
+      }
+      if (bookingData.factory_unit_number && !bookingData.factory_unit_address && Array.isArray(custFull.factory_addresses)) {
+        const matchedUnit = custFull.factory_addresses.find(
+          (fa) =>
+            String(fa.unit_number || '').toLowerCase() === String(bookingData.factory_unit_number).toLowerCase()
+        );
+        if (matchedUnit) {
+          bookingData.factory_unit_name = bookingData.factory_unit_name || matchedUnit.unit_name || '';
+          bookingData.factory_area_name = bookingData.factory_area_name || matchedUnit.area_name || '';
+          bookingData.factory_area_code = bookingData.factory_area_code || matchedUnit.area_code || '';
+          bookingData.factory_unit_address = [matchedUnit.address, matchedUnit.city, matchedUnit.state, matchedUnit.pincode]
+            .filter(Boolean)
+            .join(', ');
+        }
+      }
+      if (!bookingData.billing_party_name) {
+        bookingData.billing_mode = bookingData.billing_mode || custFull.billing_mode || 'DIRECT';
+        bookingData.billing_party = bookingData.billing_party || custFull.billing_party || null;
+        bookingData.billing_party_name = custFull.billing_party_name || custFull.name || '';
+        bookingData.billing_party_gstin = custFull.billing_party_gstin || custFull.gstin || '';
+        bookingData.billing_party_pan = custFull.billing_party_pan || custFull.pan_no || '';
+        bookingData.billing_party_address = custFull.billing_party_address || custFull.address || '';
+        bookingData.billing_party_state_code = custFull.billing_party_state_code || custFull.state_code || '';
+      }
+    }
+  }
+
+  // Enrich Consignor & Consignee full address/GSTIN from Unified CustomerMaster OR ConsignorConsigneeMaster
+  const enrichConsignorOrConsignee = async (prefix) => {
+    const idKey = `${prefix}_id`;
+    const rawId = bookingData[idKey];
+    const rawName = String(bookingData[prefix] || '').trim();
+    let masterDoc = null;
+    if (rawId && mongoose.Types.ObjectId.isValid(String(rawId))) {
+      masterDoc =
+        (await CustomerMaster.findById(rawId).lean()) ||
+        (await ConsignorConsigneeMaster.findById(rawId).lean());
+    } else if (rawName && bookingData.company) {
+      const esc = rawName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(`^${esc}$`, 'i');
+      masterDoc =
+        (await CustomerMaster.findOne({ company: bookingData.company, name: rx, isActive: true }).lean()) ||
+        (await ConsignorConsigneeMaster.findOne({ company: bookingData.company, name: rx, isActive: true }).lean());
+    }
+    if (masterDoc) {
+      const formattedAddr = [masterDoc.address, masterDoc.city, masterDoc.state, masterDoc.pincode].filter(Boolean).join(', ');
+      bookingData[idKey] = masterDoc._id;
+      bookingData[prefix] = rawName || masterDoc.name;
+      if (!bookingData[`${prefix}_address`]) bookingData[`${prefix}_address`] = formattedAddr;
+      if (!bookingData[`${prefix}_city`]) bookingData[`${prefix}_city`] = masterDoc.city || '';
+      if (!bookingData[`${prefix}_state`]) bookingData[`${prefix}_state`] = masterDoc.state || '';
+      if (!bookingData[`${prefix}_gstin`]) bookingData[`${prefix}_gstin`] = masterDoc.gstin || '';
+      if (!bookingData[`${prefix}_mobile`]) bookingData[`${prefix}_mobile`] = masterDoc.mobile || masterDoc.phone || masterDoc.contact_no || '';
+    } else if (rawId === '') {
+      bookingData[idKey] = null;
+    }
+  };
+  await Promise.all([enrichConsignorOrConsignee('consignor'), enrichConsignorOrConsignee('consignee')]);
+
   // 1. Check duplicate shipping line reference number (company-isolated)
   const duplicateCheck = await checkDuplicateShippingLineRef(
     bookingData.shipping_line,
@@ -155,32 +329,101 @@ export const createBooking = async (bookingData, userId) => {
     bookingData.container_no = cCheck.containerNumber;
   }
 
-  // 2. Ensure container_lines array exists
-  let container_lines = bookingData.container_lines;
-  if (!Array.isArray(container_lines) || container_lines.length === 0) {
-    container_lines = [
-      {
-        container_size: bookingData.container_size || '20 ft',
-        container_type: bookingData.container_type || 'Dry',
-        quantity: 1,
-      },
-    ];
-  }
+  // 2. Ensure container_lines array exists & normalize per-container rows
+  const resolveDefaultCategory = (opType, bType) => {
+    const lowBook = String(bType || '').toLowerCase();
+    if (opType === 'Import') return 'IMP';
+    if (opType === 'Export' || lowBook.includes('export') || lowBook.includes('repositioning')) return 'EX';
+    return 'IMP';
+  };
+  const resolvedBookingCategory =
+    bookingData.container_category || resolveDefaultCategory(bookingData.operation_type, bookingData.book_type);
+
+  const normalizeContainerRow = (line = {}) => {
+    const isLoose = String(line.container_size || '').trim().toLowerCase() === 'loose';
+    const rawCNo = isLoose ? '' : String(line.container_no || '').trim().toUpperCase();
+    if (rawCNo) {
+      const cCheck = validateIsoContainer(rawCNo);
+      if (!cCheck.isValid) {
+        throw new ApiError(400, `Invalid container '${rawCNo}': ${cCheck.error}`, ERROR_CODES.INVALID_ISO_CONTAINER);
+      }
+    }
+    return {
+      container_no: rawCNo,
+      vehicle: line.vehicle || null,
+      vehicle_number: String(line.vehicle_number || '').trim().toUpperCase(),
+      container_size: line.container_size || bookingData.container_size || '20 ft',
+      container_type: line.container_type || bookingData.container_type || 'Dry',
+      max_gross_weight: Number(line.max_gross_weight) || 0,
+      cargo_weight: Number(line.cargo_weight) || 0,
+      cargo_weight_unit: line.cargo_weight_unit === 'KG' ? 'KG' : 'MT',
+      allocation_status: 'Pending',
+      allocated_lr: null,
+      allocated_lr_no: '',
+      repositioning_lr: null,
+      repositioning_lr_no: '',
+      container_validity_date: line.container_validity_date || bookingData.booking_validation_date || null,
+      loose_length: line.loose_length !== '' && line.loose_length !== undefined && line.loose_length !== null ? Number(line.loose_length) : null,
+      loose_width: line.loose_width !== '' && line.loose_width !== undefined && line.loose_width !== null ? Number(line.loose_width) : null,
+      loose_height: line.loose_height !== '' && line.loose_height !== undefined && line.loose_height !== null ? Number(line.loose_height) : null,
+      loose_dim_unit: ['cm', 'ft', 'm', 'in'].includes(line.loose_dim_unit) ? line.loose_dim_unit : 'ft',
+      quantity: Math.max(1, parseInt(line.quantity, 10) || 1),
+      container_category: line.container_category || resolvedBookingCategory,
+      payload_capacity: Number(line.payload_capacity) || 0,
+      tare_weight: Number(line.tare_weight) || 0,
+      assigned_quantity: 0,
+    };
+  };
+
+  let container_lines = Array.isArray(bookingData.container_lines) && bookingData.container_lines.length > 0
+    ? bookingData.container_lines.map(normalizeContainerRow)
+    : [normalizeContainerRow({ container_no: bookingData.container_no || '', vehicle_number: bookingData.vehicle_number || '' })];
+
+  // 2b. Validate Booking dates, duplicate container numbers in same booking & Cargo <= Max Gross Weight
+  const loadingRefDate = bookingData.loading_date ? new Date(bookingData.loading_date) : new Date();
+  assertBookingIntegrityRules({
+    bookingDate: bookingData.booking_date || loadingRefDate,
+    validationDate: bookingData.booking_validation_date || null,
+    containerLines: container_lines,
+  });
 
   // 3. Determine status and locking
   const requestedStatus = bookingData.status || BOOKING_STATUS.DRAFT;
   const is_locked = requestedStatus === BOOKING_STATUS.CONFIRMED;
 
-  // 4. Generate atomic per-company Entry No if auto/blank (replaces race-prone countDocuments)
-  const loadingRefDate = bookingData.loading_date ? new Date(bookingData.loading_date) : new Date();
+  // 4. Generate atomic per-company Entry No if auto/blank (or check duplicate manual entry_no)
   const finYear = bookingData.financial_year?.trim() || getDefaultFinYearString(loadingRefDate);
-  const entry_no = isAutoSequenceInput(bookingData.entry_no)
+  const isAutoEntryNo = isAutoSequenceInput(bookingData.entry_no);
+  const entry_no = isAutoEntryNo
     ? await getNextEntryNumber(bookingData.company, finYear)
     : bookingData.entry_no.trim().toUpperCase();
+
+  if (!isAutoEntryNo && bookingData.company) {
+    const dupEntry = await Booking.findOne({ company: bookingData.company, entry_no }).select('_id booking_no').lean();
+    if (dupEntry) {
+      throw new ApiError(
+        409,
+        `Booking Entry No '${entry_no}' already exists on Booking ${dupEntry.booking_no}.`,
+        ERROR_CODES.DUPLICATE_BOOKING_REF
+      );
+    }
+  }
 
   // 5. Construct booking payload & save with atomic per-company Booking Number (+ collision retry guard)
   const normalizedRoute = normalizeMovementFields(bookingData);
   const isAutoBookingNo = isAutoSequenceInput(bookingData.booking_no);
+
+  if (!isAutoBookingNo) {
+    const cleanManualBk = bookingData.booking_no.trim().toUpperCase();
+    const dupBk = await Booking.findOne({ booking_no: cleanManualBk }).select('_id booking_no').lean();
+    if (dupBk) {
+      throw new ApiError(
+        409,
+        `Booking Number '${cleanManualBk}' already exists in the system.`,
+        ERROR_CODES.DUPLICATE_BOOKING_REF
+      );
+    }
+  }
 
   let savedBooking;
   if (isAutoBookingNo) {
@@ -193,6 +436,9 @@ export const createBooking = async (bookingData, userId) => {
           ...normalizedRoute,
           booking_no: generatedBookingNo,
           entry_no,
+          entry_date: bookingData.entry_date || new Date(),
+          booking_date: bookingData.booking_date || loadingRefDate,
+          container_category: resolvedBookingCategory,
           container_lines,
           mail_received_datetime: bookingData.mail_received_datetime || loadingRefDate,
           cutoff_datetime: bookingData.cutoff_datetime || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
@@ -212,6 +458,9 @@ export const createBooking = async (bookingData, userId) => {
       ...normalizedRoute,
       booking_no: manualBookingNo,
       entry_no,
+      entry_date: bookingData.entry_date || new Date(),
+      booking_date: bookingData.booking_date || loadingRefDate,
+      container_category: resolvedBookingCategory,
       container_lines,
       mail_received_datetime: bookingData.mail_received_datetime || loadingRefDate,
       cutoff_datetime: bookingData.cutoff_datetime || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
@@ -250,25 +499,50 @@ export const createBooking = async (bookingData, userId) => {
           commercial_doc_no: savedBooking.commercial_doc_no || savedBooking.be_invoice_no || '',
           commercial_doc_date: savedBooking.commercial_doc_date || null,
           shipping_line_seal_no: savedBooking.shipping_line_seal_no || bookingData.seal_no || '',
-          e_seal_no: bookingData.e_seal_no?.trim()?.toUpperCase() || '',
+          e_seal_no: bookingData.e_seal_no?.trim()?.toUpperCase() || savedBooking.e_seal_no || '',
           entry_no: savedBooking.entry_no || bookingData.entry_no || '',
+          job_no: savedBooking.job_no || bookingData.job_no || '',
           company: savedBooking.company || bookingData.company,
           booking: savedBooking._id,
           booking_no: savedBooking.booking_no,
           customer: savedBooking.customer,
           customer_name: bookingData.customer_name || 'Customer',
-          shipping_line: savedBooking.shipping_line,
-          shipping_line_name: bookingData.shipping_line_name || 'Shipping Line',
+          shipping_line: savedBooking.shipping_line || null,
+          shipping_line_name: bookingData.shipping_line_name || '',
           consignor: bookingData.consignor?.trim() || savedBooking.consignor?.trim() || bookingData.customer_name || 'Shipper',
+          consignor_id: savedBooking.consignor_id || null,
+          consignor_address: savedBooking.consignor_address || '',
+          consignor_city: savedBooking.consignor_city || '',
+          consignor_state: savedBooking.consignor_state || '',
+          consignor_gstin: savedBooking.consignor_gstin || '',
+          consignor_mobile: savedBooking.consignor_mobile || '',
           consignee: bookingData.consignee?.trim() || savedBooking.consignee?.trim() || bookingData.customer_name || 'Consignee',
+          consignee_id: savedBooking.consignee_id || null,
+          consignee_address: savedBooking.consignee_address || '',
+          consignee_city: savedBooking.consignee_city || '',
+          consignee_state: savedBooking.consignee_state || '',
+          consignee_gstin: savedBooking.consignee_gstin || '',
+          consignee_mobile: savedBooking.consignee_mobile || '',
+          factory_unit_number: savedBooking.factory_unit_number || '',
+          factory_unit_name: savedBooking.factory_unit_name || '',
+          factory_area_name: savedBooking.factory_area_name || '',
+          factory_area_code: savedBooking.factory_area_code || '',
+          factory_unit_address: savedBooking.factory_unit_address || '',
+          billing_mode: savedBooking.billing_mode || 'DIRECT',
+          billing_party: sanitizeOptionalObjectId(savedBooking.billing_party) || null,
+          billing_party_name: savedBooking.billing_party_name || '',
+          billing_party_gstin: savedBooking.billing_party_gstin || '',
+          billing_party_pan: savedBooking.billing_party_pan || '',
+          billing_party_address: savedBooking.billing_party_address || '',
+          billing_party_state_code: savedBooking.billing_party_state_code || '',
 
           vehicle_type: VEHICLE_TYPES.OWN,
-          vehicle: bookingData.vehicle || null,
+          vehicle: sanitizeOptionalObjectId(bookingData.vehicle) || null,
           vehicle_number: bookingData.vehicle_number?.trim()?.toUpperCase() || 'UNASSIGNED',
           truck_size: bookingData.truck_size || containerSize || '20 ft',
           transporter_name: bookingData.transporter_name || '',
 
-          driver: bookingData.driver || null,
+          driver: sanitizeOptionalObjectId(bookingData.driver) || null,
           driver_name: bookingData.driver_name?.trim() || 'Driver',
           driver_mobile: bookingData.driver_mobile?.trim() || '0000000000',
           driver_licence_number: bookingData.driver_license?.trim() || 'DL-PENDING',
@@ -415,7 +689,8 @@ export const confirmBooking = async (bookingId, userId) => {
  * @param {string|mongoose.Types.ObjectId} userId
  * @returns {Promise<{ booking: object, warning?: string }>}
  */
-export const updateBooking = async (bookingId, updateData, userRole, userId) => {
+export const updateBooking = async (bookingId, updateData, userRole, userId, userName = 'User') => {
+  normalizeObjectIdFields(updateData, BOOKING_OPTIONAL_OBJECT_IDS);
   const booking = await Booking.findById(bookingId);
   if (!booking) {
     throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
@@ -426,6 +701,20 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
   }
 
   const isAdmin = userRole === ROLES.ADMIN;
+
+  // Snapshot before mutation for Amendment History audit trail
+  const prevSnapshot = {
+    ref: booking.shipping_line_booking_ref_no || '',
+    job_no: booking.job_no || '',
+    validity: booking.booking_validation_date ? new Date(booking.booking_validation_date).toISOString().split('T')[0] : '',
+    port: booking.port || '',
+    pod: booking.pod || '',
+    seal: booking.shipping_line_seal_no || '',
+    e_seal: booking.e_seal_no || '',
+    consignor: booking.consignor || '',
+    consignee: booking.consignee || '',
+    rows: (booking.container_lines || []).map((l) => `${l.container_no || '-'}:${l.vehicle_number || '-'}:${l.container_size}`).join('|'),
+  };
 
   // 1. Field locking check (SRS Section 3.2)
   if (booking.is_locked && !isAdmin) {
@@ -465,7 +754,7 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     (updateData.shipping_line_booking_ref_no &&
       updateData.shipping_line_booking_ref_no.trim().toUpperCase() !== booking.shipping_line_booking_ref_no)
   ) {
-    const duplicateCheck = await checkDuplicateShippingLineRef(newShippingLine, newRefNo, booking._id);
+    const duplicateCheck = await checkDuplicateShippingLineRef(newShippingLine, newRefNo, booking._id, booking.company);
     if (duplicateCheck.isDuplicate) {
       if (duplicateCheck.action === 'BLOCK') {
         throw new ApiError(
@@ -479,76 +768,108 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     }
   }
 
-  // 3. Container quantity reduction rule (SRS Section 3.4 Rule 5)
+  // 3. Per-container & quantity reduction safety check + merge preserving LR allocations
   if (Array.isArray(updateData.container_lines)) {
-    // Count active assigned containers on LRs for this booking
     const activeLRs = await LR.find({
       booking: booking._id,
       status: { $ne: LR_STATUS.CANCELLED },
-    }).select('containers').lean();
+    }).select('_id lr_no booking_container_line_id containers').lean();
 
-    const assignedCountBySize = {
-      [CONTAINER_SIZES.SIZE_20]: 0,
-      [CONTAINER_SIZES.SIZE_40]: 0,
-    };
-
+    const assignedCountBySize = {};
     for (const lr of activeLRs) {
       if (Array.isArray(lr.containers)) {
         for (const c of lr.containers) {
-          if (assignedCountBySize[c.container_size] !== undefined) {
-            assignedCountBySize[c.container_size] += 1;
-          }
+          const sz = c.container_size || '20 ft';
+          assignedCountBySize[sz] = (assignedCountBySize[sz] || 0) + 1;
         }
       }
     }
 
-    // Calculate new total quantity per size in the requested container_lines
-    const newQtyBySize = {
-      [CONTAINER_SIZES.SIZE_20]: 0,
-      [CONTAINER_SIZES.SIZE_40]: 0,
-    };
-
+    const newQtyBySize = {};
     for (const line of updateData.container_lines) {
-      if (newQtyBySize[line.container_size] !== undefined) {
-        newQtyBySize[line.container_size] += Number(line.quantity) || 0;
-      }
+      const sz = line.container_size || '20 ft';
+      newQtyBySize[sz] = (newQtyBySize[sz] || 0) + (Number(line.quantity) || 1);
     }
 
-    // Verify each size does not violate assigned count
-    for (const size of Object.values(CONTAINER_SIZES)) {
-      const assigned = assignedCountBySize[size] || 0;
-      const requested = newQtyBySize[size] || 0;
+    for (const [sz, assigned] of Object.entries(assignedCountBySize)) {
+      const requested = newQtyBySize[sz] || 0;
       if (requested < assigned) {
         throw new ApiError(
           400,
-          `Cannot reduce ${size} container quantity to ${requested}. There are already ${assigned} ${size} containers assigned to active LRs.`,
+          `Cannot reduce ${sz} container count to ${requested}. There are already ${assigned} ${sz} containers dispatched on active LRs.`,
           ERROR_CODES.CONTAINER_QUANTITY_REDUCTION_BLOCKED
         );
       }
     }
 
-    // Preserve existing assigned_quantity mapping into new container lines
-    let remainingAssigned20 = assignedCountBySize[CONTAINER_SIZES.SIZE_20] || 0;
-    let remainingAssigned40 = assignedCountBySize[CONTAINER_SIZES.SIZE_40] || 0;
+    const existingLineMap = new Map(
+      (booking.container_lines || []).map((l) => [String(l._id), l])
+    );
 
+    // Protect explicitly allocated container rows from deletion
+    const incomingIds = new Set(
+      updateData.container_lines.map((l) => (l._id ? String(l._id) : null)).filter(Boolean)
+    );
+    for (const [oldId, oldLine] of existingLineMap.entries()) {
+      const hasLinkedLR = oldLine.allocated_lr && activeLRs.some((lr) => String(lr._id) === String(oldLine.allocated_lr));
+      if (hasLinkedLR && !incomingIds.has(oldId)) {
+        throw new ApiError(
+          400,
+          `Container ${oldLine.container_no || ''} is already dispatched on LR #${oldLine.allocated_lr_no || ''}. Cancel the LR before deleting this row.`,
+          ERROR_CODES.CONTAINER_QUANTITY_REDUCTION_BLOCKED
+        );
+      }
+    }
+
+    const remainingAssignedBySize = { ...assignedCountBySize };
     const mergedLines = updateData.container_lines.map((line) => {
-      const size = line.container_size;
-      const qty = Number(line.quantity) || 0;
-      let assignedForLine = 0;
+      const isLoose = String(line.container_size || '').trim().toLowerCase() === 'loose';
+      const rawCNo = isLoose ? '' : String(line.container_no || '').trim().toUpperCase();
+      if (rawCNo) {
+        const cCheck = validateIsoContainer(rawCNo);
+        if (!cCheck.isValid) {
+          throw new ApiError(400, `Invalid container '${rawCNo}': ${cCheck.error}`, ERROR_CODES.INVALID_ISO_CONTAINER);
+        }
+      }
 
-      if (size === CONTAINER_SIZES.SIZE_20) {
-        assignedForLine = Math.min(qty, remainingAssigned20);
-        remainingAssigned20 -= assignedForLine;
-      } else if (size === CONTAINER_SIZES.SIZE_40) {
-        assignedForLine = Math.min(qty, remainingAssigned40);
-        remainingAssigned40 -= assignedForLine;
+      const prevLine = line._id ? existingLineMap.get(String(line._id)) : null;
+      const sz = line.container_size || '20 ft';
+      const qty = Math.max(1, Number(line.quantity) || 1);
+      const isExplicitlyAllocated = Boolean(prevLine?.allocated_lr);
+      let assignedForLine = prevLine?.assigned_quantity || 0;
+      if (isExplicitlyAllocated) {
+        assignedForLine = qty;
+        if (remainingAssignedBySize[sz] > 0) remainingAssignedBySize[sz] = Math.max(0, remainingAssignedBySize[sz] - qty);
+      } else {
+        assignedForLine = Math.min(qty, remainingAssignedBySize[sz] || 0);
+        remainingAssignedBySize[sz] = Math.max(0, (remainingAssignedBySize[sz] || 0) - assignedForLine);
       }
 
       return {
-        container_size: line.container_size,
-        quantity: qty,
+        ...(prevLine?._id ? { _id: prevLine._id } : {}),
+        container_no: rawCNo,
+        vehicle: line.vehicle || prevLine?.vehicle || null,
+        vehicle_number: String(line.vehicle_number || '').trim().toUpperCase(),
+        container_size: sz,
         container_type: line.container_type || 'Dry',
-        container_category: line.container_category || 'IMP',
+        max_gross_weight: Number(line.max_gross_weight) || 0,
+        cargo_weight: Number(line.cargo_weight) || 0,
+        cargo_weight_unit: line.cargo_weight_unit === 'KG' ? 'KG' : 'MT',
+        allocation_status: isExplicitlyAllocated || assignedForLine >= qty ? 'Allocated' : 'Pending',
+        allocated_lr: prevLine?.allocated_lr || null,
+        allocated_lr_no: prevLine?.allocated_lr_no || '',
+        repositioning_lr: prevLine?.repositioning_lr || null,
+        repositioning_lr_no: prevLine?.repositioning_lr_no || '',
+        container_validity_date: line.container_validity_date || booking.booking_validation_date || null,
+        loose_length: line.loose_length !== '' && line.loose_length !== undefined && line.loose_length !== null ? Number(line.loose_length) : null,
+        loose_width: line.loose_width !== '' && line.loose_width !== undefined && line.loose_width !== null ? Number(line.loose_width) : null,
+        loose_height: line.loose_height !== '' && line.loose_height !== undefined && line.loose_height !== null ? Number(line.loose_height) : null,
+        loose_dim_unit: ['cm', 'ft', 'm', 'in'].includes(line.loose_dim_unit) ? line.loose_dim_unit : 'ft',
+        quantity: qty,
+        container_category:
+          line.container_category ||
+          updateData.container_category ||
+          (booking.operation_type === 'Export' || String(booking.book_type || '').toLowerCase().includes('repositioning') ? 'EX' : 'IMP'),
         payload_capacity: Number(line.payload_capacity) || 0,
         tare_weight: Number(line.tare_weight) || 0,
         assigned_quantity: assignedForLine,
@@ -558,6 +879,12 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     booking.container_lines = mergedLines;
     delete updateData.container_lines;
   }
+
+  assertBookingIntegrityRules({
+    bookingDate: updateData.booking_date !== undefined ? updateData.booking_date : booking.booking_date,
+    validationDate: updateData.booking_validation_date !== undefined ? updateData.booking_validation_date : booking.booking_validation_date,
+    containerLines: booking.container_lines,
+  });
 
   // Validate container number format (4 alphabets + 7 digits) if provided on update
   if (updateData.container_no !== undefined && String(updateData.container_no).trim() !== '') {
@@ -574,6 +901,7 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
 
   // 4. Apply rest of editable fields
   const allowedDirectFields = [
+    'entry_date',
     'booking_date',
     'booking_validation_date',
     'mail_received_datetime',
@@ -581,8 +909,6 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     'shipping_line_booking_ref_no',
     'mail_attachment_url',
     'customer',
-    'consignor',
-    'consignee',
     'commodity',
     'estimated_weight_per_container',
     'pickup_location',
@@ -604,6 +930,7 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     'remarks',
     'financial_year',
     'entry_no',
+    'job_no',
     'book_type',
     'operation_type',
     'commercial_doc_type',
@@ -613,9 +940,6 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     'loading_date',
     'port',
     'pod',
-    'billing_party',
-    'billing_party_name',
-    'company_account',
     'particulars',
     'be_invoice_no',
     'declared_value',
@@ -629,6 +953,7 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     'container_type',
     'seal_no',
     'shipping_line_seal_no',
+    'e_seal_no',
     'vehicle_number',
     'transporter_name',
     'driver_name',
@@ -652,6 +977,32 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
     'kb_amount',
     'voucher_slips',
     'charges_breakdown',
+    'factory_unit_number',
+    'factory_unit_name',
+    'factory_area_name',
+    'factory_area_code',
+    'factory_unit_address',
+    'billing_mode',
+    'consignor',
+    'consignor_id',
+    'consignor_address',
+    'consignor_city',
+    'consignor_state',
+    'consignor_gstin',
+    'consignor_mobile',
+    'consignee',
+    'consignee_id',
+    'consignee_address',
+    'consignee_city',
+    'consignee_state',
+    'consignee_gstin',
+    'consignee_mobile',
+    'billing_party',
+    'billing_party_name',
+    'billing_party_gstin',
+    'billing_party_pan',
+    'billing_party_address',
+    'billing_party_state_code',
   ];
 
   for (const field of allowedDirectFields) {
@@ -661,6 +1012,33 @@ export const updateBooking = async (bookingId, updateData, userRole, userId) => 
   }
 
   booking.updated_by = userId;
+
+  // Record amendment audit entry summarizing concrete changes
+  const changedLabels = [];
+  if (prevSnapshot.ref !== (booking.shipping_line_booking_ref_no || '')) changedLabels.push('Booking No');
+  if (prevSnapshot.job_no !== (booking.job_no || '')) changedLabels.push('Job No');
+  const nextValDate = booking.booking_validation_date ? new Date(booking.booking_validation_date).toISOString().split('T')[0] : '';
+  if (prevSnapshot.validity !== nextValDate) changedLabels.push('Validity Date');
+  if (prevSnapshot.port !== (booking.port || '')) changedLabels.push('POL');
+  if (prevSnapshot.pod !== (booking.pod || '')) changedLabels.push('POD');
+  if (prevSnapshot.seal !== (booking.shipping_line_seal_no || '')) changedLabels.push('Line Seal');
+  if (prevSnapshot.e_seal !== (booking.e_seal_no || '')) changedLabels.push('E-Seal');
+  if (prevSnapshot.consignor !== (booking.consignor || '')) changedLabels.push('Consignor');
+  if (prevSnapshot.consignee !== (booking.consignee || '')) changedLabels.push('Consignee');
+  const nextRows = (booking.container_lines || []).map((l) => `${l.container_no || '-'}:${l.vehicle_number || '-'}:${l.container_size}`).join('|');
+  if (prevSnapshot.rows !== nextRows) changedLabels.push(`Containers (${(booking.container_lines || []).length})`);
+  if (changedLabels.length > 0) {
+    booking.amendment_history = [
+      ...(Array.isArray(booking.amendment_history) ? booking.amendment_history : []),
+      {
+        edited_by: userId || null,
+        edited_by_name: userName || 'User',
+        edited_at: new Date(),
+        summary: `Updated ${changedLabels.join(', ')}`,
+      },
+    ];
+  }
+
   await booking.save();
 
   // If Booking was previously Pending container allocation and now has a valid container number,
@@ -844,32 +1222,38 @@ export const syncBookingContainerAssignments = async (bookingId) => {
   const activeLRs = await LR.find({
     booking: booking._id,
     status: { $ne: LR_STATUS.CANCELLED },
-  }).select('status lr_stage containers');
+  }).select('_id lr_no status lr_stage booking_container_line_id vehicle vehicle_number containers');
 
   if (booking.status === BOOKING_STATUS.DRAFT && activeLRs.length === 0) {
     return booking;
   }
 
-  // Count assigned containers by size across active LRs without double-counting Repositioning LR + Final LR pairs
-  const assignedBySize = {
-    [CONTAINER_SIZES.SIZE_20]: 0,
-    [CONTAINER_SIZES.SIZE_40]: 0,
-    '40 ft HC': 0,
-  };
-
   const primaryLRs = activeLRs.filter((lr) => lr.lr_stage !== 'Repositioning LR');
   const repoLRs = activeLRs.filter((lr) => lr.lr_stage === 'Repositioning LR');
 
+  // Map explicit booking_container_line_id separately for Repositioning LR (Leg-1) and Final/Primary LR (Leg-2 / Full)
+  const primaryLrByLineId = new Map();
+  const repoLrByLineId = new Map();
+  for (const lr of activeLRs) {
+    if (!lr.booking_container_line_id) continue;
+    const k = String(lr.booking_container_line_id);
+    if (lr.lr_stage === 'Repositioning LR') {
+      repoLrByLineId.set(k, lr);
+    } else {
+      primaryLrByLineId.set(k, lr);
+    }
+  }
+
+  // Count unassigned/legacy LR containers by size (excluding explicitly line-linked LRs)
+  const assignedBySize = {};
+
   const countContainersFor = (lrList) => {
     for (const lr of lrList) {
+      if (lr.booking_container_line_id) continue; // handled explicitly above
       if (Array.isArray(lr.containers)) {
         for (const c of lr.containers) {
-          const sz = c.container_size;
-          if (assignedBySize[sz] !== undefined) {
-            assignedBySize[sz] += 1;
-          } else if (sz === CONTAINER_SIZES.SIZE_40 || sz === '40 ft HC') {
-            assignedBySize[CONTAINER_SIZES.SIZE_40] += 1;
-          }
+          const sz = c.container_size || '20 ft';
+          assignedBySize[sz] = (assignedBySize[sz] || 0) + 1;
         }
       }
     }
@@ -877,11 +1261,11 @@ export const syncBookingContainerAssignments = async (bookingId) => {
 
   if (primaryLRs.length > 0) {
     countContainersFor(primaryLRs);
-    // Only include Repositioning LR containers that don't yet have a Final/Full LR for the same container_no
     const primaryContNos = new Set(
       primaryLRs.flatMap((lr) => (lr.containers || []).map((c) => String(c.container_no || '').trim().toUpperCase()).filter(Boolean))
     );
     const unmatchedRepoLRs = repoLRs
+      .filter((lr) => !lr.booking_container_line_id)
       .map((lr) => ({
         ...lr.toObject?.() || lr,
         containers: (lr.containers || []).filter((c) => {
@@ -894,23 +1278,67 @@ export const syncBookingContainerAssignments = async (bookingId) => {
     countContainersFor(repoLRs);
   }
 
-  // Distribute assigned quantities into container_lines
-  let remaining20 = assignedBySize[CONTAINER_SIZES.SIZE_20] || 0;
-  let remaining40 = (assignedBySize[CONTAINER_SIZES.SIZE_40] || 0) + (assignedBySize['40 ft HC'] || 0);
-
+  const remainingBySize = { ...assignedBySize };
   let totalBookedQty = 0;
   let totalAssignedQty = 0;
 
   for (const line of booking.container_lines) {
-    const qty = Number(line.quantity) || 0;
+    const qty = Number(line.quantity) || 1;
     totalBookedQty += qty;
 
-    if (line.container_size === CONTAINER_SIZES.SIZE_20) {
-      line.assigned_quantity = Math.min(qty, remaining20);
-      remaining20 -= line.assigned_quantity;
-    } else if (line.container_size === CONTAINER_SIZES.SIZE_40 || line.container_size === '40 ft HC') {
-      line.assigned_quantity = Math.min(qty, remaining40);
-      remaining40 -= line.assigned_quantity;
+    const lineKey = String(line._id);
+    const explicitPrimaryLR = primaryLrByLineId.get(lineKey) || null;
+    const explicitRepoLR = repoLrByLineId.get(lineKey) || null;
+
+    if (explicitRepoLR) {
+      line.repositioning_lr = explicitRepoLR._id;
+      line.repositioning_lr_no = explicitRepoLR.lr_no || '';
+    } else {
+      line.repositioning_lr = null;
+      line.repositioning_lr_no = '';
+    }
+
+    const explicitLR =
+      explicitPrimaryLR ||
+      (booking.book_type !== 'Empty Repositioning' ? explicitRepoLR : null);
+
+    if (explicitLR) {
+      line.allocation_status = 'Allocated';
+      line.allocated_lr = explicitLR._id;
+      line.allocated_lr_no = explicitLR.lr_no || '';
+      line.assigned_quantity = qty;
+      if (explicitLR.vehicle_number) {
+        line.vehicle_number = explicitLR.vehicle_number;
+      }
+      if (explicitLR.vehicle) {
+        line.vehicle = explicitLR.vehicle;
+      }
+      const c0 = explicitLR.containers?.[0];
+      if (c0?.container_no && !line.container_no) {
+        line.container_no = c0.container_no;
+      }
+    } else {
+      const sz = line.container_size || '20 ft';
+      const take = Math.min(qty, remainingBySize[sz] || 0);
+      line.assigned_quantity = take;
+      remainingBySize[sz] = Math.max(0, (remainingBySize[sz] || 0) - take);
+      line.allocation_status = take >= qty ? 'Allocated' : 'Pending';
+      if (line.allocation_status === 'Pending') {
+        line.allocated_lr = null;
+        line.allocated_lr_no = '';
+        if (explicitRepoLR) {
+          if (explicitRepoLR.vehicle_number && !line.vehicle_number) {
+            line.vehicle_number = explicitRepoLR.vehicle_number;
+          }
+          if (explicitRepoLR.vehicle && !line.vehicle) {
+            line.vehicle = explicitRepoLR.vehicle;
+          }
+          const c0 = explicitRepoLR.containers?.[0];
+          if (c0?.container_no && !line.container_no) {
+            line.container_no = c0.container_no;
+          }
+        }
+      }
     }
     totalAssignedQty += (line.assigned_quantity || 0);
   }
@@ -918,9 +1346,9 @@ export const syncBookingContainerAssignments = async (bookingId) => {
   // Update status based on assignment and LR lifecycle
   // Rule (SRS 3.5):
   // - Completed: All planned movements completed and all LRs closed.
-  // - In Progress: One or more LRs created.
+  // - In Progress: One or more LRs created (including standalone Repositioning Leg-1).
   // - Confirmed: Validated but no active LRs assigned yet.
-  if (totalAssignedQty === 0) {
+  if (totalAssignedQty === 0 && repoLRs.length === 0) {
     booking.status = BOOKING_STATUS.CONFIRMED;
   } else if (totalAssignedQty >= totalBookedQty) {
     const allLRsClosed = activeLRs.length > 0 && activeLRs.every((lr) => lr.status === LR_STATUS.CLOSED);
@@ -929,7 +1357,7 @@ export const syncBookingContainerAssignments = async (bookingId) => {
     booking.status = BOOKING_STATUS.IN_PROGRESS;
   }
 
-  if (totalAssignedQty > 0) {
+  if (totalAssignedQty > 0 || repoLRs.length > 0) {
     booking.is_locked = true;
   }
 
@@ -955,8 +1383,19 @@ export const syncBookingContainerAssignments = async (bookingId) => {
  */
 export const getBookingById = async (bookingId) => {
   const booking = await Booking.findById(bookingId)
-    .populate('customer', 'name code contact_person phone email address city gstin')
+    .populate({
+      path: 'customer',
+      select: 'name common_name customer_category code contact_person phone contact_no email address city state pincode gstin pan_no state_code tds opening_balance_db opening_balance_cr factory_addresses billing_mode billing_party billing_party_name billing_party_gstin billing_party_pan billing_party_address billing_party_state_code referred_by ref_company_name ref_person_name ref_type route_rules vehicle_owners',
+      populate: [
+        { path: 'referred_by', select: 'name code city gstin pan_no address state_code' },
+        { path: 'billing_party', select: 'name code city gstin pan_no address state_code' },
+      ],
+    })
+    .populate('billing_party', 'name code city gstin pan_no address state_code')
+    .populate('consignor_id', 'name city state address gstin mobile')
+    .populate('consignee_id', 'name city state address gstin mobile')
     .populate('shipping_line', 'name code')
+    .populate('container_lines.vehicle', 'vehicle_number truck_size type ownership_mode owner_company owner_company_name transporter_name owner_customer owner_customer_name assigned_driver assigned_driver_name assigned_driver_mobile')
     .populate('created_by', 'name email role')
     .populate('updated_by', 'name email role')
     .populate('cancelled_by', 'name email role');
@@ -977,7 +1416,7 @@ export const getBookingById = async (bookingId) => {
  */
 export const getBookings = async (filters = {}, pagination = {}) => {
   const page = Math.max(1, parseInt(pagination.page, 10) || 1);
-  const limit = Math.max(1, Math.min(100, parseInt(pagination.limit, 10) || 20));
+  const limit = Math.max(1, Math.min(1000, parseInt(pagination.limit, 10) || 20));
   const skip = (page - 1) * limit;
 
   const query = {};
@@ -990,7 +1429,7 @@ export const getBookings = async (filters = {}, pagination = {}) => {
   // Filter by status (case-insensitive and handles underscores e.g. IN_PROGRESS -> In Progress)
   if (filters.status && filters.status !== 'ALL') {
     const normalizedStatus = String(filters.status).replace(/_/g, ' ');
-    query.status = new RegExp(`^${normalizedStatus}$`, 'i');
+    query.status = safeRegex(normalizedStatus, 'i', { exact: true });
   }
 
   // Filter by customer
@@ -1045,24 +1484,24 @@ export const getBookings = async (filters = {}, pagination = {}) => {
 
   // Exact / partial filters for transport search dock
   if (filters.transporter_name && filters.transporter_name.trim()) {
-    query.transporter_name = new RegExp(filters.transporter_name.trim(), 'i');
+    query.transporter_name = safeRegex(filters.transporter_name);
   }
   if (filters.vehicle_number && filters.vehicle_number.trim()) {
-    query.vehicle_number = new RegExp(filters.vehicle_number.trim(), 'i');
+    query.vehicle_number = safeRegex(filters.vehicle_number);
   }
   if (filters.container_no && filters.container_no.trim()) {
-    query.container_no = new RegExp(filters.container_no.trim(), 'i');
+    query.container_no = safeRegex(filters.container_no);
   }
   if (filters.lr_no && filters.lr_no.trim()) {
-    query.lr_no = new RegExp(filters.lr_no.trim(), 'i');
+    query.lr_no = safeRegex(filters.lr_no);
   }
   if (filters.fuel_pump && filters.fuel_pump.trim()) {
-    query.fuel_pump = new RegExp(filters.fuel_pump.trim(), 'i');
+    query.fuel_pump = safeRegex(filters.fuel_pump);
   }
 
   // Search keyword across all key identifiers
   if (filters.search && filters.search.trim()) {
-    const searchRegex = new RegExp(filters.search.trim(), 'i');
+    const searchRegex = safeRegex(filters.search);
 
     // Also look up any booking IDs that have a matching linked LR
     const lrMatchedBookings = await LR.find({
@@ -1077,6 +1516,7 @@ export const getBookings = async (filters = {}, pagination = {}) => {
       ...(lrMatchedBookings.length > 0 ? [{ _id: { $in: lrMatchedBookings } }] : []),
       { booking_no: searchRegex },
       { entry_no: searchRegex },
+      { job_no: searchRegex },
       { lr_no: searchRegex },
       { vehicle_number: searchRegex },
       { transporter_name: searchRegex },
@@ -1094,8 +1534,19 @@ export const getBookings = async (filters = {}, pagination = {}) => {
 
   const [bookings, total] = await Promise.all([
     Booking.find(query)
-      .populate('customer', 'name code city')
+      .populate({
+        path: 'customer',
+        select: 'name common_name customer_category code contact_person phone contact_no email address city state pincode gstin pan_no state_code tds opening_balance_db opening_balance_cr factory_addresses billing_mode billing_party billing_party_name billing_party_gstin billing_party_pan billing_party_address billing_party_state_code referred_by ref_company_name ref_person_name ref_type route_rules vehicle_owners',
+        populate: [
+          { path: 'referred_by', select: 'name code city gstin pan_no address state_code' },
+          { path: 'billing_party', select: 'name code city gstin pan_no address state_code' },
+        ],
+      })
+      .populate('billing_party', 'name code city gstin pan_no address state_code')
+      .populate('consignor_id', 'name city state address gstin mobile')
+      .populate('consignee_id', 'name city state address gstin mobile')
       .populate('shipping_line', 'name code')
+      .populate('container_lines.vehicle', 'vehicle_number truck_size type ownership_mode owner_company owner_company_name transporter_name owner_customer owner_customer_name assigned_driver assigned_driver_name assigned_driver_mobile')
       .sort({ [sortField]: sortOrder })
       .skip(skip)
       .limit(limit),
@@ -1229,6 +1680,12 @@ export const getBookingStats = async (companyId = null) => {
  * @param {string} userId
  */
 export const addLRToBooking = async (bookingId, lrData, userId) => {
+  normalizeObjectIdFields(lrData, [
+    ...BOOKING_OPTIONAL_OBJECT_IDS,
+    'customer',
+    'booking_container_line_id',
+    'vehicle_owner_company',
+  ]);
   const booking = await Booking.findById(bookingId);
   if (!booking) {
     throw new ApiError(404, 'Booking not found.', ERROR_CODES.BOOKING_NOT_FOUND);
@@ -1244,13 +1701,15 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     }
   }
 
-  // 2. Prepare & validate container object (Supports Pending without number OR strict 4A+7N Allocated)
-  const rawContainerNo = (lrData.container_no || lrData.containers?.[0]?.container_no || '').trim().toUpperCase();
+  // 2. Prepare & validate container object (Supports Loose, Pending without number OR strict 4A+7N Allocated)
+  const containerSize = lrData.container_size || lrData.containers?.[0]?.container_size || '20 ft';
+  const isLooseCargo = containerSize === 'Loose' || String(lrData.book_type || booking.book_type || '').toLowerCase().includes('loose');
+  const rawContainerNo = isLooseCargo ? '' : (lrData.container_no || lrData.containers?.[0]?.container_no || '').trim().toUpperCase();
   const requestedAllocStatus = lrData.container_allocation_status || lrData.containers?.[0]?.allocation_status;
-  const isPendingAllocation = !rawContainerNo && requestedAllocStatus === 'Pending';
+  const isPendingAllocation = isLooseCargo || (!rawContainerNo && requestedAllocStatus === 'Pending');
 
   let containerNo = '';
-  let allocationStatus = 'Allocated';
+  let allocationStatus = isLooseCargo ? 'Allocated' : 'Allocated';
 
   if (rawContainerNo) {
     const containerValidation = validateIsoContainer(rawContainerNo);
@@ -1265,7 +1724,7 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     allocationStatus = 'Allocated';
   } else if (isPendingAllocation) {
     containerNo = '';
-    allocationStatus = 'Pending';
+    allocationStatus = isLooseCargo ? 'Allocated' : 'Pending';
   } else {
     throw new ApiError(
       400,
@@ -1274,7 +1733,34 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     );
   }
 
-  const containerSize = lrData.container_size || lrData.containers?.[0]?.container_size || '20 ft';
+  // 2b. Duplicate allocation check against explicit Booking container row
+  let resolvedLineId = lrData.booking_container_line_id || null;
+  if (!resolvedLineId && containerNo && Array.isArray(booking.container_lines)) {
+    const matchedLine = booking.container_lines.find(
+      (l) =>
+        String(l.container_no || '').trim().toUpperCase() === containerNo &&
+        l.allocation_status !== 'Allocated' &&
+        !l.allocated_lr
+    );
+    if (matchedLine?._id) resolvedLineId = matchedLine._id;
+  }
+
+  if (resolvedLineId && lrData.lr_stage !== 'Repositioning LR') {
+    const existingLineLr = await LR.findOne({
+      booking: booking._id,
+      booking_container_line_id: resolvedLineId,
+      lr_stage: { $ne: 'Repositioning LR' },
+      status: { $ne: LR_STATUS.CANCELLED },
+    }).select('lr_no').lean();
+
+    if (existingLineLr) {
+      throw new ApiError(
+        409,
+        `This Booking container row is already dispatched on active LR #${existingLineLr.lr_no}. Select another Pending container.`,
+        ERROR_CODES.CONTAINER_ALREADY_IN_USE
+      );
+    }
+  }
   const containerType = lrData.container_type || lrData.containers?.[0]?.container_type || 'Dry';
   const containerCategory =
     lrData.container_category ||
@@ -1282,6 +1768,12 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     (String(lrData.container_status || '').toLowerCase() === 'empty' ? 'EX' : 'IMP');
   const payloadCap = Number(lrData.payload_capacity ?? lrData.containers?.[0]?.payload_capacity) || 0;
   const tareWt = Number(lrData.tare_weight ?? lrData.containers?.[0]?.tare_weight) || 0;
+  const maxGrossWt = Number(lrData.max_gross_weight ?? lrData.containers?.[0]?.max_gross_weight) || 0;
+  const cargoWtUnit = lrData.cargo_weight_unit || lrData.containers?.[0]?.cargo_weight_unit || 'MT';
+  const looseLen = lrData.loose_length ?? lrData.containers?.[0]?.loose_length ?? null;
+  const looseWid = lrData.loose_width ?? lrData.containers?.[0]?.loose_width ?? null;
+  const looseHgt = lrData.loose_height ?? lrData.containers?.[0]?.loose_height ?? null;
+  const looseDimUnit = lrData.loose_dim_unit || lrData.containers?.[0]?.loose_dim_unit || 'ft';
 
   const normalizedRoute = normalizeMovementFields(lrData, booking);
   const eSealVal = (lrData.e_seal_no || lrData.containers?.[0]?.e_seal_no || '').trim().toUpperCase();
@@ -1294,15 +1786,21 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     container_category: containerCategory,
     payload_capacity: payloadCap,
     tare_weight: tareWt,
+    max_gross_weight: maxGrossWt,
     seal_no: (lrData.shipping_line_seal_no || lrData.seal_no || lrData.containers?.[0]?.seal_no || booking.shipping_line_seal_no || booking.seal_no || '').trim().toUpperCase(),
     e_seal_no: eSealVal,
     cargo_weight: parseFloat(lrData.actual_weight) || null,
+    cargo_weight_unit: cargoWtUnit,
+    loose_length: looseLen !== '' && looseLen !== null && looseLen !== undefined ? Number(looseLen) : null,
+    loose_width: looseWid !== '' && looseWid !== null && looseWid !== undefined ? Number(looseWid) : null,
+    loose_height: looseHgt !== '' && looseHgt !== null && looseHgt !== undefined ? Number(looseHgt) : null,
+    loose_dim_unit: looseDimUnit,
     packages_description: lrData.particulars || lrData.commodity || '',
   };
 
   const vehicleNumber = lrData.vehicle_number?.trim()?.toUpperCase() || 'UNASSIGNED';
-  const driverName = lrData.driver_name?.trim() || 'Assigned Driver';
-  const driverMobile = lrData.driver_mobile?.trim() || '0000000000';
+  const driverName = lrData.driver_name?.trim() || '';
+  const driverMobile = lrData.driver_mobile?.trim() || '';
 
   let driverLicense = (lrData.driver_licence_number || lrData.driver_license || '').trim();
   let driverExpiry = lrData.driver_licence_expiry ? new Date(lrData.driver_licence_expiry) : null;
@@ -1317,21 +1815,66 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
       }
     }
   }
-  if (!driverLicense) {
-    driverLicense = 'DL-PENDING';
+  if (driverExpiry && isNaN(driverExpiry.getTime())) {
+    driverExpiry = null;
   }
-  if (!driverExpiry || isNaN(driverExpiry.getTime())) {
-    driverExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
-  }
+
+  // Evaluate non-blocking Vehicle / Owner / Driver KYC compliance + Vehicle Ownership / Dispatch Office snapshot
+  const [kycEval, metaResolved] = await Promise.all([
+    evaluateLrKycCompliance({
+      vehicle: lrData.vehicle || null,
+      vehicle_number: vehicleNumber,
+      transporter_name: lrData.transporter_name || booking.transporter_name || '',
+      driver: lrData.driver || null,
+      driver_name: driverName,
+      driver_mobile: driverMobile,
+      driver_licence_number: driverLicense,
+      driver_licence_expiry: driverExpiry,
+    }),
+    resolveLRVehicleAndOfficeMeta(lrData, userId),
+  ]);
 
   const explicitLRDate = lrData.lr_date ? new Date(lrData.lr_date) : new Date();
   const explicitLoadingDate = lrData.loading_date ? new Date(lrData.loading_date) : explicitLRDate;
 
-  // 3. Create LR document in MongoDB (atomic per-company LR sequence when auto)
+  // 3. Create LR document in MongoDB (atomic per-company LR sequence & independent LR Entry No when auto)
   const effectiveCompanyId = booking.company || lrData.company || null;
+  const lrFinYear = lrData.financial_year?.trim() || booking.financial_year || getDefaultFinYearString();
+  const isAutoLrEntry = isAutoSequenceInput(lrData.lr_entry_no);
+  const lr_entry_no = isAutoLrEntry
+    ? await getNextLREntryNumber(effectiveCompanyId, lrFinYear)
+    : lrData.lr_entry_no.trim().toUpperCase();
+
+  if (!isAutoLrEntry && effectiveCompanyId) {
+    const dupLrEntry = await LR.findOne({ company: effectiveCompanyId, lr_entry_no }).select('_id lr_no').lean();
+    if (dupLrEntry) {
+      throw new ApiError(
+        409,
+        `LR Entry No '${lr_entry_no}' already exists on LR #${dupLrEntry.lr_no}.`,
+        ERROR_CODES.DUPLICATE_MASTER_ENTRY
+      );
+    }
+  }
+
+  let resolvedCustomerId = booking.customer;
+  let resolvedCustomerName = lrData.customer_name || 'Customer';
+  if (lrData.customer && mongoose.Types.ObjectId.isValid(String(lrData.customer))) {
+    const lrCustDoc = await CustomerMaster.findById(lrData.customer).select('_id name').lean();
+    if (lrCustDoc) {
+      resolvedCustomerId = lrCustDoc._id;
+      resolvedCustomerName = lrCustDoc.name;
+    }
+  } else if (booking.customer && mongoose.Types.ObjectId.isValid(String(booking.customer)) && !lrData.customer_name) {
+    const bkCustDoc = await CustomerMaster.findById(booking.customer).select('name').lean();
+    if (bkCustDoc?.name) resolvedCustomerName = bkCustDoc.name;
+  }
+
   const buildLRDocument = (resolvedLrNo) =>
     new LR({
       lr_no: resolvedLrNo,
+      lr_entry_no,
+      booking_container_line_id: resolvedLineId || null,
+      job_no: (lrData.job_no !== undefined ? lrData.job_no : booking.job_no || '').trim().toUpperCase(),
       lr_date: explicitLRDate,
       loading_date: explicitLoadingDate,
       lr_category: lrData.lr_category || 'Standard',
@@ -1339,7 +1882,12 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
       financial_year: lrData.financial_year?.trim() || booking.financial_year || '',
       book_type: lrData.book_type || booking.book_type || 'Container Export',
       operation_type: lrData.operation_type || booking.operation_type || 'Export',
-      commercial_doc_type: (lrData.operation_type || booking.operation_type) === 'Import' ? 'BE' : 'SB',
+      commercial_doc_type:
+        (lrData.operation_type || booking.operation_type) === 'Import'
+          ? 'BE'
+          : (lrData.operation_type || booking.operation_type) === 'Domestic'
+            ? 'DOM'
+            : 'SB',
       commercial_doc_no: lrData.commercial_doc_no || lrData.be_invoice_no || booking.commercial_doc_no || booking.be_invoice_no || '',
       commercial_doc_date: lrData.commercial_doc_date || booking.commercial_doc_date || null,
       shipping_line_seal_no: lrData.shipping_line_seal_no || lrData.seal_no || booking.shipping_line_seal_no || booking.seal_no || '',
@@ -1354,18 +1902,52 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
       container_category: containerCategory,
       payload_capacity: payloadCap,
       tare_weight: tareWt,
+      max_gross_weight: maxGrossWt,
+      loose_length: looseLen !== '' && looseLen !== null && looseLen !== undefined ? Number(looseLen) : null,
+      loose_width: looseWid !== '' && looseWid !== null && looseWid !== undefined ? Number(looseWid) : null,
+      loose_height: looseHgt !== '' && looseHgt !== null && looseHgt !== undefined ? Number(looseHgt) : null,
+      loose_dim_unit: looseDimUnit,
       company: effectiveCompanyId,
       booking: booking._id,
       booking_no: booking.booking_no,
-      customer: booking.customer,
-      customer_name: lrData.customer_name || 'Customer',
-      shipping_line: booking.shipping_line,
-      shipping_line_name: lrData.shipping_line_name || 'Shipping Line',
+      customer: resolvedCustomerId,
+      customer_name: resolvedCustomerName,
+      shipping_line: booking.shipping_line || null,
+      shipping_line_name: lrData.shipping_line_name || '',
       consignor: lrData.consignor || booking.consignor || lrData.customer_name || 'Shipper',
+      consignor_id: lrData.consignor_id || booking.consignor_id || null,
+      consignor_address: lrData.consignor_address ?? booking.consignor_address ?? '',
+      consignor_city: lrData.consignor_city ?? booking.consignor_city ?? '',
+      consignor_state: lrData.consignor_state ?? booking.consignor_state ?? '',
+      consignor_gstin: lrData.consignor_gstin ?? booking.consignor_gstin ?? '',
+      consignor_mobile: lrData.consignor_mobile ?? booking.consignor_mobile ?? '',
       consignee: lrData.consignee || booking.consignee || lrData.customer_name || 'Self',
+      consignee_id: lrData.consignee_id || booking.consignee_id || null,
+      consignee_address: lrData.consignee_address ?? booking.consignee_address ?? '',
+      consignee_city: lrData.consignee_city ?? booking.consignee_city ?? '',
+      consignee_state: lrData.consignee_state ?? booking.consignee_state ?? '',
+      consignee_gstin: lrData.consignee_gstin ?? booking.consignee_gstin ?? '',
+      consignee_mobile: lrData.consignee_mobile ?? booking.consignee_mobile ?? '',
+      factory_unit_number: lrData.factory_unit_number ?? booking.factory_unit_number ?? '',
+      factory_unit_name: lrData.factory_unit_name ?? booking.factory_unit_name ?? '',
+      factory_area_name: lrData.factory_area_name ?? booking.factory_area_name ?? '',
+      factory_area_code: lrData.factory_area_code ?? booking.factory_area_code ?? '',
+      factory_unit_address: lrData.factory_unit_address ?? booking.factory_unit_address ?? '',
+      billing_mode: lrData.billing_mode || booking.billing_mode || 'DIRECT',
+      billing_party: lrData.billing_party !== undefined ? (lrData.billing_party || null) : (booking.billing_party || null),
+      billing_party_name: lrData.billing_party_name ?? booking.billing_party_name ?? '',
+      billing_party_gstin: lrData.billing_party_gstin ?? booking.billing_party_gstin ?? '',
+      billing_party_pan: lrData.billing_party_pan ?? booking.billing_party_pan ?? '',
+      billing_party_address: lrData.billing_party_address ?? booking.billing_party_address ?? '',
+      billing_party_state_code: lrData.billing_party_state_code ?? booking.billing_party_state_code ?? '',
 
-      vehicle_type: (lrData.vehicle_type?.toLowerCase() === 'market' || (lrData.transporter_name && !lrData.transporter_name.toLowerCase().includes('own'))) ? VEHICLE_TYPES.MARKET : VEHICLE_TYPES.OWN,
-      vehicle: lrData.vehicle || null,
+      vehicle_type: metaResolved.vehicleOwnershipMeta.vehicle_type,
+      vehicle_ownership_snapshot: metaResolved.vehicleOwnershipMeta.vehicle_ownership_snapshot,
+      vehicle_owner_company: metaResolved.vehicleOwnershipMeta.vehicle_owner_company,
+      vehicle_owner_company_name: metaResolved.vehicleOwnershipMeta.vehicle_owner_company_name,
+      dispatch_office: metaResolved.vehicleOwnershipMeta.dispatch_office,
+      dispatch_office_name: metaResolved.vehicleOwnershipMeta.dispatch_office_name,
+      vehicle: lrData.vehicle || kycEval.vehicleId || null,
       vehicle_number: vehicleNumber,
       truck_size: lrData.truck_size || containerSize || '20 ft',
       transporter_name: lrData.transporter_name || booking.transporter_name || '',
@@ -1375,6 +1957,10 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
       driver_mobile: driverMobile,
       driver_licence_number: driverLicense,
       driver_licence_expiry: driverExpiry,
+      driver_pilot_name: String(lrData.driver_pilot_name || '').trim(),
+      driver_pilot_mobile: String(lrData.driver_pilot_mobile || '').trim(),
+      kyc_incomplete: kycEval.kyc_incomplete,
+      kyc_missing_items: kycEval.kyc_missing_items,
 
       containers: [containerItem],
       planned_date: lrData.planned_date ? new Date(lrData.planned_date) : (lrData.loading_date ? new Date(lrData.loading_date) : (lrData.lr_date ? new Date(lrData.lr_date) : new Date())),
@@ -1413,16 +1999,28 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
       diesel_rate: parseFloat(lrData.diesel_rate) || 0,
       fuel_pump: lrData.fuel_pump || '',
       diesel_slip_no: lrData.diesel_slip_no || '',
+      fuel_entries: Array.isArray(lrData.fuel_entries) ? lrData.fuel_entries : [],
       balance_freight: parseFloat(lrData.balance_freight) || 0,
 
+      detention_days: parseFloat(lrData.detention_days) || 0,
+      detention_rate_per_day: parseFloat(lrData.detention_rate_per_day) || 0,
       detention_charge: parseFloat(lrData.detention_charge) || 0,
       extra_charge: parseFloat(lrData.extra_charge) || 0,
       loading_charge: parseFloat(lrData.loading_charge) || 0,
+      loading_unloading_location: String(lrData.loading_unloading_location || '').trim(),
       handling_charge: parseFloat(lrData.handling_charge) || 0,
       washing_charge: parseFloat(lrData.washing_charge) || 0,
       weighment_charge: parseFloat(lrData.weighment_charge) || 0,
       repair_charge: parseFloat(lrData.repair_charge) || 0,
       kb_amount: parseFloat(lrData.kb_amount) || 0,
+      hire_charge: parseFloat(lrData.hire_charge) || 0,
+      expense_paid_by: lrData.expense_paid_by || undefined,
+      expense_payment_modes: lrData.expense_payment_modes || undefined,
+      expense_offices: lrData.expense_offices || undefined,
+      expense_yards: lrData.expense_yards || undefined,
+      expense_yard_ids: lrData.expense_yard_ids || undefined,
+      sales_billing: lrData.sales_billing || undefined,
+      other_expenses: Array.isArray(lrData.other_expenses) ? lrData.other_expenses : [],
 
       voucher_slips: lrData.voucher_slips || {},
       charges_breakdown: lrData.charges_breakdown || [],
@@ -1454,8 +2052,11 @@ export const addLRToBooking = async (bookingId, lrData, userId) => {
     await Booking.findByIdAndUpdate(booking._id, { $set: bookingSnapshotPatch });
   }
 
-  // Sync container line assignments
+  // Sync container line assignments & Financial Ledgers (Office Cashbook / Yard PD)
   await syncBookingContainerAssignments(booking._id);
+  await syncLRFinancialLedgers(savedLR, metaResolved.actorUser).catch((e) =>
+    console.warn('Ledger sync warning on addLRToBooking:', e.message)
+  );
 
   if (containerNo) {
     try {

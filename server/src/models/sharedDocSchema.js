@@ -16,6 +16,11 @@ export const masterYearDocSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    doc_scope: {
+      type: String,
+      enum: ['COMMON', 'YEAR_WISE', 'EXTRA'],
+      default: 'YEAR_WISE',
+    },
     doc_type: {
       type: String,
       required: true,
@@ -50,6 +55,14 @@ export const masterYearDocSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    is_lifetime: {
+      type: Boolean,
+      default: false,
+    },
+    is_extra: {
+      type: Boolean,
+      default: false,
+    },
     uploaded_at: {
       type: Date,
       default: null,
@@ -75,19 +88,28 @@ export const parseOptionalDate = (val) => {
 export const normalizeYearDocsArray = (docs) => {
   if (!Array.isArray(docs)) return [];
   return docs
-    .filter((d) => d && (d.doc_type || d.doc_label || d.file_url || d.expiry_date || d.issue_date))
-    .map((d, idx) => ({
-      doc_id: String(d.doc_id || `DOC-${Date.now()}-${idx}`).trim(),
-      doc_year: String(d.doc_year || '').trim(),
-      doc_type: String(d.doc_type || d.doc_label || 'OTHER').trim().toUpperCase(),
-      doc_label: String(d.doc_label || d.doc_type || 'Document').trim(),
-      file_url: String(d.file_url || '').trim(),
-      file_name: String(d.file_name || '').trim(),
-      mime_type: String(d.mime_type || '').trim(),
-      issue_date: parseOptionalDate(d.issue_date),
-      expiry_date: parseOptionalDate(d.expiry_date),
-      uploaded_at: parseOptionalDate(d.uploaded_at),
-      remarks: String(d.remarks || '').trim(),
-    }));
+    .filter((d) => d && (d.doc_type || d.doc_label || d.file_url || d.expiry_date || d.issue_date || d.remarks))
+    .map((d, idx) => {
+      const scopeRaw = String(d.doc_scope || 'YEAR_WISE').trim().toUpperCase();
+      const docScope = ['COMMON', 'YEAR_WISE', 'EXTRA'].includes(scopeRaw) ? scopeRaw : 'YEAR_WISE';
+      const isLifetime = Boolean(d.is_lifetime);
+      const isExtra = Boolean(d.is_extra) || docScope === 'EXTRA';
+      return {
+        doc_id: String(d.doc_id || `DOC-${Date.now()}-${idx}`).trim(),
+        doc_year: docScope === 'COMMON' ? 'COMMON' : String(d.doc_year || '').trim(),
+        doc_scope: docScope,
+        doc_type: String(d.doc_type || d.doc_label || 'OTHER').trim().toUpperCase(),
+        doc_label: String(d.doc_label || d.doc_type || 'Document').trim(),
+        file_url: String(d.file_url || '').trim(),
+        file_name: String(d.file_name || '').trim(),
+        mime_type: String(d.mime_type || '').trim(),
+        issue_date: parseOptionalDate(d.issue_date),
+        expiry_date: isLifetime ? null : parseOptionalDate(d.expiry_date),
+        is_lifetime: isLifetime,
+        is_extra: isExtra,
+        uploaded_at: parseOptionalDate(d.uploaded_at),
+        remarks: String(d.remarks || '').trim(),
+      };
+    });
 };
 

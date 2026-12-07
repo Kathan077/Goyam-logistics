@@ -1,8 +1,10 @@
 import mongoose from 'mongoose';
 import './CustomerMaster.model.js';
+import './ConsignorConsigneeMaster.model.js';
 import './ShippingLineMaster.model.js';
 import './Company.model.js';
 import './User.model.js';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 import {
   ALL_BOOKING_STATUSES,
   BOOKING_STATUS,
@@ -13,25 +15,111 @@ import {
 } from '../constants/statuses.js';
 
 /**
- * Embedded Sub-schema for Container Lines in a Booking
- * Rule (SRS 3.3 Section C): Each line has Size (20ft/40ft), Quantity, Type (Dry/Reefer/Open Top)
+ * Embedded Sub-schema for Physical Container Rows in a Booking (1 Row = 1 Container)
+ * Client Spec: Container No (4A+7D), Vehicle No, Size, Type, Max Gross Wt, Cargo Wt + Unit, Allocation Status, Validity Date + Loose LxWxH
  */
 const bookingContainerLineSchema = new mongoose.Schema(
   {
+    container_no: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    vehicle: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'VehicleMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    vehicle_number: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
     container_size: {
       type: String,
       required: [true, 'Container size is required.'],
       trim: true,
-    },
-    quantity: {
-      type: Number,
-      required: [true, 'Container quantity is required.'],
-      min: [1, 'Quantity must be at least 1.'],
+      default: '20 ft',
     },
     container_type: {
       type: String,
       trim: true,
       default: CONTAINER_TYPES.DRY,
+    },
+    max_gross_weight: {
+      type: Number,
+      default: 0,
+      min: [0, 'Max gross weight cannot be negative.'],
+    },
+    cargo_weight: {
+      type: Number,
+      default: 0,
+      min: [0, 'Cargo weight cannot be negative.'],
+    },
+    cargo_weight_unit: {
+      type: String,
+      enum: ['KG', 'MT'],
+      default: 'MT',
+    },
+    allocation_status: {
+      type: String,
+      enum: ['Pending', 'Allocated'],
+      default: 'Pending',
+    },
+    allocated_lr: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'LR',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    allocated_lr_no: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    repositioning_lr: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'LR',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    repositioning_lr_no: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    container_validity_date: {
+      type: Date,
+      default: null,
+    },
+    loose_length: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    loose_width: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    loose_height: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    loose_dim_unit: {
+      type: String,
+      enum: ['cm', 'ft', 'm', 'in'],
+      default: 'ft',
+    },
+    // Compatibility fields preserved (default 1 physical container per row)
+    quantity: {
+      type: Number,
+      default: 1,
+      min: [1, 'Quantity must be at least 1.'],
     },
     container_category: {
       type: String,
@@ -55,6 +143,35 @@ const bookingContainerLineSchema = new mongoose.Schema(
     },
   },
   { _id: true }
+);
+
+/**
+ * Audit Sub-schema tracking edits / amendments after Booking creation
+ */
+const bookingAmendmentSchema = new mongoose.Schema(
+  {
+    edited_by: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    edited_by_name: {
+      type: String,
+      trim: true,
+      default: 'System',
+    },
+    edited_at: {
+      type: Date,
+      default: Date.now,
+    },
+    summary: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+  },
+  { _id: false }
 );
 
 /**
@@ -110,6 +227,11 @@ const bookingSchema = new mongoose.Schema(
       ref: 'Company',
       index: true,
     },
+    entry_date: {
+      type: Date,
+      default: Date.now,
+      index: true,
+    },
     booking_date: {
       type: Date,
       default: Date.now,
@@ -127,12 +249,13 @@ const bookingSchema = new mongoose.Schema(
     shipping_line: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'ShippingLineMaster',
-      required: [true, 'Shipping line reference is required.'],
+      default: null,
+      set: sanitizeOptionalObjectId,
       index: true,
     },
     shipping_line_booking_ref_no: {
       type: String,
-      required: [true, 'Shipping line booking reference number is required.'],
+      default: '',
       trim: true,
       uppercase: true,
       index: true,
@@ -154,11 +277,56 @@ const bookingSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    consignor_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ConsignorConsigneeMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    consignor_address: { type: String, trim: true, default: '' },
+    consignor_city: { type: String, trim: true, default: '' },
+    consignor_state: { type: String, trim: true, default: '' },
+    consignor_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    consignor_mobile: { type: String, trim: true, default: '' },
     consignee: {
       type: String,
       default: '',
       trim: true,
     },
+    consignee_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'ConsignorConsigneeMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    consignee_address: { type: String, trim: true, default: '' },
+    consignee_city: { type: String, trim: true, default: '' },
+    consignee_state: { type: String, trim: true, default: '' },
+    consignee_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    consignee_mobile: { type: String, trim: true, default: '' },
+    factory_unit_number: { type: String, trim: true, default: '' },
+    factory_unit_name: { type: String, trim: true, default: '' },
+    factory_area_name: { type: String, trim: true, default: '' },
+    factory_area_code: { type: String, trim: true, uppercase: true, default: '' },
+    factory_unit_address: { type: String, trim: true, default: '' },
+    billing_mode: {
+      type: String,
+      enum: ['DIRECT', 'REFERRED_PARTY', 'CUSTOM_BILLING_PARTY'],
+      default: 'DIRECT',
+    },
+    billing_party: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    billing_party_name: { type: String, trim: true, default: '' },
+    billing_party_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    billing_party_pan: { type: String, trim: true, uppercase: true, default: '' },
+    billing_party_address: { type: String, trim: true, default: '' },
+    billing_party_state_code: { type: String, trim: true, default: '' },
 
     // Section C: Container details (lines)
     container_lines: {
@@ -336,20 +504,27 @@ const bookingSchema = new mongoose.Schema(
       default: '',
       index: true,
     },
+    job_no: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+      index: true,
+    },
     book_type: {
       type: String,
       trim: true,
-      default: 'Container Export',
+      default: 'Containerized',
     },
     operation_type: {
       type: String,
-      enum: ['Import', 'Export'],
+      enum: ['Import', 'Export', 'Domestic'],
       default: 'Export',
       index: true,
     },
     commercial_doc_type: {
       type: String,
-      enum: ['BE', 'SB'],
+      enum: ['BE', 'SB', 'DOM'],
       default: 'SB',
     },
     commercial_doc_no: {
@@ -395,16 +570,6 @@ const bookingSchema = new mongoose.Schema(
       default: '',
     },
     to_location: {
-      type: String,
-      trim: true,
-      default: '',
-    },
-    billing_party: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'CustomerMaster',
-      default: null,
-    },
-    billing_party_name: {
       type: String,
       trim: true,
       default: '',
@@ -469,6 +634,12 @@ const bookingSchema = new mongoose.Schema(
       default: '',
     },
     shipping_line_seal_no: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    e_seal_no: {
       type: String,
       trim: true,
       uppercase: true,
@@ -644,16 +815,23 @@ const bookingSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     created_by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
     },
     updated_by: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    amendment_history: {
+      type: [bookingAmendmentSchema],
+      default: [],
     },
   },
   {
@@ -695,11 +873,13 @@ bookingSchema.pre('save', function (next) {
     this.financial_year = `${String(startYr).slice(-2)}-${String(endYr).slice(-2)}`;
   }
 
-  // Operation Type & Commercial Doc Classification (Import -> BE, Export -> SB)
+  // Operation Type & Commercial Doc Classification (Import -> BE, Export -> SB, Domestic -> DOM)
   if (!this.operation_type) {
-    this.operation_type = String(this.book_type || '').toLowerCase().includes('import') ? 'Import' : 'Export';
+    const bt = String(this.book_type || '').toLowerCase();
+    this.operation_type = bt.includes('import') ? 'Import' : bt.includes('domestic') ? 'Domestic' : 'Export';
   }
-  this.commercial_doc_type = this.operation_type === 'Import' ? 'BE' : 'SB';
+  this.commercial_doc_type =
+    this.operation_type === 'Import' ? 'BE' : this.operation_type === 'Domestic' ? 'DOM' : 'SB';
 
   // Sync commercial_doc_no <-> be_invoice_no for backward compatibility
   if (this.isModified('commercial_doc_no') && this.commercial_doc_no !== undefined) {
@@ -738,6 +918,32 @@ bookingSchema.pre('save', function (next) {
     this.container_category = String(this.container_status || '').toLowerCase() === 'empty' ? 'EX' : 'IMP';
   }
 
+  // Sync top-level container & total cargo weight summary from per-container rows
+  if (Array.isArray(this.container_lines) && this.container_lines.length > 0) {
+    let totalCargoMt = 0;
+    for (const line of this.container_lines) {
+      const cw = Number(line.cargo_weight) || 0;
+      totalCargoMt += line.cargo_weight_unit === 'KG' ? cw / 1000 : cw;
+      if (line.container_size === 'Loose') {
+        line.container_no = '';
+      }
+      if (!line.container_validity_date && this.booking_validation_date) {
+        line.container_validity_date = this.booking_validation_date;
+      }
+    }
+    if (totalCargoMt > 0) {
+      this.actual_weight = Math.round(totalCargoMt * 1000) / 1000;
+    }
+    const firstWithNo = this.container_lines.find((l) => l.container_no && String(l.container_no).trim());
+    if (firstWithNo && !this.container_no) {
+      this.container_no = String(firstWithNo.container_no).trim().toUpperCase();
+    }
+    const firstWithVeh = this.container_lines.find((l) => l.vehicle_number && String(l.vehicle_number).trim());
+    if (firstWithVeh && !this.vehicle_number) {
+      this.vehicle_number = String(firstWithVeh.vehicle_number).trim().toUpperCase();
+    }
+  }
+
   next();
 });
 
@@ -769,19 +975,22 @@ bookingSchema.virtual('counters').get(function () {
 
   if (Array.isArray(this.container_lines)) {
     for (const line of this.container_lines) {
-      const qty = Number(line.quantity) || 0;
-      const assigned = Number(line.assigned_quantity) || 0;
+      const qty = Number(line.quantity) || 1;
+      const assigned = line.allocation_status === 'Allocated' || line.allocated_lr
+        ? Math.max(1, Number(line.assigned_quantity) || 0)
+        : Math.min(qty, Number(line.assigned_quantity) || 0);
       const pending = Math.max(0, qty - assigned);
 
       summary.total += qty;
       summary.assigned += assigned;
       summary.pending += pending;
 
-      if (summary.bySize[line.container_size]) {
-        summary.bySize[line.container_size].total += qty;
-        summary.bySize[line.container_size].assigned += assigned;
-        summary.bySize[line.container_size].pending += pending;
+      if (!summary.bySize[line.container_size]) {
+        summary.bySize[line.container_size] = { total: 0, assigned: 0, pending: 0 };
       }
+      summary.bySize[line.container_size].total += qty;
+      summary.bySize[line.container_size].assigned += assigned;
+      summary.bySize[line.container_size].pending += pending;
     }
   }
 

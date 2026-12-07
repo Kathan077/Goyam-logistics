@@ -6,6 +6,7 @@ import { normalizeYearDocsArray } from '../models/sharedDocSchema.js';
 import {
   resolveOwnerCompanyFields,
   syncFromVehicleSave,
+  syncVehicleOwnerCustomer,
   syncVehicleExpiryDatesFromDocs,
   upsertMasterYearDocument,
   deleteMasterYearDocument,
@@ -14,6 +15,7 @@ import {
 import { ApiResponse } from '../utils/apiResponse.js';
 import { ApiError } from '../utils/customError.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
+import { safeRegex } from '../utils/regexHelper.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,11 +32,33 @@ export const createVehicle = async (req, res, next) => {
     const companyMeta = await resolveOwnerCompanyFields(req.body.owner_company);
     const docs = normalizeYearDocsArray(req.body.documents);
 
+    const ownershipMode = req.body.ownership_mode || (req.body.type === 'Market' ? 'MARKET' : 'OWN');
+    const resolvedType = ownershipMode === 'MARKET' ? 'Market' : 'Own';
+    const canModifyOwnership =
+      req.user?.role === 'ADMIN' ||
+      req.user?.role === 'ACCOUNTS' ||
+      req.user?.permissions?.admin_controls?.can_edit_vehicle_ownership === true;
+    if (ownershipMode === 'CONTRACT_OWN' && !canModifyOwnership) {
+      throw ApiError.forbidden('Only Admin or authorized Managers can register Contract-Hired vehicles.', ERROR_CODES.FORBIDDEN);
+    }
+
     const payload = {
       ...req.body,
       vehicle_number: cleanNumber,
-      type: req.body.type || req.body.ownership_type || 'Own',
+      type: req.body.type || req.body.ownership_type || resolvedType,
+      ownership_mode: ownershipMode,
+      contract_hire: {
+        start_date: req.body.contract_hire?.start_date || null,
+        end_date: req.body.contract_hire?.end_date || null,
+        rate_amount: Number(req.body.contract_hire?.rate_amount) || 0,
+        billing_cycle: req.body.contract_hire?.billing_cycle || 'Annual',
+        notes: String(req.body.contract_hire?.notes || '').trim(),
+      },
       ...companyMeta,
+      owner_customer:
+        req.body.owner_customer && mongoose.Types.ObjectId.isValid(String(req.body.owner_customer))
+          ? req.body.owner_customer
+          : null,
       assigned_driver:
         req.body.assigned_driver && mongoose.Types.ObjectId.isValid(String(req.body.assigned_driver))
           ? req.body.assigned_driver
@@ -44,7 +68,19 @@ export const createVehicle = async (req, res, next) => {
     syncVehicleExpiryDatesFromDocs(payload);
 
     const vehicle = await VehicleMaster.create(payload);
-    const synced = await syncFromVehicleSave(vehicle, payload.assigned_driver);
+    await syncFromVehicleSave(vehicle, payload.assigned_driver, req.body.driver_assigned_from);
+    const synced = await syncVehicleOwnerCustomer({
+      vehicleDoc: vehicle,
+      requestedOwnerCustomerId: payload.owner_customer,
+      activeCompanyId: req.headers['x-company-id'] || req.body.company || companyMeta.owner_company,
+      transporterName: req.body.transporter_name,
+      ownerCustomerName: req.body.owner_customer_name,
+      ownerMobile: req.body.owner_customer_mobile,
+      ownerGstin: req.body.owner_customer_gstin,
+      ownerPan: req.body.owner_customer_pan,
+      ownerDetails: req.body.owner_details,
+      autoCreateOwner: req.body.auto_add_owner_to_customer !== false,
+    });
     return ApiResponse.created(res, synced, 'Vehicle registered successfully');
   } catch (error) {
     next(error);
@@ -54,7 +90,7 @@ export const createVehicle = async (req, res, next) => {
 export const getVehicles = async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 50));
+    const limit = Math.max(1, Math.min(2000, parseInt(req.query.limit, 10) || 50));
     const skip = (page - 1) * limit;
 
     const query = {};
@@ -77,10 +113,13 @@ export const getVehicles = async (req, res, next) => {
     }
 
     if (req.query.search && req.query.search.trim()) {
-      const searchRegex = new RegExp(req.query.search.trim(), 'i');
+      const searchRegex = safeRegex(req.query.search);
       query.$or = [
         { vehicle_number: searchRegex },
         { transporter_name: searchRegex },
+        { owner_customer_name: searchRegex },
+        { owner_customer_gstin: searchRegex },
+        { owner_customer_mobile: searchRegex },
         { assigned_driver_name: searchRegex },
         { owner_company_name: searchRegex },
         { owner_company_code: searchRegex },
@@ -96,6 +135,7 @@ export const getVehicles = async (req, res, next) => {
         { fitness_expiry: { $gte: now, $lte: thirtyDaysLater } },
         { permit_expiry: { $gte: now, $lte: thirtyDaysLater } },
         { puc_expiry: { $gte: now, $lte: thirtyDaysLater } },
+        { tax_expiry: { $gte: now, $lte: thirtyDaysLater } },
       ];
     } else if (req.query.compliance === 'expired') {
       const now = new Date();
@@ -104,13 +144,15 @@ export const getVehicles = async (req, res, next) => {
         { fitness_expiry: { $lt: now } },
         { permit_expiry: { $lt: now } },
         { puc_expiry: { $lt: now } },
+        { tax_expiry: { $lt: now } },
       ];
     }
 
     const [vehicles, total] = await Promise.all([
       VehicleMaster.find(query)
-        .populate('assigned_driver', 'name mobile licence_number licence_expiry status')
+        .populate('assigned_driver', 'driver_id name mobile mobile_numbers licence_number licence_type rto_issue_authority licence_expiry joining_date leaving_date aadhaar_number pan_number bank_name bank_account_no bank_ifsc upi_id bank_accounts address status carrier_type experience_years emergency_contact blood_group documents')
         .populate('owner_company', 'name code type gstin state phone address')
+        .populate('owner_customer', 'name code phone contact_no gstin pan_no city state address party_category')
         .sort({ vehicle_number: 1 })
         .skip(skip)
         .limit(limit),
@@ -143,6 +185,7 @@ export const getVehicleStats = async (req, res, next) => {
           { fitness_expiry: { $gte: now, $lte: thirtyDaysLater } },
           { permit_expiry: { $gte: now, $lte: thirtyDaysLater } },
           { puc_expiry: { $gte: now, $lte: thirtyDaysLater } },
+          { tax_expiry: { $gte: now, $lte: thirtyDaysLater } },
         ],
       }),
       // Expired: past current date
@@ -153,6 +196,7 @@ export const getVehicleStats = async (req, res, next) => {
           { fitness_expiry: { $lt: now } },
           { permit_expiry: { $lt: now } },
           { puc_expiry: { $lt: now } },
+          { tax_expiry: { $lt: now } },
         ],
       }),
     ]);
@@ -179,8 +223,9 @@ export const getVehicleStats = async (req, res, next) => {
 export const getVehicleById = async (req, res, next) => {
   try {
     const vehicle = await VehicleMaster.findById(req.params.id)
-      .populate('assigned_driver', 'name mobile licence_number licence_expiry status')
-      .populate('owner_company', 'name code type gstin state phone address');
+      .populate('assigned_driver', 'driver_id name mobile mobile_numbers licence_number licence_type rto_issue_authority licence_expiry joining_date leaving_date aadhaar_number pan_number bank_name bank_account_no bank_ifsc upi_id bank_accounts address status carrier_type experience_years emergency_contact blood_group documents')
+      .populate('owner_company', 'name code type gstin state phone address')
+      .populate('owner_customer', 'name code phone contact_no gstin pan_no city state address party_category');
     if (!vehicle) {
       throw ApiError.notFound('Vehicle not found.', ERROR_CODES.MASTER_NOT_FOUND);
     }
@@ -197,7 +242,45 @@ export const updateVehicle = async (req, res, next) => {
       throw ApiError.notFound('Vehicle not found.', ERROR_CODES.MASTER_NOT_FOUND);
     }
 
+    const canModifyOwnership =
+      req.user?.role === 'ADMIN' ||
+      req.user?.role === 'ACCOUNTS' ||
+      req.user?.permissions?.admin_controls?.can_edit_vehicle_ownership === true;
+
     const payload = { ...req.body };
+    const existingMode = existingVehicle.ownership_mode || (existingVehicle.type === 'Market' ? 'MARKET' : 'OWN');
+    const nextMode = payload.ownership_mode || (payload.type === 'Market' ? 'MARKET' : existingMode);
+    const existingComp = existingVehicle.owner_company ? String(existingVehicle.owner_company) : '';
+    const nextComp = payload.owner_company !== undefined ? (payload.owner_company ? String(payload.owner_company) : '') : existingComp;
+
+    if (
+      !canModifyOwnership &&
+      (nextMode !== existingMode ||
+        (payload.type && payload.type !== existingVehicle.type) ||
+        nextComp !== existingComp ||
+        payload.contract_hire !== undefined)
+    ) {
+      throw ApiError.forbidden(
+        'Only Admin or authorized Managers can change Vehicle Ownership or Contract Hire settings.',
+        ERROR_CODES.FORBIDDEN
+      );
+    }
+    if (payload.ownership_mode) {
+      payload.type = payload.ownership_mode === 'MARKET' ? 'Market' : 'Own';
+    } else if (payload.type === 'Market') {
+      payload.ownership_mode = 'MARKET';
+    } else if (payload.type === 'Own' && !existingVehicle.ownership_mode) {
+      payload.ownership_mode = 'OWN';
+    }
+    if (payload.contract_hire) {
+      payload.contract_hire = {
+        start_date: payload.contract_hire.start_date || null,
+        end_date: payload.contract_hire.end_date || null,
+        rate_amount: Number(payload.contract_hire.rate_amount) || 0,
+        billing_cycle: payload.contract_hire.billing_cycle || 'Annual',
+        notes: String(payload.contract_hire.notes || '').trim(),
+      };
+    }
     if (payload.vehicle_number) {
       const cleanNumber = payload.vehicle_number.trim().toUpperCase();
       const dup = await VehicleMaster.findOne({ _id: { $ne: req.params.id }, vehicle_number: cleanNumber });
@@ -225,12 +308,55 @@ export const updateVehicle = async (req, res, next) => {
       payload.assigned_driver_mobile = '';
     }
 
+    const hasOwnerCustomerUpdate = Object.prototype.hasOwnProperty.call(payload, 'owner_customer');
+    const requestedOwnerCustomerId = hasOwnerCustomerUpdate
+      ? payload.owner_customer
+      : existingVehicle.owner_customer;
+    if (
+      hasOwnerCustomerUpdate &&
+      (!payload.owner_customer || !mongoose.Types.ObjectId.isValid(String(payload.owner_customer)))
+    ) {
+      payload.owner_customer = null;
+    }
+
     const vehicle = await VehicleMaster.findByIdAndUpdate(req.params.id, payload, {
       new: true,
       runValidators: true,
     });
 
-    const synced = await syncFromVehicleSave(vehicle, requestedDriverId);
+    await syncFromVehicleSave(vehicle, requestedDriverId, req.body.driver_assigned_from);
+    const synced = await syncVehicleOwnerCustomer({
+      vehicleDoc: vehicle,
+      requestedOwnerCustomerId,
+      activeCompanyId:
+        req.headers['x-company-id'] ||
+        req.body.company ||
+        vehicle.owner_company ||
+        existingVehicle.owner_company,
+      transporterName:
+        payload.transporter_name !== undefined
+          ? payload.transporter_name
+          : vehicle.transporter_name,
+      ownerCustomerName:
+        payload.owner_customer_name !== undefined
+          ? payload.owner_customer_name
+          : vehicle.owner_customer_name,
+      ownerMobile:
+        payload.owner_customer_mobile !== undefined
+          ? payload.owner_customer_mobile
+          : vehicle.owner_customer_mobile,
+      ownerGstin:
+        payload.owner_customer_gstin !== undefined
+          ? payload.owner_customer_gstin
+          : vehicle.owner_customer_gstin,
+      ownerPan:
+        payload.owner_customer_pan !== undefined
+          ? payload.owner_customer_pan
+          : vehicle.owner_customer_pan,
+      ownerDetails:
+        payload.owner_details !== undefined ? payload.owner_details : vehicle.owner_details,
+      autoCreateOwner: req.body.auto_add_owner_to_customer !== false,
+    });
     return ApiResponse.success(res, synced, 'Vehicle updated successfully');
   } catch (error) {
     next(error);
@@ -259,7 +385,8 @@ export const uploadVehicleDocument = async (req, res, next) => {
 
     const populated = await VehicleMaster.findById(vehicle._id)
       .populate('assigned_driver', 'name mobile licence_number licence_expiry status')
-      .populate('owner_company', 'name code type gstin state phone address');
+      .populate('owner_company', 'name code type gstin state phone address')
+      .populate('owner_customer', 'name code phone contact_no gstin pan_no city state address party_category');
     return ApiResponse.success(res, populated, 'Vehicle document saved successfully');
   } catch (error) {
     next(error);
@@ -282,7 +409,8 @@ export const deleteVehicleDocument = async (req, res, next) => {
 
     const populated = await VehicleMaster.findById(vehicle._id)
       .populate('assigned_driver', 'name mobile licence_number licence_expiry status')
-      .populate('owner_company', 'name code type gstin state phone address');
+      .populate('owner_company', 'name code type gstin state phone address')
+      .populate('owner_customer', 'name code phone contact_no gstin pan_no city state address party_category');
     return ApiResponse.success(res, populated, 'Vehicle document removed successfully');
   } catch (error) {
     next(error);

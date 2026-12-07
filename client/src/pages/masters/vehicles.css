@@ -1048,6 +1048,62 @@
   gap: 14px;
 }
 
+.vehicle-form-input {
+  box-sizing: border-box;
+  width: 100%;
+  background: #FFFFFF;
+}
+
+.btn-secondary-v {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 18px;
+  border-radius: 10px;
+  border: 1.5px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #475569;
+  font-size: 0.82rem;
+  font-weight: 750;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-secondary-v:hover:not(:disabled) {
+  background: #F1F5F9;
+  border-color: #94A3B8;
+  color: #0F172A;
+}
+
+.btn-primary-v {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 22px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, #F97316 0%, #EA580C 100%);
+  color: #FFFFFF;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.28);
+  transition: all 0.16s ease;
+}
+
+.btn-primary-v:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(234, 88, 12, 0.36);
+}
+
+.btn-primary-v:disabled,
+.btn-secondary-v:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 /* ── 12. Slide-Out Drawer ── */
 .vehicle-drawer-overlay {
   justify-content: flex-end;

@@ -74,6 +74,7 @@ export const ALL_VEHICLE_TYPES = Object.freeze(Object.values(VEHICLE_TYPES));
 export const OPERATION_TYPES = Object.freeze({
   IMPORT: 'Import',
   EXPORT: 'Export',
+  DOMESTIC: 'Domestic',
 });
 
 export const ALL_OPERATION_TYPES = Object.freeze(Object.values(OPERATION_TYPES));
@@ -81,6 +82,7 @@ export const ALL_OPERATION_TYPES = Object.freeze(Object.values(OPERATION_TYPES))
 export const COMMERCIAL_DOC_TYPES = Object.freeze({
   BE: 'BE', // Bill of Entry (Import)
   SB: 'SB', // Shipping Bill (Export)
+  DOM: 'DOM', // Domestic / E-Way Bill
 });
 
 export const ALL_COMMERCIAL_DOC_TYPES = Object.freeze(Object.values(COMMERCIAL_DOC_TYPES));
@@ -120,14 +122,56 @@ export const LR_CATEGORIES = Object.freeze({
 export const ALL_LR_CATEGORIES = Object.freeze(Object.values(LR_CATEGORIES));
 
 /**
- * Inquiry Source & Status (Document Section 2.1)
+ * Inquiry Source & Status (Document Section 2.1 + Extended Multi-Entity Quote Support)
  */
 export const INQUIRY_SOURCES = Object.freeze({
   CHA: 'CHA',
   FORWARDER: 'Forwarder',
+  DIRECT_CUSTOMER: 'Direct Customer',
+  OTHER_ENTITY: 'Other Entity',
 });
 
 export const ALL_INQUIRY_SOURCES = Object.freeze(Object.values(INQUIRY_SOURCES));
+
+export const GAUGE_TYPES = Object.freeze({
+  IN_GAUGE: 'In-Gauge',
+  OUT_OF_GAUGE: 'Out-of-Gauge',
+});
+
+export const ALL_GAUGE_TYPES = Object.freeze(Object.values(GAUGE_TYPES));
+
+export const DIMENSION_UNITS = Object.freeze({
+  METER: 'm',
+  CENTIMETER: 'cm',
+  FEET: 'ft',
+  INCH: 'in',
+});
+
+export const ALL_DIMENSION_UNITS = Object.freeze(Object.values(DIMENSION_UNITS));
+
+export const INQUIRY_CONTAINER_SIZES = Object.freeze([
+  '20 ft',
+  '40 ft',
+  '40 ft HC',
+  'Loose',
+  'Other',
+]);
+
+export const DEFAULT_INQUIRY_CHARGE_TYPES = Object.freeze([
+  'Basic Freight / Transportation',
+  'Empty Container Pickup Charge',
+  'Loaded Drop / Lift-Off Charge',
+  'LOLO (Lift On / Lift Off)',
+  'Detention / Halting Charge',
+  'Toll & Highway Tax',
+  'Weighment (Kanta) Charge',
+  'ODC / Out-of-Gauge Surcharge',
+  'Escort / Pilot Vehicle Charge',
+  'Port Gate / Customs Docs Charge',
+  'Loading / Unloading / Labour',
+  'Misc / Halting Overnight',
+  'Other',
+]);
 
 export const INQUIRY_STATUSES = Object.freeze({
   OPEN: 'Open',
@@ -238,6 +282,16 @@ export default {
   ALL_CONTAINER_TYPES,
   VEHICLE_TYPES,
   ALL_VEHICLE_TYPES,
+  INQUIRY_SOURCES,
+  ALL_INQUIRY_SOURCES,
+  INQUIRY_STATUSES,
+  ALL_INQUIRY_STATUSES,
+  GAUGE_TYPES,
+  ALL_GAUGE_TYPES,
+  DIMENSION_UNITS,
+  ALL_DIMENSION_UNITS,
+  INQUIRY_CONTAINER_SIZES,
+  DEFAULT_INQUIRY_CHARGE_TYPES,
   LOCATION_TYPES,
   ALL_LOCATION_TYPES,
   EXPENSE_HEAD_STATUS,

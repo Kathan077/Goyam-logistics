@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 
 /**
  * Statutory Document Sub-schema (GST, PAN, TDS Certificate, Signed KYC Form)
@@ -86,6 +87,97 @@ const customerContactPersonSchema = new mongoose.Schema(
 );
 
 /**
+ * Factory / Plant Unit Address Sub-schema (supports multiple dispatch/unloading plants)
+ */
+const factoryAddressSchema = new mongoose.Schema(
+  {
+    unit_number: { type: String, trim: true, default: '' },
+    unit_name: { type: String, trim: true, default: '' },
+    area_name: { type: String, trim: true, default: '' },
+    area_code: { type: String, trim: true, uppercase: true, default: '' },
+    address: { type: String, trim: true, default: '' },
+    city: { type: String, trim: true, default: '' },
+    state: { type: String, trim: true, default: '' },
+    pincode: { type: String, trim: true, default: '' },
+    contact_person: { type: String, trim: true, default: '' },
+    contact_no: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
+/**
+ * 4-Way Operation-Aware Relationship Rule: Customer -> Consignor -> Consignee -> Billing Party
+ */
+const partyLinkRuleSchema = new mongoose.Schema(
+  {
+    operation_type: {
+      type: String,
+      enum: ['All', 'Export', 'Import', 'Domestic'],
+      default: 'All',
+    },
+    consignor_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    consignor_name: { type: String, trim: true, default: '' },
+    consignee_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    consignee_name: { type: String, trim: true, default: '' },
+    billing_party_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+    },
+    billing_party_name: { type: String, trim: true, default: '' },
+    factory_unit_number: { type: String, trim: true, default: '' },
+    is_default: { type: Boolean, default: false },
+    notes: { type: String, trim: true, default: '' },
+  },
+  { _id: false }
+);
+
+/**
+ * Owned / Attached Vehicle summary stored symmetrically from VehicleMaster
+ */
+const ownedVehicleSchema = new mongoose.Schema(
+  {
+    vehicle: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'VehicleMaster',
+      required: true,
+    },
+    vehicle_number: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
+    truck_size: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    type: {
+      type: String,
+      trim: true,
+      default: 'Market',
+    },
+    attached_at: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
+/**
  * Customer Master Schema based on SRS Section 3.3, Section 7 & ERP Master Standard
  */
 const customerMasterSchema = new mongoose.Schema(
@@ -111,10 +203,61 @@ const customerMasterSchema = new mongoose.Schema(
       maxlength: [150, 'Customer name cannot exceed 150 characters.'],
       index: true,
     },
+    common_name: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
+    customer_category: {
+      type: String,
+      enum: ['EXPORTER', 'IMPORTER', 'BOTH', 'CHA_FORWARDER', 'DOMESTIC', 'OTHER'],
+      default: 'BOTH',
+      index: true,
+    },
+    area_name: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    area_code: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: '',
+    },
     address: {
       type: String,
       trim: true,
       default: '',
+    },
+    courier_same_as_gst: {
+      type: Boolean,
+      default: false,
+    },
+    courier_address: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    courier_city: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    courier_state: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    courier_pincode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    factory_addresses: {
+      type: [factoryAddressSchema],
+      default: [],
     },
     city: {
       type: String,
@@ -131,6 +274,35 @@ const customerMasterSchema = new mongoose.Schema(
       type: String,
       trim: true,
       default: '',
+    },
+    pincode: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    party_roles: {
+      is_customer: { type: Boolean, default: true, index: true },
+      is_consignor: { type: Boolean, default: false, index: true },
+      is_consignee: { type: Boolean, default: false, index: true },
+      is_billing_party: { type: Boolean, default: false, index: true },
+      is_cha_forwarder: { type: Boolean, default: false, index: true },
+      is_vehicle_owner: { type: Boolean, default: false, index: true },
+    },
+    linked_customers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'CustomerMaster',
+        index: true,
+      },
+    ],
+    lr_only: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    party_link_rules: {
+      type: [partyLinkRuleSchema],
+      default: [],
     },
     gstin: {
       type: String,
@@ -179,6 +351,7 @@ const customerMasterSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'CustomerMaster',
       default: null,
+      set: sanitizeOptionalObjectId,
       index: true,
     },
     referred_by_name: {
@@ -225,6 +398,45 @@ const customerMasterSchema = new mongoose.Schema(
     },
     documents: {
       type: [customerDocumentSchema],
+      default: [],
+    },
+    party_category: {
+      type: String,
+      enum: ['CUSTOMER', 'VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'],
+      default: 'CUSTOMER',
+      index: true,
+    },
+    ledger_group: {
+      type: String,
+      enum: ['Sundry Debtors', 'Sundry Creditors', 'Other'],
+      default: 'Sundry Debtors',
+      index: true,
+    },
+    billing_mode: {
+      type: String,
+      enum: ['DIRECT', 'REFERRED_PARTY', 'CUSTOM_BILLING_PARTY'],
+      default: 'DIRECT',
+    },
+    billing_party: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CustomerMaster',
+      default: null,
+      set: sanitizeOptionalObjectId,
+      index: true,
+    },
+    billing_party_name: { type: String, trim: true, default: '' },
+    billing_party_gstin: { type: String, trim: true, uppercase: true, default: '' },
+    billing_party_pan: { type: String, trim: true, uppercase: true, default: '' },
+    billing_party_address: { type: String, trim: true, default: '' },
+    billing_party_city: { type: String, trim: true, default: '' },
+    billing_party_state: { type: String, trim: true, default: '' },
+    billing_party_state_code: { type: String, trim: true, default: '' },
+    billing_party_contact_person: { type: String, trim: true, default: '' },
+    billing_party_phone: { type: String, trim: true, default: '' },
+    billing_party_email: { type: String, trim: true, lowercase: true, default: '' },
+    billing_party_tds: { type: String, trim: true, default: '' },
+    owned_vehicles: {
+      type: [ownedVehicleSchema],
       default: [],
     },
     isActive: {
@@ -289,6 +501,61 @@ export const normalizeCustomerContactsAndReferral = (target) => {
     target.referred_by_name = refCompany;
   } else if (refLegacyName && !refCompany) {
     target.ref_company_name = refLegacyName;
+  }
+
+  if (target.gstin && String(target.gstin).trim().length >= 12 && !target.pan_no) {
+    target.pan_no = String(target.gstin).trim().toUpperCase().substring(2, 12);
+  }
+  if (target.gstin && String(target.gstin).trim().length >= 2 && !target.state_code) {
+    target.state_code = String(target.gstin).trim().substring(0, 2);
+  }
+
+  // Normalize unified party_roles
+  const rawRoles = target.party_roles && typeof target.party_roles === 'object' ? target.party_roles : {};
+  target.party_roles = {
+    is_customer: rawRoles.is_customer !== undefined ? Boolean(rawRoles.is_customer) : !Boolean(target.lr_only),
+    is_consignor: Boolean(rawRoles.is_consignor),
+    is_consignee: Boolean(rawRoles.is_consignee),
+    is_billing_party: Boolean(rawRoles.is_billing_party),
+    is_cha_forwarder: Boolean(rawRoles.is_cha_forwarder) || target.customer_category === 'CHA_FORWARDER',
+    is_vehicle_owner:
+      Boolean(rawRoles.is_vehicle_owner) ||
+      ['VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'].includes(target.party_category),
+  };
+
+  if (Array.isArray(target.party_link_rules)) {
+    const cleanId = (v) => (v && mongoose.Types.ObjectId.isValid(String(v)) ? new mongoose.Types.ObjectId(String(v)) : null);
+    target.party_link_rules = target.party_link_rules
+      .map((r) => ({
+        operation_type: ['All', 'Export', 'Import', 'Domestic'].includes(r?.operation_type) ? r.operation_type : 'All',
+        consignor_id: cleanId(r?.consignor_id),
+        consignor_name: String(r?.consignor_name || '').trim(),
+        consignee_id: cleanId(r?.consignee_id),
+        consignee_name: String(r?.consignee_name || '').trim(),
+        billing_party_id: cleanId(r?.billing_party_id),
+        billing_party_name: String(r?.billing_party_name || '').trim(),
+        factory_unit_number: String(r?.factory_unit_number || '').trim(),
+        is_default: Boolean(r?.is_default),
+        notes: String(r?.notes || '').trim(),
+      }))
+      .filter((r) => r.consignor_name || r.consignee_name || r.billing_party_name || r.consignor_id || r.consignee_id || r.billing_party_id);
+  }
+
+  if (Array.isArray(target.factory_addresses)) {
+    target.factory_addresses = target.factory_addresses
+      .map((fa, idx) => ({
+        unit_number: String(fa?.unit_number || '').trim() || `Unit ${idx + 1}`,
+        unit_name: String(fa?.unit_name || '').trim(),
+        area_name: String(fa?.area_name || '').trim(),
+        area_code: String(fa?.area_code || '').trim().toUpperCase(),
+        address: String(fa?.address || '').trim(),
+        city: String(fa?.city || '').trim(),
+        state: String(fa?.state || '').trim(),
+        pincode: String(fa?.pincode || '').trim(),
+        contact_person: String(fa?.contact_person || '').trim(),
+        contact_no: String(fa?.contact_no || '').trim(),
+      }))
+      .filter((fa) => fa.unit_name || fa.address || fa.city || fa.pincode || fa.area_name || fa.area_code);
   }
 
   if (Array.isArray(target.documents)) {

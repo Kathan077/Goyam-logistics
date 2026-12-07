@@ -299,6 +299,64 @@ export const CustomerDetailsDrawer = ({
                 )}
               </div>
 
+              {/* Owned / Supplied Vehicles (Synced with Vehicle Master) */}
+              {(Array.isArray(customer.owned_vehicles) && customer.owned_vehicles.length > 0 ||
+                ['VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'].includes(customer.party_category)) && (
+                <div className="drawer-section-card">
+                  <div className="drawer-section-title">
+                    <Truck size={13} color="#EA580C" strokeWidth={2.4} />
+                    <span>
+                      Owned / Supplied Vehicles ({Array.isArray(customer.owned_vehicles) ? customer.owned_vehicles.length : 0})
+                    </span>
+                  </div>
+                  {Array.isArray(customer.owned_vehicles) && customer.owned_vehicles.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {customer.owned_vehicles.map((ov, i) => {
+                        const vObj = typeof ov.vehicle === 'object' ? ov.vehicle : null;
+                        const plate = vObj?.vehicle_number || ov.vehicle_number || '—';
+                        const size = vObj?.truck_size || ov.truck_size || '';
+                        const drv = vObj?.assigned_driver_name || '';
+                        return (
+                          <div
+                            key={`ov-${i}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              padding: '6px 10px',
+                              borderRadius: '8px',
+                              background: '#F8FAFC',
+                              border: '1px solid #E2E8F0',
+                              fontSize: '0.78rem',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <Truck size={13} color="#EA580C" />
+                              <span className="font-mono font-bold" style={{ color: '#0F172A' }}>{plate}</span>
+                              {size && (
+                                <span style={{ fontSize: '0.7rem', color: '#475569', background: '#E2E8F0', padding: '1px 6px', borderRadius: '4px' }}>
+                                  {size}
+                                </span>
+                              )}
+                            </div>
+                            {drv && (
+                              <span style={{ fontSize: '0.72rem', color: '#64748B' }}>
+                                Driver: {drv}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span className="drawer-info-val-muted">
+                      Tagged as Vehicle Owner / Transporter (no trucks linked yet).
+                    </span>
+                  )}
+                </div>
+              )}
+
               {/* Tax & Legal Compliance */}
               <div className="drawer-section-card">
                 <div className="drawer-section-title">
@@ -346,22 +404,240 @@ export const CustomerDetailsDrawer = ({
 
                   <div className="drawer-info-cell">
                     <span className="drawer-info-label">State & State Code</span>
-                    <div className="drawer-hub-badge">
-                      <MapPin size={11} color="#EA580C" strokeWidth={2.4} />
-                      <span>{customer.state || 'N/A'} {customer.state_code ? `(${customer.state_code})` : ''}</span>
+                      <div className="drawer-hub-badge">
+                        <MapPin size={11} color="#EA580C" strokeWidth={2.4} />
+                        <span>{customer.state || 'N/A'} {customer.state_code ? `(${customer.state_code})` : ''}</span>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="drawer-info-cell">
-                    <span className="drawer-info-label">TDS Rate</span>
-                    <span className="font-bold text-dark">{customer.tds || 'Standard'}</span>
+                    <div className="drawer-info-cell">
+                      <span className="drawer-info-label">TDS Rate</span>
+                      <span className="font-bold text-dark">{customer.tds || 'Standard'}</span>
+                    </div>
+
+                    {(customer.common_name || customer.customer_category || customer.area_name || customer.area_code) && (
+                      <>
+                        <div className="drawer-info-cell">
+                          <span className="drawer-info-label">Common Name / Exim Category</span>
+                          <span className="font-bold text-dark">
+                            {customer.common_name || '—'}
+                            {customer.customer_category ? ` • ${customer.customer_category}` : ''}
+                          </span>
+                        </div>
+                        <div className="drawer-info-cell">
+                          <span className="drawer-info-label">Area &amp; Area Code</span>
+                          <span className="font-mono font-bold text-dark">
+                            {[customer.area_name, customer.area_code].filter(Boolean).join(' • ') || '—'}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
-                </div>
 
                 <div className="drawer-address-row mt-2">
-                  <span className="drawer-info-label">Full Registered Address</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                    <span className="drawer-info-label">GST / Registered Address</span>
+                    <span
+                      className="font-mono"
+                      style={{
+                        fontSize: '0.67rem',
+                        fontWeight: 800,
+                        padding: '2px 7px',
+                        borderRadius: '6px',
+                        background: customer.ledger_group === 'Sundry Creditors' ? '#FEF3C7' : '#DCFCE7',
+                        color: customer.ledger_group === 'Sundry Creditors' ? '#B45309' : '#15803D',
+                      }}
+                    >
+                      {customer.ledger_group || 'Sundry Debtors'}
+                    </span>
+                  </div>
                   <p className="drawer-address-text">{customer.address || 'Address not registered'}</p>
                 </div>
+
+                {(customer.courier_address || customer.courier_same_as_gst) && (
+                  <div className="drawer-address-row mt-2" style={{ background: '#F0F9FF', padding: '7px 9px', borderRadius: '8px', border: '1px solid #BAE6FD' }}>
+                    <span className="drawer-info-label" style={{ color: '#0369A1' }}>
+                      Courier / Postal Dispatch Address {customer.courier_same_as_gst ? '(Same as GST)' : ''}
+                    </span>
+                    <p className="drawer-address-text" style={{ marginTop: '2px' }}>
+                      {customer.courier_same_as_gst
+                        ? [customer.address, customer.city, customer.state, customer.pincode].filter(Boolean).join(', ') || '—'
+                        : [customer.courier_address, customer.courier_city, customer.courier_state, customer.courier_pincode].filter(Boolean).join(', ') || '—'}
+                    </p>
+                  </div>
+                )}
+
+                {customer.billing_party_name && (
+                  <div style={{ marginTop: '10px', background: '#EFF6FF', border: '1px solid #BFDBFE', borderRadius: '8px', padding: '8px 10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px', flexWrap: 'wrap', gap: '4px' }}>
+                      <span style={{ fontSize: '0.69rem', fontWeight: 850, color: '#1E40AF', textTransform: 'uppercase' }}>
+                        Billing Party ({customer.billing_mode === 'REFERRED_PARTY' ? 'Referred CHA/Fwd' : customer.billing_mode === 'CUSTOM_BILLING_PARTY' ? 'Dedicated 3rd-Party' : 'Direct'})
+                      </span>
+                      {customer.billing_party_gstin && (
+                        <span className="font-mono" style={{ fontSize: '0.7rem', fontWeight: 800, color: '#1D4ED8' }}>
+                          GST: {customer.billing_party_gstin}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0F172A' }}>{customer.billing_party_name}</div>
+                    <div style={{ fontSize: '0.71rem', color: '#475569' }} className="font-mono">
+                      {[customer.billing_party_pan ? `PAN: ${customer.billing_party_pan}` : '', customer.billing_party_address, customer.billing_party_state_code ? `State Code: ${customer.billing_party_state_code}` : ''].filter(Boolean).join(' • ')}
+                    </div>
+                  </div>
+                )}
+
+                {Array.isArray(customer.factory_addresses) && customer.factory_addresses.length > 0 && (
+                  <div style={{ marginTop: '10px', borderTop: '1px dashed #E2E8F0', paddingTop: '8px' }}>
+                    <span className="drawer-info-label" style={{ display: 'block', marginBottom: '6px' }}>
+                      Factory / Plant Units ({customer.factory_addresses.length})
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {customer.factory_addresses.map((fa, idx) => (
+                        <div
+                          key={`fa-drw-${idx}`}
+                          style={{
+                            padding: '6px 9px',
+                            borderRadius: '8px',
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
+                            fontSize: '0.76rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', marginBottom: '2px' }}>
+                            <strong style={{ color: '#0F172A' }}>
+                              <span className="font-mono" style={{ color: '#C2410C', marginRight: '5px' }}>
+                                {fa.unit_number || `Unit ${idx + 1}`}
+                              </span>
+                              {fa.unit_name ? `• ${fa.unit_name}` : ''}
+                            </strong>
+                            <span className="font-mono" style={{ fontSize: '0.69rem', color: '#475569' }}>
+                              {[fa.area_name, fa.area_code, fa.city, fa.state, fa.pincode].filter(Boolean).join(', ')}
+                            </span>
+                          </div>
+                          {fa.address && (
+                            <div style={{ color: '#334155', lineHeight: 1.35 }}>{fa.address}</div>
+                          )}
+                          {(fa.contact_person || fa.contact_no) && (
+                            <div style={{ fontSize: '0.7rem', color: '#64748B', marginTop: '2px' }} className="font-mono">
+                              {[fa.contact_person, fa.contact_no].filter(Boolean).join(' • ')}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {Array.isArray(customer.consignor_consignees) && customer.consignor_consignees.length > 0 && (
+                  <div className="drawer-info-cell full" style={{ marginTop: '8px' }}>
+                    <span className="drawer-info-label">
+                      Linked Consignors &amp; Consignees ({customer.consignor_consignees.length})
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+                      {customer.consignor_consignees.map((cc) => (
+                        <div
+                          key={cc._id}
+                          style={{
+                            padding: '6px 9px',
+                            borderRadius: '8px',
+                            background: '#F8FAFC',
+                            border: '1px solid #E2E8F0',
+                            fontSize: '0.76rem',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                            <strong style={{ color: '#0F172A' }}>{cc.name}</strong>
+                            <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#1D4ED8', background: '#DBEAFE', padding: '1px 6px', borderRadius: '999px' }}>
+                              {cc.party_role}
+                            </span>
+                          </div>
+                          {(cc.address || cc.city) && (
+                            <div style={{ color: '#334155', marginTop: '2px' }}>
+                              {[cc.address, cc.city, cc.state, cc.pincode].filter(Boolean).join(', ')}
+                            </div>
+                          )}
+                          {(cc.gstin || cc.mobile) && (
+                            <div className="font-mono" style={{ fontSize: '0.69rem', color: '#64748B', marginTop: '2px' }}>
+                              {[cc.gstin ? `GSTIN: ${cc.gstin}` : '', cc.mobile].filter(Boolean).join(' • ')}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {Array.isArray(customer.party_link_rules) && customer.party_link_rules.length > 0 && (
+                  <div className="drawer-info-cell full" style={{ marginTop: '8px' }}>
+                    <span className="drawer-info-label">
+                      4-Way Operation Party Link Matrix ({customer.party_link_rules.length})
+                    </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+                      {customer.party_link_rules.map((r, idx) => (
+                        <div
+                          key={`dr-rule-${idx}`}
+                          style={{
+                            padding: '6px 9px',
+                            borderRadius: '8px',
+                            background: '#F0F9FF',
+                            border: '1px solid #BAE6FD',
+                            fontSize: '0.75rem',
+                          }}
+                        >
+                          <div style={{ fontWeight: 800, color: '#0369A1', marginBottom: '2px' }}>
+                            {r.operation_type || 'All'}{r.factory_unit_number ? ` • ${r.factory_unit_number}` : ''}{r.is_default ? ' (Default)' : ''}
+                          </div>
+                          <div style={{ color: '#0F172A' }}>
+                            <strong>Consignor:</strong> {r.consignor_id?.name || r.consignor_name || 'Self'} &rarr;{' '}
+                            <strong>Consignee:</strong> {r.consignee_id?.name || r.consignee_name || '—'} |{' '}
+                            <strong>Bill To:</strong> {r.billing_party_id?.name || r.billing_party_name || 'Self'}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(() => {
+                  const rawLinks = [
+                    ...(Array.isArray(customer.linked_group_companies) ? customer.linked_group_companies : []),
+                    ...(Array.isArray(customer.linked_customers) ? customer.linked_customers : []),
+                  ];
+                  const deduped = [];
+                  const seen = new Set();
+                  for (const item of rawLinks) {
+                    const idStr = (item?._id || item)?.toString();
+                    if (!idStr || idStr === customer._id?.toString() || seen.has(idStr) || typeof item !== 'object' || !item.name) continue;
+                    seen.add(idStr);
+                    deduped.push(item);
+                  }
+                  if (deduped.length === 0) return null;
+                  return (
+                    <div className="drawer-info-cell full" style={{ marginTop: '8px' }}>
+                      <span className="drawer-info-label">
+                        Linked Group Accounts / Used as Billing Party or Referrer For ({deduped.length})
+                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '5px' }}>
+                        {deduped.map((lg) => (
+                          <div
+                            key={`lg-${lg._id}`}
+                            style={{
+                              padding: '5px 9px',
+                              borderRadius: '8px',
+                              background: '#ECFDF5',
+                              border: '1px solid #A7F3D0',
+                              fontSize: '0.73rem',
+                            }}
+                          >
+                            <div style={{ fontWeight: 800, color: '#065F46' }}>{lg.name}</div>
+                            <div className="font-mono" style={{ fontSize: '0.68rem', color: '#475569' }}>
+                              {[lg.code, lg.city, lg.gstin ? `GST: ${lg.gstin}` : ''].filter(Boolean).join(' • ') || 'Linked Group Party'}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Financial Balances & Brief Opening Bills */}

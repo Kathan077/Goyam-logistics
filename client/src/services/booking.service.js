@@ -51,6 +51,13 @@ export const bookingService = {
   },
 
   /**
+   * Check duplicate shipping line booking ref
+   */
+  async checkDuplicateRef(params = {}) {
+    return api.get('/bookings/check-ref', { params });
+  },
+
+  /**
    * Cancel booking
    */
   async cancelBooking(id, reason) {
@@ -82,13 +89,15 @@ export const bookingService = {
       vehiclesRes,
       driversRes,
       expenseHeadsRes,
+      consignorsRes,
     ] = await Promise.allSettled([
-      api.get('/masters/customers', { params: { limit: 100, ...params } }),
-      api.get('/masters/shipping-lines?limit=100'),
-      api.get('/masters/locations?limit=100'),
-      api.get('/masters/vehicles?limit=100'),
-      api.get('/masters/drivers?limit=100'),
-      api.get('/masters/expense-heads?limit=100'),
+      api.get('/masters/customers', { params: { limit: 2000, ...params } }),
+      api.get('/masters/shipping-lines', { params: { limit: 2000 } }),
+      api.get('/masters/locations', { params: { limit: 2000 } }),
+      api.get('/masters/vehicles', { params: { limit: 2000 } }),
+      api.get('/masters/drivers', { params: { limit: 2000 } }),
+      api.get('/masters/expense-heads', { params: { limit: 2000 } }),
+      api.get('/masters/consignors', { params: { limit: 2000, isActive: true, ...params } }),
     ]);
 
     const extractArray = (res) => {
@@ -104,13 +113,41 @@ export const bookingService = {
       return [];
     };
 
+    const extractTotal = (res, fallbackLen) => {
+      if (res.status !== 'fulfilled') return fallbackLen;
+      const val = res.value;
+      if (typeof val?.meta?.pagination?.total === 'number') return val.meta.pagination.total;
+      if (typeof val?.pagination?.total === 'number') return val.pagination.total;
+      if (typeof val?.data?.pagination?.total === 'number') return val.data.pagination.total;
+      if (typeof val?.total === 'number') return val.total;
+      return fallbackLen;
+    };
+
+    const customers = extractArray(customersRes);
+    const shippingLines = extractArray(shippingLinesRes);
+    const locations = extractArray(locationsRes);
+    const vehicles = extractArray(vehiclesRes);
+    const drivers = extractArray(driversRes);
+    const expenseHeads = extractArray(expenseHeadsRes);
+    const consignors = extractArray(consignorsRes);
+
     return {
-      customers: extractArray(customersRes),
-      shippingLines: extractArray(shippingLinesRes),
-      locations: extractArray(locationsRes),
-      vehicles: extractArray(vehiclesRes),
-      drivers: extractArray(driversRes),
-      expenseHeads: extractArray(expenseHeadsRes),
+      customers,
+      shippingLines,
+      locations,
+      vehicles,
+      drivers,
+      expenseHeads,
+      consignors,
+      counts: {
+        customers: extractTotal(customersRes, customers.length),
+        shippingLines: extractTotal(shippingLinesRes, shippingLines.length),
+        locations: extractTotal(locationsRes, locations.length),
+        vehicles: extractTotal(vehiclesRes, vehicles.length),
+        drivers: extractTotal(driversRes, drivers.length),
+        expenseHeads: extractTotal(expenseHeadsRes, expenseHeads.length),
+        consignors: extractTotal(consignorsRes, consignors.length),
+      },
     };
   },
 };

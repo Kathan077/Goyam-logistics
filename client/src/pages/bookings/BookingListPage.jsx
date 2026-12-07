@@ -505,9 +505,10 @@ export const BookingListPage = () => {
                 }}
                 title="Filter by Import (BE) or Export (SB)"
               >
-                <option value="ALL">All Ops (BE/SB)</option>
+                <option value="ALL">All Ops (BE/SB/DOM)</option>
                 <option value="Export">Export (SB)</option>
                 <option value="Import">Import (BE)</option>
+                <option value="Domestic">Domestic (INV/E-Way)</option>
               </select>
 
               <select
@@ -694,12 +695,13 @@ export const BookingListPage = () => {
                               </div>
 
                               <div className="pro-cell-block">
-                                <span className="pro-cell-label">Booking Date</span>
-                                <div className="pro-date-val">
+                                <span className="pro-cell-label">Entry &amp; Booking Date</span>
+                                <div className="pro-date-val" title="System Entry Date">
                                   <Calendar size={11} className="sub-icon" />
                                   <span>
-                                    {booking.booking_date
-                                      ? new Date(booking.booking_date).toLocaleDateString('en-IN', {
+                                    Entry:{' '}
+                                    {(booking.entry_date || booking.createdAt || booking.booking_date)
+                                      ? new Date(booking.entry_date || booking.createdAt || booking.booking_date).toLocaleDateString('en-IN', {
                                           day: '2-digit',
                                           month: 'short',
                                           year: 'numeric'
@@ -707,6 +709,18 @@ export const BookingListPage = () => {
                                       : 'Recent'}
                                   </span>
                                 </div>
+                                {booking.booking_date && (
+                                  <div className="pro-date-val" style={{ fontSize: '0.68rem', color: '#475569' }} title="Shipping Line Booking Date">
+                                    <span>
+                                      Line Dt:{' '}
+                                      {new Date(booking.booking_date).toLocaleDateString('en-IN', {
+                                        day: '2-digit',
+                                        month: 'short',
+                                        year: 'numeric'
+                                      })}
+                                    </span>
+                                  </div>
+                                )}
                               </div>
 
                               <div className="pro-cell-block">
@@ -722,6 +736,11 @@ export const BookingListPage = () => {
                                       #{booking.entry_no}
                                     </span>
                                   )}
+                                  {booking.job_no && (
+                                    <span className="pro-tag tag-amber" title="Job Number">
+                                      JOB:{booking.job_no}
+                                    </span>
+                                  )}
                                   {booking.book_type && (
                                     <span className="pro-tag tag-blue" title="Book Type">
                                       {booking.book_type}
@@ -729,10 +748,10 @@ export const BookingListPage = () => {
                                   )}
                                   {booking.operation_type && (
                                     <span
-                                      className={`pro-tag ${booking.operation_type === 'Import' ? 'tag-blue' : 'tag-amber'}`}
-                                      title={booking.operation_type === 'Import' ? 'Import Operation (BE)' : 'Export Operation (SB)'}
+                                      className={`pro-tag ${booking.operation_type === 'Import' ? 'tag-blue' : booking.operation_type === 'Domestic' ? 'tag-emerald' : 'tag-amber'}`}
+                                      title={booking.operation_type === 'Import' ? 'Import Operation (BE)' : booking.operation_type === 'Domestic' ? 'Domestic Operation' : 'Export Operation (SB)'}
                                     >
-                                      {booking.operation_type === 'Import' ? 'IMP • BE' : 'EXP • SB'}
+                                      {booking.operation_type === 'Import' ? 'IMP • BE' : booking.operation_type === 'Domestic' ? 'DOM' : 'EXP • SB'}
                                     </span>
                                   )}
                                 </div>
@@ -795,12 +814,13 @@ export const BookingListPage = () => {
                                   )}
                                   {Boolean(booking.commercial_doc_no || booking.be_invoice_no) && (() => {
                                     const isImportOp = booking.operation_type === 'Import' || String(booking.book_type || '').toLowerCase().includes('import');
-                                    const docPrefix = isImportOp ? 'BE' : 'SB';
+                                    const isDomOp = booking.operation_type === 'Domestic' || String(booking.book_type || '').toLowerCase().includes('domestic');
+                                    const docPrefix = isImportOp ? 'BE' : isDomOp ? 'DOM' : 'SB';
                                     const docVal = booking.commercial_doc_no || booking.be_invoice_no;
                                     return (
                                       <span
                                         className="pro-tag tag-amber font-mono"
-                                        title={`${isImportOp ? 'Bill of Entry (BE)' : 'Shipping Bill (SB)'}: ${docVal}`}
+                                        title={`${isImportOp ? 'Bill of Entry (BE)' : isDomOp ? 'Domestic Invoice / E-Way' : 'Shipping Bill (SB)'}: ${docVal}`}
                                       >
                                         <span className="pro-tag-text">
                                           {docVal.startsWith('BE') || docVal.startsWith('SB') ? docVal : `${docPrefix}: ${docVal}`}
@@ -1024,12 +1044,10 @@ export const BookingListPage = () => {
                               <div className="pro-cell-block">
                                 <span className="pro-cell-label">Cargo Weight &amp; Pkgs</span>
                                 <div className="pro-cargo-weight-val">
-                                  <span className="pro-tag tag-slate font-mono" title="Gross Weight / Estimated Weight">
+                                  <span className="pro-tag tag-slate font-mono" title="Total Cargo / Gross Weight">
                                     {booking.total_gross_weight
-                                      ? `${Number(booking.total_gross_weight).toLocaleString('en-IN')} MT Gross`
-                                      : (booking.estimated_weight_per_container
-                                          ? `Est. ${booking.estimated_weight_per_container} MT / Box`
-                                          : 'Weight: Standard')}
+                                      ? `${Number(booking.total_gross_weight).toLocaleString('en-IN')} MT`
+                                      : 'Weight: Per Box'}
                                   </span>
                                   {booking.total_packages && (
                                     <span className="pro-tag tag-blue font-mono" title="Total Packages">

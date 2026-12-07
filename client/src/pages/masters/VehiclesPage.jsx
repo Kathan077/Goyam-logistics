@@ -32,6 +32,7 @@ import { useAuth } from '../../context/AuthContext';
 import VehicleFormModal from './VehicleFormModal';
 import VehicleDetailsDrawer from './VehicleDetailsDrawer';
 import DriverDetailsDrawer from './DriverDetailsDrawer';
+import CustomerDetailsDrawer from './CustomerDetailsDrawer';
 import CreateLRModal from '../lrs/CreateLRModal';
 import './vehicles.css';
 
@@ -77,7 +78,16 @@ export const VehiclesPage = () => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [linkedDriverDrawer, setLinkedDriverDrawer] = useState(null);
   const [isDriverDrawerOpen, setIsDriverDrawerOpen] = useState(false);
+  const [linkedCustomerId, setLinkedCustomerId] = useState(null);
+  const [isCustomerDrawerOpen, setIsCustomerDrawerOpen] = useState(false);
   const [isLRModalOpen, setIsLRModalOpen] = useState(false);
+
+  const handleInspectOwnerCustomer = (ownerRef) => {
+    const custId = typeof ownerRef === 'object' ? ownerRef?._id : ownerRef;
+    if (!custId) return;
+    setLinkedCustomerId(custId);
+    setIsCustomerDrawerOpen(true);
+  };
 
   const handleInspectDriver = async (drvRef) => {
     const drvId = typeof drvRef === 'object' ? drvRef?._id : drvRef;
@@ -621,10 +631,16 @@ export const VehiclesPage = () => {
                       <span className="th-sub">Nat / State Route</span>
                     </div>
                   </th>
-                  <th style={{ width: '10.5%' }}>
+                  <th style={{ width: '9%' }}>
                     <div className="th-content">
                       <span className="th-title">PUC Check</span>
                       <span className="th-sub">Pollution Cert</span>
+                    </div>
+                  </th>
+                  <th style={{ width: '9%' }}>
+                    <div className="th-content">
+                      <span className="th-title">Road Tax</span>
+                      <span className="th-sub">MV Tax Expiry</span>
                     </div>
                   </th>
                   <th style={{ width: '7%' }}>
@@ -696,7 +712,10 @@ export const VehiclesPage = () => {
                         <span className="vehicle-carrier-name">
                           {v.owner_company_name ||
                             (v.type === 'Market'
-                              ? v.transporter_name || 'Market Attached Carrier'
+                              ? v.owner_customer?.name ||
+                                v.owner_customer_name ||
+                                v.transporter_name ||
+                                'Market Attached Carrier'
                               : 'Goyam Dedicated Fleet')}
                         </span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -710,6 +729,24 @@ export const VehiclesPage = () => {
                               {v.type === 'Own' ? 'Own Fleet' : 'Market Hired'}
                             </span>
                           )}
+                          {(v.owner_customer?._id || v.owner_customer) && (
+                            <button
+                              type="button"
+                              className="linked-partner-chip"
+                              style={{ background: '#EFF6FF', borderColor: '#BFDBFE', color: '#1D4ED8' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleInspectOwnerCustomer(v.owner_customer);
+                              }}
+                              title="View Owner / Transporter in Customer Master"
+                            >
+                              <Building2 size={11} />
+                              <span>Owner</span>
+                              <span style={{ opacity: 0.8, fontSize: '0.64rem', display: 'inline-flex', alignItems: 'center', gap: '2px', borderLeft: '1px solid #93C5FD', paddingLeft: '5px' }}>
+                                <Eye size={10} /> View
+                              </span>
+                            </button>
+                          )}
                           {(v.assigned_driver || v.assigned_driver_name) && (
                             <button
                               type="button"
@@ -718,11 +755,33 @@ export const VehiclesPage = () => {
                                 e.stopPropagation();
                                 handleInspectDriver(v.assigned_driver);
                               }}
-                              title="Click to inspect linked driver profile"
+                              title="View full Driver KYC, Joining Date, Bank Details & Print PDF"
                             >
                               <User size={11} />
+                              {v.assigned_driver?.driver_id && (
+                                <span className="font-mono" style={{ fontSize: '0.64rem', color: '#9A3412' }}>
+                                  {v.assigned_driver.driver_id}
+                                </span>
+                              )}
                               <span>{v.assigned_driver?.name || v.assigned_driver_name}</span>
+                              {v.driver_assigned_from && (
+                                <span className="font-mono" style={{ fontSize: '0.64rem', color: '#9A3412' }}>
+                                  ({new Date(v.driver_assigned_from).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })})
+                                </span>
+                              )}
+                              <span style={{ opacity: 0.75, fontSize: '0.64rem', display: 'inline-flex', alignItems: 'center', gap: '2px', borderLeft: '1px solid #FDBA74', paddingLeft: '5px' }}>
+                                <Eye size={10} /> View
+                              </span>
                             </button>
+                          )}
+                          {Array.isArray(v.driver_history) && v.driver_history.length > 1 && (
+                            <span
+                              className="font-mono"
+                              style={{ fontSize: '0.65rem', fontWeight: 800, color: '#475569', background: '#F1F5F9', padding: '2px 6px', borderRadius: '6px' }}
+                              title="Click row to see all past drivers & From->To dates"
+                            >
+                              History ({v.driver_history.length})
+                            </span>
                           )}
                         </div>
                       </div>
@@ -733,6 +792,7 @@ export const VehiclesPage = () => {
                     <td>{renderDocCell(v.fitness_expiry)}</td>
                     <td>{renderDocCell(v.permit_expiry)}</td>
                     <td>{renderDocCell(v.puc_expiry)}</td>
+                    <td>{renderDocCell(v.tax_expiry)}</td>
 
                     {/* Active Status */}
                     <td>
@@ -840,10 +900,23 @@ export const VehiclesPage = () => {
                         e.stopPropagation();
                         handleInspectDriver(v.assigned_driver);
                       }}
-                      title="Inspect linked driver"
+                      title="View full Driver KYC, Joining Date, Bank Details & Print PDF"
                     >
                       <User size={11} />
+                      {v.assigned_driver?.driver_id && (
+                        <span className="font-mono" style={{ fontSize: '0.64rem', color: '#9A3412' }}>
+                          {v.assigned_driver.driver_id}
+                        </span>
+                      )}
                       <span>{v.assigned_driver?.name || v.assigned_driver_name}</span>
+                      {v.driver_assigned_from && (
+                        <span className="font-mono" style={{ fontSize: '0.64rem', color: '#9A3412' }}>
+                          ({new Date(v.driver_assigned_from).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })})
+                        </span>
+                      )}
+                      <span style={{ opacity: 0.75, fontSize: '0.64rem', display: 'inline-flex', alignItems: 'center', gap: '2px', borderLeft: '1px solid #FDBA74', paddingLeft: '5px' }}>
+                        <Eye size={10} /> View
+                      </span>
                     </button>
                   )}
                 </div>
@@ -865,6 +938,10 @@ export const VehiclesPage = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: '0.74rem', color: '#64748B', fontWeight: 700 }}>PUC:</span>
                     {renderDocCell(v.puc_expiry)}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.74rem', color: '#64748B', fontWeight: 700 }}>Road Tax:</span>
+                    {renderDocCell(v.tax_expiry)}
                   </div>
                 </div>
 
@@ -983,19 +1060,40 @@ export const VehiclesPage = () => {
             setIsDrawerOpen(false);
             handleInspectDriver(drvRef);
           }}
+          onInspectOwner={(ownerRef) => {
+            setIsDrawerOpen(false);
+            handleInspectOwnerCustomer(ownerRef);
+          }}
+        />
+
+        <CustomerDetailsDrawer
+          isOpen={isCustomerDrawerOpen}
+          onClose={() => setIsCustomerDrawerOpen(false)}
+          customerId={linkedCustomerId}
         />
 
         <DriverDetailsDrawer
           isOpen={isDriverDrawerOpen}
           onClose={() => setIsDriverDrawerOpen(false)}
           driver={linkedDriverDrawer}
-          onInspectVehicle={(vehRef) => {
+          onInspectVehicle={async (vehRef) => {
             const vid = typeof vehRef === 'object' ? vehRef?._id : vehRef;
-            const found = vehicles.find((item) => item._id === vid);
             setIsDriverDrawerOpen(false);
-            if (found) {
-              setDrawerVehicle(found);
-              setIsDrawerOpen(true);
+            if (!vid) return;
+            try {
+              const res = await vehicleService.getVehicleById(vid);
+              const fullVeh = res?.data || res;
+              if (fullVeh) {
+                setDrawerVehicle(fullVeh);
+                setIsDrawerOpen(true);
+                return;
+              }
+            } catch {
+              const found = vehicles.find((item) => item._id === vid);
+              if (found) {
+                setDrawerVehicle(found);
+                setIsDrawerOpen(true);
+              }
             }
           }}
         />

@@ -33,9 +33,15 @@ export const lrContainerInputSchema = z
     container_category: z.enum(['EX', 'IMP']).optional().default('IMP'),
     payload_capacity: z.coerce.number().min(0, 'Payload capacity cannot be negative.').optional().default(0),
     tare_weight: z.coerce.number().min(0, 'Tare weight cannot be negative.').optional().default(0),
+    max_gross_weight: z.coerce.number().min(0).optional().default(0),
     seal_no: z.string().trim().optional().default(''),
     e_seal_no: z.string().trim().toUpperCase().optional().default(''),
     cargo_weight: z.number().min(0, 'Cargo weight cannot be negative.').optional().nullable(),
+    cargo_weight_unit: z.enum(['KG', 'MT']).optional().default('MT'),
+    loose_length: z.coerce.number().min(0).optional().nullable(),
+    loose_width: z.coerce.number().min(0).optional().nullable(),
+    loose_height: z.coerce.number().min(0).optional().nullable(),
+    loose_dim_unit: z.enum(['cm', 'ft', 'm', 'in']).optional().default('ft'),
     packages_description: z.string().trim().optional().default(''),
   })
   .superRefine((data, ctx) => {
@@ -48,7 +54,7 @@ export const lrContainerInputSchema = z
           message: 'Container number must be exactly 11 characters: 4 English letters (A-Z) followed by 7 digits (0-9), e.g. ABCD1234567.',
         });
       }
-    } else if (data.allocation_status !== 'Pending') {
+    } else if (data.allocation_status !== 'Pending' && data.container_size !== 'Loose') {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['container_no'],
@@ -85,9 +91,14 @@ export const createLRSchema = z
       .string({ required_error: 'Linked booking ID is required.' })
       .trim()
       .min(1, 'Booking reference cannot be empty.'),
-    vehicle_type: z.enum(ALL_VEHICLE_TYPES, {
-      errorMap: () => ({ message: `Invalid vehicle type. Allowed: ${ALL_VEHICLE_TYPES.join(', ')}` }),
-    }),
+    customer: z.string().trim().optional().nullable().or(z.literal('')),
+    customer_name: z.string().trim().optional(),
+    vehicle_type: z
+      .enum(ALL_VEHICLE_TYPES, {
+        errorMap: () => ({ message: `Invalid vehicle type. Allowed: ${ALL_VEHICLE_TYPES.join(', ')}` }),
+      })
+      .optional()
+      .default(VEHICLE_TYPES.OWN),
     vehicle: z.string().trim().optional().nullable(),
     vehicle_number: z
       .string({ required_error: 'Vehicle number is required.' })
@@ -98,41 +109,44 @@ export const createLRSchema = z
     truck_size: z.string().trim().min(1, 'Truck size is required.'),
     transporter_name: z.string().trim().optional().default(''),
     driver: z.string().trim().optional().nullable(),
-    driver_name: z
-      .string({ required_error: 'Driver name is required.' })
-      .trim()
-      .min(2, 'Driver name must be at least 2 characters.'),
-    driver_mobile: z
-      .string({ required_error: 'Driver mobile is required.' })
-      .trim()
-      .min(10, 'Driver mobile must be at least 10 digits.'),
-    driver_licence_number: z
-      .string({ required_error: 'Driver licence number is required.' })
-      .trim()
-      .toUpperCase()
-      .min(5, 'Licence number must be at least 5 characters.'),
-    driver_licence_expiry: z.coerce.date({
-      required_error: 'Licence expiry date is required.',
-    }),
+    driver_name: z.string().trim().optional().default(''),
+    driver_mobile: z.string().trim().optional().default(''),
+    driver_licence_number: z.string().trim().toUpperCase().optional().default(''),
+    driver_licence_expiry: z.coerce.date().optional().nullable().or(z.literal('')),
+    driver_pilot_name: z.string().trim().optional().default(''),
+    driver_pilot_mobile: z.string().trim().optional().default(''),
+    kyc_override: z.boolean().optional().default(true),
     containers: z
       .array(lrContainerInputSchema)
       .min(1, 'An LR must hold at least 1 container.')
-      .max(2, 'An LR cannot hold more than 2 containers.'),
-    planned_date: z.coerce.date({ required_error: 'Planned trip date is required.' }),
+      .max(2, 'An LR cannot hold more than 2 containers.')
+      .optional(),
+    container_no: z.string().trim().toUpperCase().optional().default(''),
+    container_size: z.string().trim().optional(),
+    container_type: z.string().trim().optional().default(CONTAINER_TYPES.DRY),
+    planned_date: z.coerce.date().optional().nullable(),
     lr_date: z.coerce.date().optional().nullable(),
     loading_date: z.coerce.date().optional().nullable(),
     lr_category: z.string().trim().optional().default(LR_CATEGORIES.STANDARD),
     lr_stage: z.string().trim().optional().default('Full Round Trip'),
     e_seal_no: z.string().trim().toUpperCase().optional().default(''),
     shipping_line_seal_no: z.string().trim().toUpperCase().optional().default(''),
-    operation_type: z.enum(['Import', 'Export']).optional(),
-    commercial_doc_type: z.enum(['BE', 'SB']).optional(),
+    lr_entry_no: z.string().trim().toUpperCase().optional().default(''),
+    booking_container_line_id: z.string().trim().optional().nullable().or(z.literal('')),
+    job_no: z.string().trim().toUpperCase().optional().default(''),
+    operation_type: z.enum(['Import', 'Export', 'Domestic']).optional(),
+    commercial_doc_type: z.enum(['BE', 'SB', 'DOM']).optional(),
     commercial_doc_no: z.string().trim().toUpperCase().optional(),
     commercial_doc_date: z.coerce.date().optional().nullable(),
     container_allocation_status: z.enum(['Pending', 'Allocated']).optional(),
     container_category: z.enum(['EX', 'IMP']).optional(),
     payload_capacity: z.coerce.number().min(0).optional(),
     tare_weight: z.coerce.number().min(0).optional(),
+    max_gross_weight: z.coerce.number().min(0).optional(),
+    loose_length: z.coerce.number().min(0).optional().nullable(),
+    loose_width: z.coerce.number().min(0).optional().nullable(),
+    loose_height: z.coerce.number().min(0).optional().nullable(),
+    loose_dim_unit: z.enum(['cm', 'ft', 'm', 'in']).optional(),
     departure_date: z.coerce.date().optional().nullable(),
     empty_start_location: z.string().trim().optional().default(''),
     empty_container_pickup_location: z.string().trim().optional().default(''),
@@ -174,10 +188,68 @@ export const createLRSchema = z
     toll_expense: z.number().min(0).optional().default(0),
     maintenance_expense: z.number().min(0).optional().default(0),
     loading_unloading_expense: z.number().min(0).optional().default(0),
+    loading_unloading_location: z.string().trim().optional().default(''),
     hire_charge: z.number().min(0).optional().default(0),
+    detention_days: z.coerce.number().min(0).optional().default(0),
+    detention_rate_per_day: z.coerce.number().min(0).optional().default(0),
+    fuel_entries: z
+      .array(
+        z.object({
+          fuel_pump: z.string().trim().optional().nullable().or(z.literal('')),
+          pump_name: z.string().trim().optional().default(''),
+          entry_mode: z.enum(['DETAILED_LTR_RATE', 'COMBINED_AMOUNT_ONLY']).optional().default('DETAILED_LTR_RATE'),
+          diesel_slip_no: z.string().trim().toUpperCase().optional().default(''),
+          diesel_ltr: z.coerce.number().min(0).optional().default(0),
+          diesel_rate: z.coerce.number().min(0).optional().default(0),
+          amount: z.coerce.number().min(0).optional().default(0),
+          diesel_component_amt: z.coerce.number().min(0).optional().default(0),
+          cash_component_amt: z.coerce.number().min(0).optional().default(0),
+          paid_by: z.enum(['Company', 'Market Owner', 'Driver']).optional().default('Company'),
+          payment_mode: z.enum(['Pump Credit Bill', 'Cash', 'Online / Bank']).optional().default('Pump Credit Bill'),
+          paid_office: z.string().trim().optional().nullable().or(z.literal('')),
+          paid_office_name: z.string().trim().optional().default(''),
+          fuel_date: z.coerce.date().optional().nullable(),
+        })
+      )
+      .optional(),
+    expense_paid_by: z.record(z.enum(['Company', 'Market Owner'])).optional(),
+    expense_payment_modes: z.record(z.enum(['Cash', 'PD Account', 'Online / Bank'])).optional(),
+    expense_offices: z.record(z.string()).optional(),
+    expense_yards: z.record(z.string()).optional(),
+    expense_yard_ids: z.record(z.string()).optional(),
+    dispatch_office: z.string().trim().optional().nullable().or(z.literal('')),
+    dispatch_office_name: z.string().trim().optional().default(''),
+    vehicle_ownership_snapshot: z.enum(['OWN', 'CONTRACT_OWN', 'MARKET']).optional(),
+    sales_billing: z.any().optional(),
+    revision_reason: z.string().trim().optional().default(''),
     other_expenses: z.array(otherExpenseInputSchema).optional().default([]),
     remarks: z.string().trim().optional().default(''),
+    factory_unit_number: z.string().trim().optional(),
+    factory_unit_name: z.string().trim().optional(),
+    factory_area_name: z.string().trim().optional(),
+    factory_area_code: z.string().trim().toUpperCase().optional(),
+    factory_unit_address: z.string().trim().optional(),
+    billing_mode: z.enum(['DIRECT', 'REFERRED_PARTY', 'CUSTOM_BILLING_PARTY']).optional(),
+    billing_party: z.string().trim().optional().nullable().or(z.literal('')),
+    billing_party_name: z.string().trim().optional(),
+    billing_party_gstin: z.string().trim().toUpperCase().optional(),
+    billing_party_pan: z.string().trim().toUpperCase().optional(),
+    billing_party_address: z.string().trim().optional(),
+    billing_party_state_code: z.string().trim().optional(),
+    consignor_id: z.string().trim().optional().nullable().or(z.literal('')),
+    consignor_address: z.string().trim().optional(),
+    consignor_city: z.string().trim().optional(),
+    consignor_state: z.string().trim().optional(),
+    consignor_gstin: z.string().trim().toUpperCase().optional(),
+    consignor_mobile: z.string().trim().optional(),
+    consignee_id: z.string().trim().optional().nullable().or(z.literal('')),
+    consignee_address: z.string().trim().optional(),
+    consignee_city: z.string().trim().optional(),
+    consignee_state: z.string().trim().optional(),
+    consignee_gstin: z.string().trim().toUpperCase().optional(),
+    consignee_mobile: z.string().trim().optional(),
   })
+  .passthrough()
   .refine(
     (data) => {
       if (data.vehicle_type === VEHICLE_TYPES.MARKET) {
@@ -188,6 +260,13 @@ export const createLRSchema = z
     {
       message: 'Transporter name is mandatory for market (hired) vehicles.',
       path: ['transporter_name'],
+    }
+  )
+  .refine(
+    (data) => (Array.isArray(data.containers) && data.containers.length > 0) || Boolean(data.container_size),
+    {
+      message: 'At least 1 container row or container_size is required.',
+      path: ['containers'],
     }
   );
 

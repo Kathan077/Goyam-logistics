@@ -1,8 +1,12 @@
-import React from 'react';
-import { MapPin, Plus, Trash2, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { MapPin, Plus, Trash2, ArrowRight, Route, BookmarkPlus, CheckCircle2 } from 'lucide-react';
+import { locationService, distanceService } from '../../services/master.service';
+import SelectWithOther from './SelectWithOther';
 
 /**
- * Shared 4-Stage Container Movement UI Widget (Booking + LR)
+ * Shared 4-Stage Container Movement UI Widget (Booking + LR + Route Master Modal)
+ * - Allows picking a pre-disclosed 4-stage Route Corridor from Master (fills all 4 stages + landmarks + distance/toll).
+ * - Each stage uses LocationMaster-backed SelectWithOther dropdowns with custom fallback.
  * - Export: Empty Location FIRST (Stage 1 & 2) -> Loaded Drop SECOND (Stage 3 & 4)
  * - Import: Loaded Drop FIRST (Stage 1 & 2)   -> Empty Pickup / Return SECOND (Stage 3 & 4)
  */
@@ -11,8 +15,100 @@ export const RouteMovementFields = ({
   setFormData,
   inputClass = 'form-input',
   labelClass = 'form-label',
+  showMasterPresetBar = true,
+  allowQuickSaveRoute = true,
+  locationsList = null,
+  routesList = null,
+  onApplyMasterRoute = null,
 }) => {
   const isImport = String(formData.operation_type || '').toLowerCase() === 'import';
+
+  const [fetchedLocations, setFetchedLocations] = useState([]);
+  const [fetchedRoutes, setFetchedRoutes] = useState([]);
+  const [selectedPresetId, setSelectedPresetId] = useState(formData.selected_route_id || '');
+  const [savingPresetMode, setSavingPresetMode] = useState(false);
+  const [presetNameInput, setPresetNameInput] = useState('');
+  const [presetSaving, setPresetSaving] = useState(false);
+  const [presetMsg, setPresetMsg] = useState('');
+
+  useEffect(() => {
+    setSelectedPresetId(formData.selected_route_id || '');
+  }, [formData.selected_route_id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!Array.isArray(locationsList)) {
+      locationService
+        .getLocations({ isActive: true, limit: 300 })
+        .then((res) => {
+          if (!cancelled) {
+            setFetchedLocations(Array.isArray(res?.data) ? res.data : []);
+          }
+        })
+        .catch(() => {});
+    }
+    if (showMasterPresetBar && !Array.isArray(routesList)) {
+      distanceService
+        .getDistances({ isActive: true, limit: 300 })
+        .then((res) => {
+          if (!cancelled) {
+            setFetchedRoutes(Array.isArray(res?.data) ? res.data : []);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [locationsList, routesList, showMasterPresetBar]);
+
+  const effectiveLocations = Array.isArray(locationsList) ? locationsList : fetchedLocations;
+  const effectiveRoutes = Array.isArray(routesList) ? routesList : fetchedRoutes;
+
+  const locationOptions = useMemo(() => {
+    const seen = new Set();
+    const opts = [{ value: '', label: '-- Select Location / Terminal --' }];
+    for (const loc of effectiveLocations) {
+      const name = String(loc?.name || '').trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      const meta = [loc.city, loc.type].filter(Boolean).join(' • ');
+      opts.push({
+        value: name,
+        label: meta ? `${name} (${meta})` : name,
+      });
+    }
+    return opts;
+  }, [effectiveLocations]);
+
+  const locationAddressMap = useMemo(() => {
+    const m = new Map();
+    for (const loc of effectiveLocations) {
+      if (loc?.name && loc?.address) {
+        m.set(String(loc.name).trim().toLowerCase(), loc.address);
+      }
+    }
+    return m;
+  }, [effectiveLocations]);
+
+  const sortedRoutes = useMemo(() => {
+    const curOp = String(formData.operation_type || 'Export').toLowerCase();
+    const curCust = String(formData.customer?._id || formData.customer || '');
+    const matching = [];
+    const others = [];
+    for (const r of effectiveRoutes) {
+      const rOp = String(r.operation_type || 'Export').toLowerCase();
+      const opMatches = rOp === curOp || rOp === 'all';
+      const custMatches = curCust && String(r.customer?._id || r.customer || '') === curCust;
+      if (custMatches || opMatches) {
+        matching.push({ ...r, _custMatch: custMatches });
+      } else {
+        others.push(r);
+      }
+    }
+    matching.sort((a, b) => (b._custMatch ? 1 : 0) - (a._custMatch ? 1 : 0));
+    return { matching, others };
+  }, [effectiveRoutes, formData.operation_type, formData.customer]);
 
   const pickups = Array.isArray(formData.pickup_locations) ? formData.pickup_locations : [];
   const drops = Array.isArray(formData.drop_locations) ? formData.drop_locations : [];
@@ -62,6 +158,8 @@ export const RouteMovementFields = ({
 
       return {
         ...prev,
+        ...(overrides.selected_route_id !== undefined ? { selected_route_id: overrides.selected_route_id } : {}),
+        ...(overrides.selected_route_name !== undefined ? { selected_route_name: overrides.selected_route_name } : {}),
         empty_start_location: s1,
         empty_container_pickup_location: s2,
         loaded_pickup_location: s3,
@@ -73,8 +171,125 @@ export const RouteMovementFields = ({
         destination: opImport ? (lastEmpty || lastDrop) : (lastDrop || String(s4 || '').trim()),
         from_location: opImport ? String(s3 || s4 || '').trim() : String(s1 || s2 || '').trim(),
         to_location: opImport ? (lastEmpty || lastDrop) : (lastDrop || String(s3 || '').trim()),
+        ...(overrides.distance_km > 0 ? { total_distance_km: overrides.distance_km } : {}),
+        ...(overrides.toll_charges > 0 ? { toll_expense: overrides.toll_charges } : {}),
+        ...(overrides.distance_km > 0 || overrides.toll_charges > 0
+          ? {
+              route_plan: {
+                ...(prev.route_plan || {}),
+                ...(overrides.distance_km > 0 ? { total_distance_km: overrides.distance_km } : {}),
+                ...(overrides.toll_charges > 0 ? { estimated_toll_inr: overrides.toll_charges } : {}),
+                is_manual_override: false,
+              },
+            }
+          : {}),
       };
     });
+  };
+
+  const handleStageSelect = (stageKey, addrKey, currentAddr, val) => {
+    const clean = String(val || '');
+    const lookupAddr = locationAddressMap.get(clean.trim().toLowerCase()) || '';
+    const overrides = { [stageKey]: clean };
+    if (!String(currentAddr || '').trim() && lookupAddr) {
+      overrides[addrKey] = lookupAddr;
+    }
+    rebuildAndSet(overrides);
+  };
+
+  const handlePresetDropdownChange = (e) => {
+    const id = e.target.value;
+    setSelectedPresetId(id);
+    if (!id) {
+      rebuildAndSet({ selected_route_id: '', selected_route_name: '' });
+      return;
+    }
+    const route = effectiveRoutes.find((r) => r._id === id);
+    if (!route) return;
+
+    const rPickups = Array.isArray(route.pickup_locations) ? route.pickup_locations : [];
+    const rDrops = Array.isArray(route.drop_locations) ? route.drop_locations : [];
+
+    const s1 = route.empty_start_location || rPickups[0]?.location || route.from_location || '';
+    const s2 = route.empty_container_pickup_location || rPickups[1]?.location || s1;
+    const s3 = route.loaded_pickup_location || rDrops[0]?.location || route.from_location || '';
+    const s4 = route.loaded_container_drop_location || rDrops[1]?.location || route.to_location || '';
+
+    rebuildAndSet({
+      selected_route_id: route._id,
+      selected_route_name: route.route_name || `${route.from_location} -> ${route.to_location}`,
+      s1,
+      s2,
+      s3,
+      s4,
+      s1Addr: rPickups[0]?.address || locationAddressMap.get(s1.trim().toLowerCase()) || '',
+      s2Addr: rPickups[1]?.address || locationAddressMap.get(s2.trim().toLowerCase()) || '',
+      s3Addr: rDrops[0]?.address || locationAddressMap.get(s3.trim().toLowerCase()) || '',
+      s4Addr: rDrops[1]?.address || locationAddressMap.get(s4.trim().toLowerCase()) || '',
+      extraEmpty: rPickups.slice(2),
+      extraLoaded: rDrops.slice(2),
+      distance_km: Number(route.distance_km) || 0,
+      toll_charges: Number(route.toll_charges) || 0,
+    });
+
+    if (typeof onApplyMasterRoute === 'function') {
+      onApplyMasterRoute(route);
+    }
+  };
+
+  const handleOpenQuickSave = () => {
+    const stops = [emptyStartVal, emptyPickupVal, loadedPickupVal, loadedDropVal]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    setPresetNameInput(stops.join(' -> '));
+    setSavingPresetMode(true);
+    setPresetMsg('');
+  };
+
+  const handleConfirmQuickSavePreset = async () => {
+    const filledCount = [emptyStartVal, emptyPickupVal, loadedPickupVal, loadedDropVal]
+      .filter((s) => String(s || '').trim().length >= 2).length;
+    if (filledCount < 2) {
+      setPresetMsg('Enter at least 2 route locations before saving to Master.');
+      return;
+    }
+    try {
+      setPresetSaving(true);
+      setPresetMsg('');
+      const payload = {
+        route_name: presetNameInput.trim(),
+        operation_type: ['Export', 'Import', 'Domestic', 'All'].includes(formData.operation_type)
+          ? formData.operation_type
+          : 'Export',
+        customer: formData.customer?._id || formData.customer || null,
+        empty_start_location: emptyStartVal,
+        empty_container_pickup_location: emptyPickupVal,
+        loaded_pickup_location: loadedPickupVal,
+        loaded_container_drop_location: loadedDropVal,
+        pickup_locations: pickups,
+        drop_locations: drops,
+        distance_km: Number(formData.total_distance_km) || 0,
+        toll_charges: Number(formData.route_plan?.estimated_toll_inr || formData.toll_expense || 0),
+        isActive: true,
+      };
+      const res = await distanceService.createDistance(payload);
+      const created = res?.data || res;
+      if (created?._id) {
+        setFetchedRoutes((prev) => [created, ...prev]);
+        setSelectedPresetId(created._id);
+        rebuildAndSet({
+          selected_route_id: created._id,
+          selected_route_name: created.route_name,
+        });
+        setSavingPresetMode(false);
+        setPresetMsg(`Saved "${created.route_name}" to Route Master!`);
+        setTimeout(() => setPresetMsg(''), 3500);
+      }
+    } catch (err) {
+      setPresetMsg(err?.response?.data?.message || err.message || 'Could not save route preset.');
+    } finally {
+      setPresetSaving(false);
+    }
   };
 
   const handleAddExtra = (side) => {
@@ -96,6 +311,15 @@ export const RouteMovementFields = ({
     const base = (side === 'empty' ? extraEmpty : extraLoaded).filter((_, i) => i !== idx);
     if (side === 'empty') rebuildAndSet({ extraEmpty: base });
     else rebuildAndSet({ extraLoaded: base });
+  };
+
+  const formatRouteOptionLabel = (r) => {
+    const baseName = r.route_name || `${r.from_location} -> ${r.to_location}`;
+    const dist = Number(r.distance_km) > 0 ? ` • ${r.distance_km} km` : '';
+    const toll = Number(r.toll_charges) > 0 ? ` / Toll ₹${r.toll_charges}` : '';
+    const cust = r.customer?.name || r.customer_name ? ` [${r.customer?.name || r.customer_name}]` : '';
+    const op = r.operation_type ? `(${r.operation_type}) ` : '';
+    return `${op}${baseName}${dist}${toll}${cust}`;
   };
 
   const emptyCard = (
@@ -139,13 +363,13 @@ export const RouteMovementFields = ({
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#0369A1', marginBottom: '3px' }}>
             {isImport ? '3. Empty Pickup Location (After Unload)' : '1. Empty Start / Dispatch Location'}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '6px' }}>
-            <input
-              type="text"
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
+            <SelectWithOther
               className={`${inputClass} font-bold`}
               value={emptyStartVal}
-              onChange={(e) => rebuildAndSet({ s1: e.target.value })}
-              placeholder={isImport ? 'e.g. Sanand Factory' : 'e.g. Sanand'}
+              options={locationOptions}
+              onChange={(e) => handleStageSelect('s1', 's1Addr', pickups[0]?.address, e.target.value)}
+              inputPlaceholder={isImport ? 'e.g. Sanand Factory' : 'e.g. Sanand'}
               required
             />
             <input
@@ -162,13 +386,13 @@ export const RouteMovementFields = ({
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#0369A1', marginBottom: '3px' }}>
             {isImport ? '4. Empty Container Drop / Yard Return' : '2. Empty Container Pickup Location'}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '6px' }}>
-            <input
-              type="text"
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
+            <SelectWithOther
               className={`${inputClass} font-bold`}
               value={emptyPickupVal}
-              onChange={(e) => rebuildAndSet({ s2: e.target.value })}
-              placeholder={isImport ? 'e.g. ICD Khodiyar Empty Yard' : 'e.g. ICD Khodiyar / Empty Yard'}
+              options={locationOptions}
+              onChange={(e) => handleStageSelect('s2', 's2Addr', pickups[1]?.address, e.target.value)}
+              inputPlaceholder={isImport ? 'e.g. ICD Khodiyar Empty Yard' : 'e.g. ICD Khodiyar / Empty Yard'}
               required
             />
             <input
@@ -182,13 +406,13 @@ export const RouteMovementFields = ({
         </div>
 
         {extraEmpty.map((stop, idx) => (
-          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr auto', gap: '6px', alignItems: 'center' }}>
-            <input
-              type="text"
+          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr auto', gap: '6px', alignItems: 'center' }}>
+            <SelectWithOther
               className={`${inputClass} font-bold`}
               value={stop.location}
+              options={locationOptions}
               onChange={(e) => handleExtraChange('empty', idx, 'location', e.target.value)}
-              placeholder={`Extra Empty Stop ${idx + 1}`}
+              inputPlaceholder={`Extra Empty Stop ${idx + 1}`}
             />
             <input
               type="text"
@@ -258,13 +482,13 @@ export const RouteMovementFields = ({
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#C2410C', marginBottom: '3px' }}>
             {isImport ? '1. Loaded Container Pickup (Port / ICD)' : '3. Loaded Pickup Location (Stuffing / Factory)'}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '6px' }}>
-            <input
-              type="text"
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
+            <SelectWithOther
               className={`${inputClass} font-bold`}
               value={loadedPickupVal}
-              onChange={(e) => rebuildAndSet({ s3: e.target.value })}
-              placeholder={isImport ? 'e.g. Mundra Port CFS' : 'e.g. Sanand Factory'}
+              options={locationOptions}
+              onChange={(e) => handleStageSelect('s3', 's3Addr', drops[0]?.address, e.target.value)}
+              inputPlaceholder={isImport ? 'e.g. Mundra Port CFS' : 'e.g. Sanand Factory'}
               required
             />
             <input
@@ -281,13 +505,13 @@ export const RouteMovementFields = ({
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#C2410C', marginBottom: '3px' }}>
             {isImport ? '2. Loaded Drop / Unload Location (Factory)' : '4. Loaded Container Drop Location (Final Port / ICD)'}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '6px' }}>
-            <input
-              type="text"
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
+            <SelectWithOther
               className={`${inputClass} font-bold`}
               value={loadedDropVal}
-              onChange={(e) => rebuildAndSet({ s4: e.target.value })}
-              placeholder={isImport ? 'e.g. Sanand Factory' : 'e.g. ICD Khodiyar / Mundra Port'}
+              options={locationOptions}
+              onChange={(e) => handleStageSelect('s4', 's4Addr', drops[1]?.address, e.target.value)}
+              inputPlaceholder={isImport ? 'e.g. Sanand Factory' : 'e.g. ICD Khodiyar / Mundra Port'}
               required
             />
             <input
@@ -301,13 +525,13 @@ export const RouteMovementFields = ({
         </div>
 
         {extraLoaded.map((stop, idx) => (
-          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr auto', gap: '6px', alignItems: 'center' }}>
-            <input
-              type="text"
+          <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr auto', gap: '6px', alignItems: 'center' }}>
+            <SelectWithOther
               className={`${inputClass} font-bold`}
               value={stop.location}
+              options={locationOptions}
               onChange={(e) => handleExtraChange('loaded', idx, 'location', e.target.value)}
-              placeholder={`Extra Loaded Stop ${idx + 1}`}
+              inputPlaceholder={`Extra Loaded Stop ${idx + 1}`}
             />
             <input
               type="text"
@@ -360,6 +584,135 @@ export const RouteMovementFields = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      {showMasterPresetBar && (
+        <div
+          style={{
+            background: '#EEF2FF',
+            border: '1px solid #C7D2FE',
+            borderRadius: '10px',
+            padding: '9px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '7px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <label
+              className={labelClass}
+              style={{ margin: 0, color: '#3730A3', fontWeight: 850, fontSize: '0.73rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Route size={14} color="#4F46E5" />
+              <span>Quick Pick 4-Stage Route from Route Master (Auto-fills all 4 stages)</span>
+            </label>
+            {presetMsg && (
+              <span style={{ fontSize: '0.72rem', fontWeight: 750, color: '#047857', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <CheckCircle2 size={12} /> {presetMsg}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              className={inputClass}
+              style={{ flex: 1, minWidth: '240px', background: '#FFFFFF', fontWeight: 700 }}
+              value={selectedPresetId}
+              onChange={handlePresetDropdownChange}
+            >
+              <option value="">-- Select Pre-Configured 4-Stage Route from Master ({effectiveRoutes.length}) --</option>
+              {sortedRoutes.matching.length > 0 && (
+                <optgroup label={`Recommended (${formData.operation_type || 'Export'})`}>
+                  {sortedRoutes.matching.map((r) => (
+                    <option key={r._id} value={r._id}>
+                      {formatRouteOptionLabel(r)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {sortedRoutes.others.length > 0 && (
+                <optgroup label="Other Master Routes">
+                  {sortedRoutes.others.map((r) => (
+                    <option key={r._id} value={r._id}>
+                      {formatRouteOptionLabel(r)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+
+            {allowQuickSaveRoute && (
+              <button
+                type="button"
+                onClick={handleOpenQuickSave}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '7px 11px',
+                  borderRadius: '8px',
+                  border: '1px solid #A5B4FC',
+                  background: '#FFFFFF',
+                  color: '#4338CA',
+                  fontSize: '0.73rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+                title="Save current 4-stage route to Master for dropdown reuse"
+              >
+                <BookmarkPlus size={13} />
+                <span>Save to Master</span>
+              </button>
+            )}
+          </div>
+
+          {savingPresetMode && (
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '2px' }}>
+              <input
+                type="text"
+                className={inputClass}
+                style={{ flex: 1, minWidth: '220px', background: '#FFFFFF' }}
+                value={presetNameInput}
+                onChange={(e) => setPresetNameInput(e.target.value)}
+                placeholder="Enter Route Name (e.g. Sanand -> Khodiyar -> Hazira -> JNPT)"
+              />
+              <button
+                type="button"
+                onClick={handleConfirmQuickSavePreset}
+                disabled={presetSaving}
+                style={{
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#4F46E5',
+                  color: '#FFFFFF',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                {presetSaving ? 'Saving...' : 'Confirm Save'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavingPresetMode(false)}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #CBD5E1',
+                  background: '#FFFFFF',
+                  color: '#475569',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div
         style={{
           display: 'grid',

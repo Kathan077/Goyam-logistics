@@ -29,6 +29,36 @@ const expenseHeadMasterSchema = new mongoose.Schema(
       default: 'DIRECT_TRIP',
       index: true,
     },
+    target_module: {
+      type: String,
+      enum: ['LR', 'BOOKING', 'PURCHASE', 'ALL'],
+      default: 'LR',
+      index: true,
+    },
+    target_section: {
+      type: String,
+      trim: true,
+      default: 'Section 04: Trip Charges',
+    },
+    target_field: {
+      type: String,
+      trim: true,
+      default: 'Charge Category / Type',
+    },
+    charge_category: {
+      type: String,
+      trim: true,
+      default: 'Terminal / Yard',
+    },
+    default_payment_mode: {
+      type: String,
+      enum: ['Cash', 'PD Account', 'Online / Bank'],
+      default: 'Cash',
+    },
+    requires_yard: {
+      type: Boolean,
+      default: false,
+    },
     description: {
       type: String,
       trim: true,

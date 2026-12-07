@@ -33,4 +33,15 @@ router.get(
   reportController.getTripPnLReport
 );
 
+// Reconciliation & Multi-Entity Ledger Reports
+router.get('/office-cashbook', reportController.getOfficeCashbookReport);
+router.get('/fuel-pumps', reportController.getFuelPumpLedgerReport);
+router.get('/yard-pd', reportController.getYardPDPassbookReport);
+router.get('/cross-company-fleet', reportController.getCrossCompanyFleetReport);
+router.get(
+  '/quotation-pnl',
+  authorizeRoles(USER_ROLES.ADMIN, USER_ROLES.ACCOUNTS),
+  reportController.getQuotationVsActualPnLReport
+);
+
 export default router;

@@ -8,8 +8,12 @@ import {
   ShoppingCart,
   Boxes,
   Users,
+  Building2,
   Truck,
   MapPin,
+  Route,
+  Fuel,
+  Receipt,
   TrendingUp,
   Settings,
   Shield,
@@ -42,9 +46,12 @@ export const Sidebar = ({ isOpen, onClose, isCollapsed = false, onToggleCollapse
       section: 'DIRECTORY & FLEET',
       items: [
         { name: 'Customers', path: '/masters/customers', icon: Users, moduleKey: 'customers' },
+        { name: 'Consignors / Consignees', path: '/masters/consignors', icon: Building2, moduleKey: 'customers' },
         { name: 'Vehicles', path: '/masters/vehicles', icon: Truck, moduleKey: 'vehicles' },
         { name: 'Drivers', path: '/drivers', icon: ShieldCheck, moduleKey: 'drivers' },
-        { name: 'Locations & Ports', path: '/masters/locations', icon: MapPin, moduleKey: 'locations' },
+        { name: 'Routes & Locations', path: '/masters/locations', icon: Route, moduleKey: 'locations' },
+        { name: 'Fuel Pumps', path: '/masters/fuel-pumps', icon: Fuel, moduleKey: 'locations' },
+        { name: 'Charge Heads', path: '/masters/charges', icon: Receipt, moduleKey: 'settings' },
       ]
     },
     {

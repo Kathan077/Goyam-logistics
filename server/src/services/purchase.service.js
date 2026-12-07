@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Purchase } from '../models/Purchase.model.js';
 import { ApiError } from '../utils/customError.js';
+import { safeRegex } from '../utils/regexHelper.js';
 
 export const createPurchase = async (data, userId) => {
   const purchase = await Purchase.create({
@@ -41,7 +42,7 @@ export const getPurchases = async (filters = {}, pagination = {}) => {
   }
 
   if (filters.search && filters.search.trim()) {
-    const regex = new RegExp(filters.search.trim(), 'i');
+    const regex = safeRegex(filters.search);
     query.$or = [
       { purchase_no: regex },
       { vendor_name: regex },

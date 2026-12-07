@@ -1,12 +1,21 @@
 import mongoose from 'mongoose';
 import { isExpiringWithinDays, isExpired, diffInDays } from '../utils/dateHelper.js';
 import { masterYearDocSchema } from './sharedDocSchema.js';
+import { sanitizeOptionalObjectId } from '../utils/objectIdHelper.js';
 
 /**
  * Driver Master Schema based on SRS Section 4.5, 7, 8 & 9
  */
 const driverMasterSchema = new mongoose.Schema(
   {
+    driver_id: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
     name: {
       type: String,
       required: [true, 'Driver full name is required.'],
@@ -20,6 +29,19 @@ const driverMasterSchema = new mongoose.Schema(
       required: [true, 'Driver mobile number is required.'],
       trim: true,
       index: true,
+    },
+    mobile_numbers: {
+      type: [
+        new mongoose.Schema(
+          {
+            number: { type: String, trim: true, default: '' },
+            label: { type: String, trim: true, default: 'Primary' },
+            is_primary: { type: Boolean, default: false },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
     },
     licence_number: {
       type: String,
@@ -46,6 +68,14 @@ const driverMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    joining_date: {
+      type: Date,
+      default: null,
+    },
+    leaving_date: {
+      type: Date,
+      default: null,
+    },
     isActive: {
       type: Boolean,
       default: true,
@@ -70,6 +100,7 @@ const driverMasterSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'VehicleMaster',
       default: null,
+      set: sanitizeOptionalObjectId,
       index: true,
     },
     assigned_vehicle: {
@@ -78,10 +109,36 @@ const driverMasterSchema = new mongoose.Schema(
       uppercase: true,
       default: '',
     },
+    vehicle_assigned_from: {
+      type: Date,
+      default: null,
+    },
+    vehicle_history: {
+      type: [
+        new mongoose.Schema(
+          {
+            vehicle: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: 'VehicleMaster',
+              default: null,
+              set: sanitizeOptionalObjectId,
+            },
+            vehicle_number: { type: String, trim: true, uppercase: true, default: '' },
+            from_date: { type: Date, default: Date.now },
+            to_date: { type: Date, default: null },
+            is_current: { type: Boolean, default: true },
+            notes: { type: String, trim: true, default: '' },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
     owner_company: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Company',
       default: null,
+      set: sanitizeOptionalObjectId,
       index: true,
     },
     owner_company_name: {
@@ -136,6 +193,23 @@ const driverMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    bank_accounts: {
+      type: [
+        new mongoose.Schema(
+          {
+            bank_name: { type: String, trim: true, default: '' },
+            account_holder_name: { type: String, trim: true, default: '' },
+            bank_account_no: { type: String, trim: true, default: '' },
+            bank_ifsc: { type: String, trim: true, uppercase: true, default: '' },
+            upi_id: { type: String, trim: true, default: '' },
+            is_primary: { type: Boolean, default: false },
+            remarks: { type: String, trim: true, default: '' },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
     remarks: {
       type: String,
       trim: true,
@@ -178,7 +252,7 @@ driverMasterSchema.methods.getLicenceStatus = function () {
 };
 
 // Text index for driver lookup & autocomplete
-driverMasterSchema.index({ name: 'text', licence_number: 'text', mobile: 'text' });
+driverMasterSchema.index({ driver_id: 'text', name: 'text', licence_number: 'text', mobile: 'text' });
 
 export const DriverMaster = mongoose.model('DriverMaster', driverMasterSchema);
 export default DriverMaster;

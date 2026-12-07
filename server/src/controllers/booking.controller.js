@@ -111,7 +111,8 @@ export const updateBooking = async (req, res, next) => {
       req.params.id,
       req.body,
       req.user.role,
-      req.user._id
+      req.user._id,
+      req.user.name || req.user.email || 'User'
     );
     return ApiResponse.success(
       res,
