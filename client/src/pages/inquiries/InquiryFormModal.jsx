@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
 import RouteMovementFields from '../../components/common/RouteMovementFields';
 import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import QuickAddMasterButton from '../../components/common/QuickAddMasterButton';
 import CustomerFormModal from '../masters/CustomerFormModal';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
