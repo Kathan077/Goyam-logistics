@@ -42,6 +42,51 @@ const formatUnifiedPartyAsCC = (doc) => {
   };
 };
 
+const PARENT_BILLING_FIELDS = 'name common_name code customer_category party_roles gstin pan_no address city state state_code tds';
+
+const resolveParentChaBillingPatch = async (parentBillingPartyId, linkedCustomerIds = []) => {
+  const candidates = [];
+  if (parentBillingPartyId && mongoose.Types.ObjectId.isValid(String(parentBillingPartyId))) {
+    candidates.push(new mongoose.Types.ObjectId(String(parentBillingPartyId)));
+  }
+  for (const cid of linkedCustomerIds || []) {
+    if (cid && mongoose.Types.ObjectId.isValid(String(cid))) {
+      candidates.push(new mongoose.Types.ObjectId(String(cid)));
+    }
+  }
+  if (candidates.length === 0) return null;
+
+  const docs = await CustomerMaster.find({ _id: { $in: candidates } })
+    .select(PARENT_BILLING_FIELDS)
+    .lean();
+
+  let parentDoc = null;
+  if (parentBillingPartyId) {
+    parentDoc = docs.find((d) => d._id.toString() === String(parentBillingPartyId));
+  }
+  if (!parentDoc) {
+    parentDoc = docs.find(
+      (d) =>
+        ['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(d.customer_category) ||
+        Boolean(d.party_roles?.is_cha_forwarder)
+    );
+  }
+  if (!parentDoc) return null;
+
+  return {
+    billing_mode: 'CUSTOM_BILLING_PARTY',
+    billing_party: parentDoc._id,
+    billing_party_name: parentDoc.name || '',
+    billing_party_gstin: parentDoc.gstin || '',
+    billing_party_pan: parentDoc.pan_no || '',
+    billing_party_address: parentDoc.address || '',
+    billing_party_city: parentDoc.city || '',
+    billing_party_state: parentDoc.state || '',
+    billing_party_state_code: parentDoc.state_code || '',
+    billing_party_tds: parentDoc.tds || '',
+  };
+};
+
 /**
  * Unified Party Save from Consignor/Consignee or Booking/LR '+' modal:
  * Writes directly into CustomerMaster as ONE Single Source of Truth with 4-role flags
@@ -113,6 +158,13 @@ export const createConsignorConsignee = async (req, res, next) => {
         existing.contact_no = existing.phone;
       }
       if (!existing.email && req.body.email) existing.email = String(req.body.email).trim().toLowerCase();
+      if (Array.isArray(req.body.factory_addresses) && req.body.factory_addresses.length > 0) {
+        existing.factory_addresses = req.body.factory_addresses;
+      }
+      const chaPatch = await resolveParentChaBillingPatch(req.body.parent_billing_party, existing.linked_customers);
+      if (chaPatch && (!existing.billing_party || req.body.parent_billing_party)) {
+        Object.assign(existing, chaPatch);
+      }
       if (req.body.lr_only === false) existing.lr_only = false;
       existing.isActive = true;
 
@@ -120,17 +172,19 @@ export const createConsignorConsignee = async (req, res, next) => {
       await existing.save();
 
       const populated = await CustomerMaster.findById(existing._id)
-        .populate('linked_customers', 'name common_name code city state gstin')
+        .populate('linked_customers', PARENT_BILLING_FIELDS)
+        .populate('billing_party', PARENT_BILLING_FIELDS)
         .lean();
       return ApiResponse.created(res, formatUnifiedPartyAsCC(populated), 'Unified Party updated & linked in Master');
     }
 
+    const chaPatch = await resolveParentChaBillingPatch(req.body.parent_billing_party, linkedCustomers);
     const phoneVal = String(req.body.mobile || req.body.phone || '').trim();
     const createPayload = normalizeCustomerContactsAndReferral({
       company: companyId,
       name,
       code: String(req.body.code || '').trim().toUpperCase(),
-      customer_category: wantCha ? 'CHA_FORWARDER' : 'BOTH',
+      customer_category: wantCha ? 'CHA_FORWARDER' : 'CONSIGNOR_CONSIGNEE',
       party_roles: {
         is_customer: wantCustomer,
         is_consignor: wantConsignor,
@@ -140,6 +194,8 @@ export const createConsignorConsignee = async (req, res, next) => {
         is_vehicle_owner: false,
       },
       linked_customers: linkedCustomers,
+      ...(chaPatch || {}),
+      factory_addresses: Array.isArray(req.body.factory_addresses) ? req.body.factory_addresses : [],
       lr_only: Boolean(req.body.lr_only),
       address: String(req.body.address || '').trim(),
       city: String(req.body.city || '').trim(),
@@ -158,7 +214,8 @@ export const createConsignorConsignee = async (req, res, next) => {
 
     const created = await CustomerMaster.create(createPayload);
     const populated = await CustomerMaster.findById(created._id)
-      .populate('linked_customers', 'name common_name code city state gstin')
+      .populate('linked_customers', PARENT_BILLING_FIELDS)
+      .populate('billing_party', PARENT_BILLING_FIELDS)
       .lean();
 
     return ApiResponse.created(res, formatUnifiedPartyAsCC(populated), 'Party created in Unified Master');
@@ -243,12 +300,13 @@ export const getConsignorConsignees = async (req, res, next) => {
 
     const [unifiedItems, legacyItems] = await Promise.all([
       CustomerMaster.find(unifiedQuery)
-        .populate('linked_customers', 'name common_name code')
+        .populate('linked_customers', PARENT_BILLING_FIELDS)
+        .populate('billing_party', PARENT_BILLING_FIELDS)
         .sort({ isActive: -1, name: 1 })
         .limit(limit)
         .lean(),
       ConsignorConsigneeMaster.find(legacyQuery)
-        .populate('linked_customers', 'name common_name code')
+        .populate('linked_customers', PARENT_BILLING_FIELDS)
         .sort({ isActive: -1, name: 1 })
         .limit(500)
         .lean(),
@@ -325,7 +383,8 @@ export const getConsignorConsigneeStats = async (req, res, next) => {
 export const getConsignorConsigneeById = async (req, res, next) => {
   try {
     let doc = await CustomerMaster.findById(req.params.id)
-      .populate('linked_customers', 'name common_name code city state gstin')
+      .populate('linked_customers', PARENT_BILLING_FIELDS)
+      .populate('billing_party', PARENT_BILLING_FIELDS)
       .lean();
     if (doc) {
       return ApiResponse.success(res, formatUnifiedPartyAsCC(doc), 'Record fetched successfully');
@@ -361,6 +420,7 @@ export const updateConsignorConsignee = async (req, res, next) => {
         'contact_person',
         'email',
         'remarks',
+        'factory_addresses',
         'isActive',
       ];
       for (const f of upFields) {
@@ -393,10 +453,15 @@ export const updateConsignorConsignee = async (req, res, next) => {
           doc.linked_customers = normalizeObjectIdArray(req.body.linked_customers, req.body.customer_id);
         }
       }
+      const chaPatch = await resolveParentChaBillingPatch(req.body.parent_billing_party, doc.linked_customers);
+      if (chaPatch && (!doc.billing_party || req.body.parent_billing_party)) {
+        Object.assign(doc, chaPatch);
+      }
       normalizeCustomerContactsAndReferral(doc);
       await doc.save();
       const updated = await CustomerMaster.findById(doc._id)
-        .populate('linked_customers', 'name common_name code city state gstin')
+        .populate('linked_customers', PARENT_BILLING_FIELDS)
+        .populate('billing_party', PARENT_BILLING_FIELDS)
         .lean();
       return ApiResponse.success(res, formatUnifiedPartyAsCC(updated), 'Unified Party updated successfully');
     }

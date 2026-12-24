@@ -95,6 +95,11 @@ const bookingContainerLineSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    container_location: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     loose_length: {
       type: Number,
       default: null,
@@ -617,6 +622,11 @@ const bookingSchema = new mongoose.Schema(
       uppercase: true,
       default: '',
       index: true,
+    },
+    container_location: {
+      type: String,
+      trim: true,
+      default: '',
     },
     container_size: {
       type: String,

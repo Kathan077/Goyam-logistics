@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Building2, MapPin, AlertCircle, UserCheck } from 'lucide-react';
+import { X, Building2, MapPin, AlertCircle, UserCheck, Plus, Trash2 } from 'lucide-react';
 import { consignorService } from '../../services/master.service';
 import customerService from '../../services/customer.service';
 import { useAuth } from '../../context/AuthContext';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import '../opsModules.css';
 
 export const ConsignorFormModal = ({
@@ -12,6 +14,8 @@ export const ConsignorFormModal = ({
   defaultRole = 'Both',
   defaultCustomerId = '',
   defaultCustomerName = '',
+  parentBillingPartyId = '',
+  parentBillingPartyName = '',
   defaultLrOnly = false,
   isNested = false,
   customersList = null,
@@ -47,6 +51,7 @@ export const ConsignorFormModal = ({
     contact_person: '',
     mobile: '',
     email: '',
+    factory_addresses: [],
     remarks: '',
     isActive: true,
   });
@@ -97,6 +102,9 @@ export const ConsignorFormModal = ({
         contact_person: editingRecord.contact_person || '',
         mobile: editingRecord.mobile || '',
         email: editingRecord.email || '',
+        factory_addresses: Array.isArray(editingRecord.factory_addresses)
+          ? editingRecord.factory_addresses.map((fa) => ({ ...fa }))
+          : [],
         remarks: editingRecord.remarks || '',
         isActive: editingRecord.isActive !== false,
       });
@@ -124,6 +132,7 @@ export const ConsignorFormModal = ({
         contact_person: '',
         mobile: '',
         email: '',
+        factory_addresses: [],
         remarks: '',
         isActive: true,
       });
@@ -182,6 +191,10 @@ export const ConsignorFormModal = ({
         company: activeCompany?._id,
         name: formData.name.trim(),
         linked_customers: formData.lr_only ? [] : formData.linked_customers,
+        ...(parentBillingPartyId && !formData.lr_only ? { parent_billing_party: parentBillingPartyId } : {}),
+        factory_addresses: (Array.isArray(formData.factory_addresses) ? formData.factory_addresses : []).filter(
+          (fa) => fa && (fa.unit_name || fa.short_name || fa.address || fa.city || fa.pincode)
+        ),
       };
       const res = isEditMode
         ? await consignorService.updateConsignor(editingRecord._id, payload)
@@ -299,7 +312,7 @@ export const ConsignorFormModal = ({
             {/* Name, GSTIN, PAN */}
             <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr 0.8fr', gap: '10px' }}>
               <div>
-                <label className="ops-label">Consignor / Consignee Name <span className="req">*</span></label>
+                <label className="ops-label">Consignor / Consignee Name <span className="req">*</span> <FieldHelp title="Party Name" text={FIELD_HELP.consignor.name} /></label>
                 <input
                   type="text"
                   className="ops-input font-bold"
@@ -311,7 +324,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">GSTIN (15 chars)</label>
+                <label className="ops-label">GSTIN (15 chars) <FieldHelp title="GSTIN" text={FIELD_HELP.consignor.gstin} /></label>
                 <input
                   type="text"
                   maxLength={15}
@@ -322,7 +335,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">PAN</label>
+                <label className="ops-label">PAN <FieldHelp title="PAN" text={FIELD_HELP.consignor.pan} /></label>
                 <input
                   type="text"
                   maxLength={10}
@@ -338,6 +351,7 @@ export const ConsignorFormModal = ({
             <div>
               <label className="ops-label" style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                 <MapPin size={12} color="#EA580C" /> Full Dispatch / Delivery Address (Auto-picked on LR &amp; PDF)
+                <FieldHelp title="Dispatch / Delivery Address" text={FIELD_HELP.consignor.address} />
               </label>
               <input
                 type="text"
@@ -350,7 +364,7 @@ export const ConsignorFormModal = ({
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.6fr 0.7fr', gap: '10px' }}>
               <div>
-                <label className="ops-label">City</label>
+                <label className="ops-label">City <FieldHelp title="City" text={FIELD_HELP.consignor.city} /></label>
                 <input
                   type="text"
                   className="ops-input"
@@ -360,7 +374,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">State</label>
+                <label className="ops-label">State <FieldHelp title="State" text={FIELD_HELP.consignor.state} /></label>
                 <input
                   type="text"
                   className="ops-input"
@@ -370,7 +384,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">St. Code</label>
+                <label className="ops-label">St. Code <FieldHelp title="State Code" text={FIELD_HELP.consignor.stateCode} /></label>
                 <input
                   type="text"
                   maxLength={2}
@@ -381,7 +395,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">Pincode</label>
+                <label className="ops-label">Pincode <FieldHelp title="Pincode" text={FIELD_HELP.consignor.pincode} /></label>
                 <input
                   type="text"
                   maxLength={10}
@@ -395,7 +409,7 @@ export const ConsignorFormModal = ({
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
               <div>
-                <label className="ops-label">Contact Person</label>
+                <label className="ops-label">Contact Person <FieldHelp title="Contact Person" text={FIELD_HELP.consignor.contactPerson} /></label>
                 <input
                   type="text"
                   className="ops-input"
@@ -405,7 +419,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">Mobile No.</label>
+                <label className="ops-label">Mobile No. <FieldHelp title="Mobile No." text={FIELD_HELP.consignor.mobile} /></label>
                 <input
                   type="tel"
                   className="ops-input font-mono"
@@ -415,7 +429,7 @@ export const ConsignorFormModal = ({
                 />
               </div>
               <div>
-                <label className="ops-label">Email</label>
+                <label className="ops-label">Email <FieldHelp title="Email" text={FIELD_HELP.consignor.email} /></label>
                 <input
                   type="email"
                   className="ops-input"
@@ -424,6 +438,189 @@ export const ConsignorFormModal = ({
                   placeholder="dispatch@party.com"
                 />
               </div>
+            </div>
+
+            {/* Factory / Plant Units for this Consignor / Consignee */}
+            <div style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '10px', padding: '10px 12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
+                <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#92400E' }}>
+                  Factory / Plant Units ({(formData.factory_addresses || []).length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormData((prev) => {
+                      const nextNum = (prev.factory_addresses?.length || 0) + 1;
+                      return {
+                        ...prev,
+                        factory_addresses: [
+                          ...(Array.isArray(prev.factory_addresses) ? prev.factory_addresses : []),
+                          {
+                            unit_number: `Unit ${nextNum}`,
+                            unit_name: `Plant ${nextNum}`,
+                            short_name: '',
+                            area_name: '',
+                            area_code: '',
+                            address: '',
+                            city: prev.city || '',
+                            state: prev.state || '',
+                            pincode: '',
+                            contact_person: '',
+                            contact_no: '',
+                          },
+                        ],
+                      };
+                    })
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '3px 9px',
+                    borderRadius: '6px',
+                    border: '1px solid #F59E0B',
+                    background: '#FFFFFF',
+                    color: '#B45309',
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Plus size={12} /> Add Unit / Factory
+                </button>
+              </div>
+
+              {Array.isArray(formData.factory_addresses) && formData.factory_addresses.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {formData.factory_addresses.map((fa, faIdx) => (
+                    <div
+                      key={`cc-fa-${faIdx}`}
+                      style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '8px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}
+                    >
+                      <div style={{ display: 'grid', gridTemplateColumns: '0.7fr 1fr 1fr 0.7fr auto', gap: '6px', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          className="ops-input font-mono font-bold"
+                          placeholder="Unit 1"
+                          value={fa.unit_number || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], unit_number: e.target.value };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ops-input font-bold"
+                          placeholder="Unit / Plant Name"
+                          value={fa.unit_name || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], unit_name: e.target.value };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ops-input"
+                          placeholder="Company Short Name"
+                          value={fa.short_name || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], short_name: e.target.value };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ops-input font-mono text-uppercase"
+                          placeholder="Area Code"
+                          value={fa.area_code || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], area_code: e.target.value.toUpperCase() };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              factory_addresses: (prev.factory_addresses || []).filter((_, i) => i !== faIdx),
+                            }))
+                          }
+                          style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#DC2626', borderRadius: '6px', padding: '5px', cursor: 'pointer' }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        className="ops-input"
+                        placeholder="Factory Plot / GIDC / MIDC Address..."
+                        value={fa.address || ''}
+                        onChange={(e) => {
+                          const list = [...formData.factory_addresses];
+                          list[faIdx] = { ...list[faIdx], address: e.target.value };
+                          setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                        }}
+                      />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.7fr 1fr', gap: '6px' }}>
+                        <input
+                          type="text"
+                          className="ops-input"
+                          placeholder="City"
+                          value={fa.city || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], city: e.target.value };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ops-input"
+                          placeholder="State"
+                          value={fa.state || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], state: e.target.value };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ops-input font-mono"
+                          placeholder="Pincode"
+                          maxLength={6}
+                          value={fa.pincode || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], pincode: e.target.value.replace(/\D/g, '').slice(0, 6) };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                        <input
+                          type="text"
+                          className="ops-input"
+                          placeholder="Plant Contact / Phone"
+                          value={fa.contact_no || ''}
+                          onChange={(e) => {
+                            const list = [...formData.factory_addresses];
+                            list[faIdx] = { ...list[faIdx], contact_no: e.target.value };
+                            setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.72rem', color: '#92400E', fontStyle: 'italic' }}>
+                  Optional: Add factory / plant addresses for this Consignor / Consignee.
+                </div>
+              )}
             </div>
 
             {/* Customer Linking / LR Only Option */}
@@ -445,9 +642,11 @@ export const ConsignorFormModal = ({
 
               {!formData.lr_only && (
                 <>
-                  {defaultCustomerName && formData.linked_customers.includes(defaultCustomerId) && (
+                  {(parentBillingPartyName || (defaultCustomerName && formData.linked_customers.includes(defaultCustomerId))) && (
                     <div style={{ fontSize: '0.73rem', color: '#047857', fontWeight: 700, marginBottom: '6px' }}>
-                      Auto-linked to Customer: {defaultCustomerName}
+                      {parentBillingPartyName
+                        ? `Auto-Billing Link: LRs for this party will bill to Parent CHA (${parentBillingPartyName})`
+                        : `Auto-linked to Customer: ${defaultCustomerName}`}
                     </div>
                   )}
                   <select

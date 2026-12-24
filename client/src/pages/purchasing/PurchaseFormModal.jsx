@@ -9,6 +9,11 @@ import {
 import purchaseService from '../../services/purchase.service';
 import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
+import QuickAddMasterButton from '../../components/common/QuickAddMasterButton';
+import ExpenseHeadQuickModal from '../../components/common/ExpenseHeadQuickModal';
+import VehicleFormModal from '../masters/VehicleFormModal';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../opsModules.css';
 
@@ -41,6 +46,9 @@ export const PurchaseFormModal = ({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [customCategories, setCustomCategories] = useState([]);
+  const [isExpenseHeadModalOpen, setIsExpenseHeadModalOpen] = useState(false);
+  const [isVehicleModalOpen, setIsVehicleModalOpen] = useState(false);
 
   const [formData, setFormData] = useState({
     purchase_date: new Date().toISOString().split('T')[0],
@@ -239,21 +247,27 @@ export const PurchaseFormModal = ({
             </div>
 
             <div className="form-field-group">
-              <label className="ops-label">Category</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <label className="ops-label" style={{ margin: 0 }}><span>Category <FieldHelp title="Expense Category" text={FIELD_HELP.purchasing.category} /></span></label>
+                <QuickAddMasterButton
+                  onClick={() => setIsExpenseHeadModalOpen(true)}
+                  title="Add Expense Head to Master"
+                />
+              </div>
               <SelectWithOther
                 className="ops-select font-bold"
                 value={formData.category}
                 onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                 inputPlaceholder="Type category manually..."
               >
-                {PURCHASE_CATEGORIES.map((c) => (
+                {[...PURCHASE_CATEGORIES, ...customCategories].map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </SelectWithOther>
             </div>
 
             <div className="form-field-group">
-              <label className="ops-label">Financial Year</label>
+              <label className="ops-label"><span>Financial Year <FieldHelp title="Financial Year" text={FIELD_HELP.purchasing.fy} /></span></label>
               <SelectWithOther
                 className="ops-select font-mono font-bold"
                 value={formData.financial_year}
@@ -277,7 +291,7 @@ export const PurchaseFormModal = ({
             </div>
 
             <div className="form-field-group">
-              <label className="ops-label">Vendor Invoice / Bill #</label>
+              <label className="ops-label"><span>Vendor Invoice / Bill # <FieldHelp title="Invoice / Bill No." text={FIELD_HELP.purchasing.billNo} /></span></label>
               <input
                 type="text"
                 className="ops-input font-mono"
@@ -288,7 +302,10 @@ export const PurchaseFormModal = ({
             </div>
 
             <div className="form-field-group">
-              <label className="ops-label">Vendor GSTIN</label>
+              <label className="ops-label">
+                Vendor GSTIN
+                <FieldHelp title="Vendor GSTIN" text="15-character GST number of the supplier/vendor for input tax credit." />
+              </label>
               <input
                 type="text"
                 className="ops-input font-mono"
@@ -299,7 +316,13 @@ export const PurchaseFormModal = ({
             </div>
 
             <div className="form-field-group">
-              <label className="ops-label">Vehicle # (Optional)</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <label className="ops-label" style={{ margin: 0 }}>Vehicle # (Optional)</label>
+                <QuickAddMasterButton
+                  onClick={() => setIsVehicleModalOpen(true)}
+                  title="Add New Vehicle to Master"
+                />
+              </div>
               <input
                 type="text"
                 className="ops-input font-mono"
@@ -456,6 +479,37 @@ export const PurchaseFormModal = ({
           </div>
         </form>
       </div>
+
+      {isExpenseHeadModalOpen && (
+        <ExpenseHeadQuickModal
+          isOpen={isExpenseHeadModalOpen}
+          moduleScope="PURCHASE"
+          onClose={() => setIsExpenseHeadModalOpen(false)}
+          onSuccess={(head) => {
+            const name = head?.name;
+            if (!name) return;
+            if (!PURCHASE_CATEGORIES.includes(name)) {
+              setCustomCategories((prev) => (prev.includes(name) ? prev : [...prev, name]));
+            }
+            setFormData((prev) => ({ ...prev, category: name }));
+            setIsExpenseHeadModalOpen(false);
+          }}
+        />
+      )}
+
+      {isVehicleModalOpen && (
+        <VehicleFormModal
+          isOpen={isVehicleModalOpen}
+          onClose={() => setIsVehicleModalOpen(false)}
+          onSuccess={(created) => {
+            const v = created?.data || created;
+            if (v?.vehicle_number) {
+              setFormData((prev) => ({ ...prev, vehicle_number: v.vehicle_number }));
+            }
+            setIsVehicleModalOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 };

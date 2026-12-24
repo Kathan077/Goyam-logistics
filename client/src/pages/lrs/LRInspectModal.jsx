@@ -474,7 +474,7 @@ const LRInspectModal = ({ isOpen, lr, onClose, onDownloadPDF }) => {
                     Empty Location / Return (Stage 3 &amp; 4)
                   </div>
                   <div style={{ color: '#0F172A', fontWeight: 600 }}>
-                    3. Empty Pickup (After Unload): <strong>{lr.empty_start_location || lr.pickup_locations?.[0]?.location || '—'}</strong>
+                    3. Unload Location: <strong>{lr.empty_start_location || lr.pickup_locations?.[0]?.location || '—'}</strong>
                   </div>
                   <div style={{ color: '#0F172A', fontWeight: 600, marginTop: '2px' }}>
                     4. Empty Yard Return: <strong>{lr.empty_container_pickup_location || lr.pickup_locations?.[1]?.location || lr.to_location || '—'}</strong>

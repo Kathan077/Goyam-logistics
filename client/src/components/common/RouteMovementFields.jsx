@@ -2,6 +2,9 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { MapPin, Plus, Trash2, ArrowRight, Route, BookmarkPlus, CheckCircle2 } from 'lucide-react';
 import { locationService, distanceService } from '../../services/master.service';
 import SelectWithOther from './SelectWithOther';
+import FieldHelp from './FieldHelp';
+import QuickAddMasterButton from './QuickAddMasterButton';
+import PortQuickModal from '../../pages/masters/PortQuickModal';
 
 /**
  * Shared 4-Stage Container Movement UI Widget (Booking + LR + Route Master Modal)
@@ -21,6 +24,7 @@ export const RouteMovementFields = ({
   routesList = null,
   onApplyMasterRoute = null,
 }) => {
+  const [isQuickLocationOpen, setIsQuickLocationOpen] = useState(false);
   const isImport = String(formData.operation_type || '').toLowerCase() === 'import';
 
   const [fetchedLocations, setFetchedLocations] = useState([]);
@@ -70,13 +74,25 @@ export const RouteMovementFields = ({
     const opts = [{ value: '', label: '-- Select Location / Terminal --' }];
     for (const loc of effectiveLocations) {
       const name = String(loc?.name || '').trim();
-      if (!name || seen.has(name.toLowerCase())) continue;
-      seen.add(name.toLowerCase());
-      const meta = [loc.city, loc.type].filter(Boolean).join(' • ');
-      opts.push({
-        value: name,
-        label: meta ? `${name} (${meta})` : name,
-      });
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        const meta = [loc.city, loc.type].filter(Boolean).join(' • ');
+        opts.push({
+          value: name,
+          label: meta ? `${name} (${meta})` : name,
+        });
+      }
+      if (Array.isArray(loc?.yards)) {
+        for (const y of loc.yards) {
+          const yName = String(y?.yard_name || '').trim();
+          if (!yName || y?.isActive === false || seen.has(yName.toLowerCase())) continue;
+          seen.add(yName.toLowerCase());
+          opts.push({
+            value: yName,
+            label: `${yName} (${name || loc.city || 'Yard'})`,
+          });
+        }
+      }
     }
     return opts;
   }, [effectiveLocations]);
@@ -86,6 +102,13 @@ export const RouteMovementFields = ({
     for (const loc of effectiveLocations) {
       if (loc?.name && loc?.address) {
         m.set(String(loc.name).trim().toLowerCase(), loc.address);
+      }
+      if (Array.isArray(loc?.yards)) {
+        for (const y of loc.yards) {
+          if (y?.yard_name && (y?.address || loc?.address)) {
+            m.set(String(y.yard_name).trim().toLowerCase(), y.address || loc.address);
+          }
+        }
       }
     }
     return m;
@@ -336,32 +359,47 @@ export const RouteMovementFields = ({
         <label className={labelClass} style={{ margin: 0, color: '#0369A1', fontWeight: 800, fontSize: '0.73rem' }}>
           <MapPin size={12} style={{ display: 'inline', marginRight: '4px' }} />
           {isImport ? 'EMPTY LOCATION / RETURN (STAGE 3 & 4)' : 'EMPTY LOCATION (STAGE 1 & 2)'} <span className="req">*</span>
+          <FieldHelp
+            title="Empty Container Stages"
+            text={
+              isImport
+                ? 'Stages 3 & 4: Where the container is unloaded and the empty yard where it is returned.'
+                : 'Stages 1 & 2: Starting dispatch point and the yard where the empty container is picked up.'
+            }
+          />
         </label>
-        <button
-          type="button"
-          onClick={() => handleAddExtra('empty')}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
-            padding: '3px 8px',
-            fontSize: '0.71rem',
-            fontWeight: 700,
-            borderRadius: '6px',
-            border: '1px solid #0284C7',
-            background: '#FFFFFF',
-            color: '#0284C7',
-            cursor: 'pointer',
-          }}
-        >
-          <Plus size={12} /> Add
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <QuickAddMasterButton
+            onClick={() => setIsQuickLocationOpen(true)}
+            label="Master"
+            title="Add New Location / Yard / Port to Master"
+          />
+          <button
+            type="button"
+            onClick={() => handleAddExtra('empty')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '3px 8px',
+              fontSize: '0.71rem',
+              fontWeight: 700,
+              borderRadius: '6px',
+              border: '1px solid #0284C7',
+              background: '#FFFFFF',
+              color: '#0284C7',
+              cursor: 'pointer',
+            }}
+          >
+            <Plus size={12} /> Add
+          </button>
+        </div>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
         <div>
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#0369A1', marginBottom: '3px' }}>
-            {isImport ? '3. Empty Pickup Location (After Unload)' : '1. Empty Start / Dispatch Location'}
+            {isImport ? '3. Unload Location' : '1. Empty Start / Dispatch Location'}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
             <SelectWithOther
@@ -769,6 +807,22 @@ export const RouteMovementFields = ({
             </React.Fragment>
           ))}
         </div>
+      )}
+
+      {isQuickLocationOpen && (
+        <PortQuickModal
+          isOpen={isQuickLocationOpen}
+          isNested
+          defaultTargetLabel="Location / Yard / Port"
+          onClose={() => setIsQuickLocationOpen(false)}
+          onSuccess={(created) => {
+            const loc = created?.data || created;
+            if (loc?.name) {
+              setLocations((prev) => [loc, ...prev.filter((item) => item._id !== loc._id)]);
+            }
+            setIsQuickLocationOpen(false);
+          }}
+        />
       )}
     </div>
   );

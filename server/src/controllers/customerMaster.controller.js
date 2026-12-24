@@ -293,6 +293,34 @@ const resolveBillingPartyFields = async ({
   };
 };
 
+const generateNextCustomerCode = async (companyId) => {
+  const filter = companyId ? { company: companyId, code: /^CUST\d+$/i } : { code: /^CUST\d+$/i };
+  const existingDocs = await CustomerMaster.find(filter).select('code').lean();
+  let maxNum = 0;
+  for (const doc of existingDocs) {
+    const m = String(doc.code || '').match(/^CUST(\d+)$/i);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `CUST${String(maxNum + 1).padStart(3, '0')}`;
+};
+
+export const getNextCustomerCode = async (req, res, next) => {
+  try {
+    const rawCompanyId = req.headers['x-company-id'] || req.query.company;
+    const companyId =
+      rawCompanyId && mongoose.Types.ObjectId.isValid(rawCompanyId)
+        ? new mongoose.Types.ObjectId(rawCompanyId)
+        : null;
+    const nextCode = await generateNextCustomerCode(companyId);
+    return ApiResponse.success(res, { next_code: nextCode }, 'Next customer code generated');
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const createCustomer = async (req, res, next) => {
   try {
     normalizeObjectIdFields(req.body, ['referred_by', 'billing_party']);
@@ -303,7 +331,7 @@ export const createCustomer = async (req, res, next) => {
     const companyId = new mongoose.Types.ObjectId(rawCompanyId);
 
     const name = (req.body.name || '').trim();
-    const code = (req.body.code || '').trim();
+    const code = (req.body.code || '').trim().toUpperCase() || (await generateNextCustomerCode(companyId));
 
     const orConditions = [{ company: companyId, name: new RegExp(`^${escapeRegex(name)}$`, 'i') }];
     if (code) {
@@ -516,6 +544,7 @@ export const getCustomers = async (req, res, next) => {
       const searchCond = [
         { name: searchRegex },
         { common_name: searchRegex },
+        { 'factory_addresses.short_name': searchRegex },
         { code: searchRegex },
         { city: searchRegex },
         { state: searchRegex },
@@ -1031,6 +1060,7 @@ export const downloadCustomerKycPdfPreview = async (req, res, next) => {
 };
 
 export default {
+  getNextCustomerCode,
   createCustomer,
   getCustomerStats,
   getCustomers,

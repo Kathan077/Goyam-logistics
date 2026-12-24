@@ -41,6 +41,7 @@ export const containerLineInputSchema = z.object({
   allocated_lr: z.string().trim().optional().nullable(),
   allocated_lr_no: z.string().trim().optional().default(''),
   container_validity_date: z.coerce.date().optional().nullable().or(z.literal('')),
+  container_location: z.string().trim().optional().default(''),
   loose_length: z.coerce.number().min(0).optional().nullable(),
   loose_width: z.coerce.number().min(0).optional().nullable(),
   loose_height: z.coerce.number().min(0).optional().nullable(),
@@ -100,6 +101,7 @@ export const createBookingSchema = z
     container_lines: z
       .array(containerLineInputSchema)
       .optional(),
+    container_location: z.string().trim().optional().default(''),
     commodity: z.string().trim().optional().default(''),
     estimated_weight_per_container: z.number().min(0).optional().nullable(),
     pickup_location: z.string().trim().optional(),
@@ -239,6 +241,7 @@ export const updateBookingSchema = z
     consignee_gstin: z.string().trim().toUpperCase().optional(),
     consignee_mobile: z.string().trim().optional(),
     container_lines: z.array(containerLineInputSchema).optional(),
+    container_location: z.string().trim().optional(),
     commodity: z.string().trim().optional(),
     estimated_weight_per_container: z.number().min(0).optional().nullable(),
     pickup_location: z.string().trim().optional(),

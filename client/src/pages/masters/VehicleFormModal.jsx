@@ -15,6 +15,8 @@ import driverService from '../../services/driver.service';
 import customerService from '../../services/customer.service';
 import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import YearWiseDocumentsPanel, { formatDocDateInput, buildDocRow } from '../../components/common/YearWiseDocumentsPanel';
 import InlineDocUploadChip from '../../components/common/InlineDocUploadChip';
 import { getCurrentFinancialYear } from '../../utils/financialYear';
@@ -871,7 +873,7 @@ export const VehicleFormModal = ({
 
               <div className="vehicle-grid-2">
                 <div className="vehicle-form-group">
-                  <label className="vehicle-form-label">Vehicle Registration No *</label>
+                  <label className="vehicle-form-label"><span>Vehicle Registration No * <FieldHelp title="Registration No." text={FIELD_HELP.vehicle.regNo} /></span></label>
                   <input
                     type="text"
                     name="vehicle_number"
@@ -885,7 +887,7 @@ export const VehicleFormModal = ({
                 </div>
 
                 <div className="vehicle-form-group">
-                  <label className="vehicle-form-label">Truck Physical Size *</label>
+                  <label className="vehicle-form-label"><span>Truck Physical Size * <FieldHelp title="Truck Size" text={FIELD_HELP.vehicle.truckSize} /></span></label>
                   <SelectWithOther
                     name="truck_size"
                     value={formData.truck_size}
@@ -904,6 +906,7 @@ export const VehicleFormModal = ({
               <div className="vehicle-form-group">
                 <label className="vehicle-form-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <User size={13} color="#EA580C" /> Assigned Driver (Bidirectional Sync)
+                  <FieldHelp title="Bidirectional Driver Sync" text={FIELD_HELP.vehicle.assignedDriver} />
                 </label>
                 <div className="fleet-assign-row">
                   <select
@@ -1276,7 +1279,7 @@ export const VehicleFormModal = ({
                       />
                     </div>
                     <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
-                      <label className="vehicle-form-label">Owner GSTIN</label>
+                      <label className="vehicle-form-label"><span>Owner GSTIN <FieldHelp title="Owner GSTIN" text={FIELD_HELP.customer.gstin} /></span></label>
                       <input
                         type="text"
                         name="owner_customer_gstin"
@@ -1289,7 +1292,7 @@ export const VehicleFormModal = ({
                       />
                     </div>
                     <div className="vehicle-form-group" style={{ marginBottom: 0 }}>
-                      <label className="vehicle-form-label">Owner PAN</label>
+                      <label className="vehicle-form-label"><span>Owner PAN <FieldHelp title="Owner PAN" text={FIELD_HELP.customer.pan} /></span></label>
                       <input
                         type="text"
                         name="owner_customer_pan"

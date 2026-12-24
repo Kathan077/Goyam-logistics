@@ -44,6 +44,7 @@ router.post(
 );
 router.get('/customers', customerMasterController.getCustomers);
 router.get('/customers/stats', customerMasterController.getCustomerStats);
+router.get('/customers/next-code', customerMasterController.getNextCustomerCode);
 router.post(
   '/customers/kyc-pdf-preview',
   authorizeModule('customers'),

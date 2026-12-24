@@ -32,6 +32,8 @@ import {
 } from 'lucide-react';
 import userService from '../../services/user.service';
 import { officeService } from '../../services/master.service';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import './users.css';
 
 // Modules Configuration with Brand Tints
@@ -588,7 +590,7 @@ export const UserFormModal = ({
               {/* Pro Segmented Role Selector */}
               <div className="pro-input-group">
                 <label className="pro-input-label">
-                  <span>System Role Selection</span>
+                  <span>System Role Selection <FieldHelp title="User Role" text={FIELD_HELP.user.role} /></span>
                 </label>
                 <div className="role-selector-pair">
                   <div

@@ -26,6 +26,11 @@ const lrContainerSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    container_location: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     allocation_status: {
       type: String,
       enum: ['Pending', 'Allocated'],

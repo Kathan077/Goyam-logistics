@@ -36,6 +36,8 @@ import PortQuickModal from '../masters/PortQuickModal';
 import RouteMovementFields from '../../components/common/RouteMovementFields';
 import RouteEstimatorWidget from '../../components/common/RouteEstimatorWidget';
 import SelectWithOther from '../../components/common/SelectWithOther';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import { validateContainerFormat } from '../../utils/containerValidator';
 import './booking.css';
@@ -198,6 +200,7 @@ export const CreateBookingModal = ({
         repositioning_lr: null,
         repositioning_lr_no: '',
         container_validity_date: '',
+        container_location: '',
         loose_length: '',
         loose_width: '',
         loose_height: '',
@@ -486,6 +489,7 @@ export const CreateBookingModal = ({
                 repositioning_lr: l.repositioning_lr?._id || l.repositioning_lr || null,
                 repositioning_lr_no: l.repositioning_lr_no || '',
                 container_validity_date: valDate,
+                container_location: l.container_location || (b.container_lines.length === 1 ? (b.container_location || '') : ''),
                 loose_length: l.loose_length ?? '',
                 loose_width: l.loose_width ?? '',
                 loose_height: l.loose_height ?? '',
@@ -627,6 +631,7 @@ export const CreateBookingModal = ({
             repositioning_lr: null,
             repositioning_lr_no: '',
             container_validity_date: '',
+            container_location: '',
             loose_length: '',
             loose_width: '',
             loose_height: '',
@@ -805,7 +810,7 @@ export const CreateBookingModal = ({
           }
         : {}),
       billing_mode: cust?.billing_mode || 'DIRECT',
-      billing_party: cust?.billing_party?._id || cust?.billing_party || '',
+      billing_party: cust?.billing_party?._id || cust?.billing_party || valId,
       billing_party_name: cust?.billing_party_name || resolvedName,
       billing_party_gstin: cust?.billing_party_gstin || cust?.gstin || '',
       billing_party_pan: cust?.billing_party_pan || cust?.pan_no || '',
@@ -832,6 +837,39 @@ export const CreateBookingModal = ({
   const handleBookingPartySelect = (prefix, val) => {
     const matched = allUnifiedParties.find((c) => c._id === val || String(c.name || '').toLowerCase() === String(val || '').trim().toLowerCase());
     if (matched) {
+      // Case B: If selected Consignor/Consignee is a sub-client under a parent CHA/Forwarder, auto-link Billing Party to Parent CHA
+      const parentChaObj =
+        (typeof matched.billing_party === 'object' && matched.billing_party?._id ? matched.billing_party : null) ||
+        (Array.isArray(matched.linked_customers)
+          ? matched.linked_customers.find(
+              (lc) =>
+                typeof lc === 'object' &&
+                (['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(lc.customer_category) || lc.party_roles?.is_cha_forwarder)
+            )
+          : null);
+      const chaBillingPatch =
+        parentChaObj
+          ? {
+              billing_mode: 'CUSTOM_BILLING_PARTY',
+              billing_party: parentChaObj._id,
+              billing_party_name: parentChaObj.name || matched.billing_party_name || '',
+              billing_party_gstin: parentChaObj.gstin || matched.billing_party_gstin || '',
+              billing_party_pan: parentChaObj.pan_no || matched.billing_party_pan || '',
+              billing_party_address: parentChaObj.address || matched.billing_party_address || '',
+              billing_party_state_code: parentChaObj.state_code || matched.billing_party_state_code || '',
+            }
+          : matched.billing_mode === 'CUSTOM_BILLING_PARTY' && matched.billing_party_name
+            ? {
+                billing_mode: 'CUSTOM_BILLING_PARTY',
+                billing_party: typeof matched.billing_party === 'string' ? matched.billing_party : (matched.billing_party?._id || ''),
+                billing_party_name: matched.billing_party_name || '',
+                billing_party_gstin: matched.billing_party_gstin || '',
+                billing_party_pan: matched.billing_party_pan || '',
+                billing_party_address: matched.billing_party_address || '',
+                billing_party_state_code: matched.billing_party_state_code || '',
+              }
+            : {};
+
       setFormData((prev) => ({
         ...prev,
         [`${prefix}_id`]: matched._id,
@@ -841,6 +879,7 @@ export const CreateBookingModal = ({
         [`${prefix}_state`]: matched.state || '',
         [`${prefix}_gstin`]: matched.gstin || '',
         [`${prefix}_mobile`]: matched.mobile || matched.phone || matched.contact_no || '',
+        ...chaBillingPatch,
       }));
     } else {
       setFormData((prev) => ({
@@ -884,6 +923,7 @@ export const CreateBookingModal = ({
             repositioning_lr: null,
             repositioning_lr_no: '',
             container_validity_date: prev.booking_validation_date || lastLine.container_validity_date || '',
+            container_location: lastLine.container_location || '',
             loose_length: '',
             loose_width: '',
             loose_height: '',
@@ -1117,6 +1157,7 @@ export const CreateBookingModal = ({
             repositioning_lr: l.repositioning_lr || null,
             repositioning_lr_no: l.repositioning_lr_no || '',
             container_validity_date: l.container_validity_date || formData.booking_validation_date || null,
+            container_location: String(l.container_location || '').trim(),
             loose_length: l.container_size === 'Loose' && l.loose_length !== '' ? parseFloat(l.loose_length) : null,
             loose_width: l.container_size === 'Loose' && l.loose_width !== '' ? parseFloat(l.loose_width) : null,
             loose_height: l.container_size === 'Loose' && l.loose_height !== '' ? parseFloat(l.loose_height) : null,
@@ -1127,6 +1168,7 @@ export const CreateBookingModal = ({
 
       const payload = {
         ...formData,
+        container_location: String(line0?.container_location || formData.container_location || '').trim(),
         entry_date: formData.entry_date || new Date().toISOString().split('T')[0],
         booking_date: formData.booking_date || formData.entry_date || new Date().toISOString().split('T')[0],
         empty_start_location: s1,
@@ -1374,7 +1416,7 @@ export const CreateBookingModal = ({
 
                 <div className="console-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px' }}>
                   <div className="pro-field-group">
-                    <label className="pro-label">Fin. Year (Manual / Advance)</label>
+                    <label className="pro-label"><span>Fin. Year (Manual / Advance) <FieldHelp title="Financial Year" text={FIELD_HELP.booking.fy} /></span></label>
                     <SelectWithOther
                       className="pro-select font-mono font-bold"
                       value={formData.financial_year}
@@ -1388,7 +1430,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Book Type</label>
+                    <label className="pro-label"><span>Book Type <FieldHelp title="Book Type" text={FIELD_HELP.booking.bookType} /></span></label>
                     <SelectWithOther
                       className="pro-select font-bold"
                       value={formData.book_type}
@@ -1429,7 +1471,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Operation Type</label>
+                    <label className="pro-label"><span>Operation Type <FieldHelp title="Operation Type" text={FIELD_HELP.booking.operationType} /></span></label>
                     <select
                       className="pro-select font-bold"
                       value={formData.operation_type}
@@ -1567,7 +1609,7 @@ export const CreateBookingModal = ({
 
                 <div className="console-grid-3 mt-1">
                   <div className="pro-field-group">
-                    <label className="pro-label">Destination Terminal / Yard</label>
+                    <label className="pro-label"><span>Destination Terminal / Yard <FieldHelp title="Destination Terminal" text={FIELD_HELP.masters.locationName} /></span></label>
                     <input
                       type="text"
                       className="pro-input"
@@ -1690,7 +1732,7 @@ export const CreateBookingModal = ({
 
                   <div className="console-grid-2 mt-1">
                     <div className="pro-field-group">
-                      <label className="pro-label">Shipping Line Seal Number</label>
+                      <label className="pro-label"><span>Shipping Line Seal Number <FieldHelp title="Line Seal No." text={FIELD_HELP.booking.sealNo} /></span></label>
                       <input
                         type="text"
                         className="pro-input font-mono font-bold text-uppercase"
@@ -1715,7 +1757,7 @@ export const CreateBookingModal = ({
 
                   <div className="console-grid-2 mt-1">
                     <div className="pro-field-group">
-                      <label className="pro-label">Vessel Name</label>
+                      <label className="pro-label"><span>Vessel Name <FieldHelp title="Vessel & Voyage" text={FIELD_HELP.booking.vesselVoyage} /></span></label>
                       <input
                         type="text"
                         className="pro-input"
@@ -1739,7 +1781,7 @@ export const CreateBookingModal = ({
 
                   <div className="console-grid-2 mt-1">
                     <div className="pro-field-group">
-                      <label className="pro-label">Gate-In Cut-off Date &amp; Time</label>
+                      <label className="pro-label"><span>Gate-In Cut-off Date &amp; Time <FieldHelp title="Gate-In Cut-off" text={FIELD_HELP.booking.cutoff} /></span></label>
                       <input
                         type="datetime-local"
                         className="pro-input font-mono"
@@ -1749,7 +1791,7 @@ export const CreateBookingModal = ({
                     </div>
 
                     <div className="pro-field-group">
-                      <label className="pro-label">Expected Sailing Date</label>
+                      <label className="pro-label"><span>Expected Sailing Date <FieldHelp title="Sailing Date (ETD)" text={FIELD_HELP.booking.sailingDate} /></span></label>
                       <input
                         type="date"
                         className="pro-input"
@@ -2085,7 +2127,18 @@ export const CreateBookingModal = ({
 
                   {(() => {
                     const selCust = customers.find((c) => c._id === formData.customer);
-                    const units = Array.isArray(selCust?.factory_addresses) ? selCust.factory_addresses : [];
+                    const selCnor = allUnifiedParties.find((c) => c._id === formData.consignor_id);
+                    const selCnee = allUnifiedParties.find((c) => c._id === formData.consignee_id);
+                    const unitSources = [
+                      ...(Array.isArray(selCust?.factory_addresses) ? selCust.factory_addresses.map((u) => ({ ...u, _source: selCust.name })) : []),
+                      ...(selCnor && selCnor._id !== selCust?._id && Array.isArray(selCnor.factory_addresses)
+                        ? selCnor.factory_addresses.map((u) => ({ ...u, _source: selCnor.name }))
+                        : []),
+                      ...(selCnee && selCnee._id !== selCust?._id && selCnee._id !== selCnor?._id && Array.isArray(selCnee.factory_addresses)
+                        ? selCnee.factory_addresses.map((u) => ({ ...u, _source: selCnee.name }))
+                        : []),
+                    ];
+                    const units = unitSources;
                     if (units.length === 0 && !formData.factory_unit_number) return null;
                     return (
                       <div className="pro-field-group mt-1" style={{ background: '#F0FDF4', padding: '7px 9px', borderRadius: '8px', border: '1px solid #BBF7D0' }}>
@@ -2096,12 +2149,18 @@ export const CreateBookingModal = ({
                           className="pro-select font-bold"
                           style={{ background: '#FFFFFF' }}
                           value={formData.factory_unit_number}
-                          onChange={handleUnitSelect}
+                          onChange={(e) => {
+                            const unitNo = e.target.value;
+                            const patch = applyUnitFromList(unitNo, units, formData);
+                            setFormData((prev) => ({ ...prev, ...patch }));
+                          }}
                         >
                           <option value="">-- Select Factory Unit ({units.length}) --</option>
                           {units.map((u, idx) => (
                             <option key={`bk-u-${idx}`} value={u.unit_number}>
+                              {u._source && u._source !== selCust?.name ? `[${u._source}] ` : ''}
                               {u.unit_number}{u.unit_name ? ` — ${u.unit_name}` : ''}
+                              {u.short_name ? ` (${u.short_name})` : ''}
                               {u.area_name || u.area_code ? ` (${[u.area_name, u.area_code].filter(Boolean).join(' / ')})` : ''}
                               {u.city ? ` • ${u.city}` : ''}
                             </option>
@@ -2475,7 +2534,8 @@ export const CreateBookingModal = ({
                         <th style={{ width: '8%' }}>Max Gross (MT)</th>
                         <th style={{ width: '13%' }}>Cargo Wt &amp; Unit</th>
                         <th style={{ width: '10%' }} className="text-center">Alloc. Status</th>
-                        <th style={{ width: '11%' }}>Validity Date</th>
+                        <th style={{ width: '12%' }}>Container Location <FieldHelp title="Container Location" text="Current physical location/yard/port of this container." /></th>
+                        <th style={{ width: '10%' }}>Validity Date</th>
                         <th style={{ width: '36px' }} className="text-center">Del</th>
                       </tr>
                     </thead>
@@ -2797,6 +2857,29 @@ export const CreateBookingModal = ({
                                       ? `⏳ Repo: ${line.repositioning_lr_no}`
                                       : '⏳ Pending'}
                                 </span>
+                              </td>
+                              <td>
+                                <SelectWithOther
+                                  className="table-input font-bold"
+                                  value={line.container_location || ''}
+                                  options={locations.flatMap((loc) => {
+                                    const base = {
+                                      value: loc.name,
+                                      label: `${loc.name}${loc.city ? ` (${loc.city})` : ''}`,
+                                    };
+                                    const yardOpts = Array.isArray(loc.yards)
+                                      ? loc.yards
+                                          .filter((y) => y?.yard_name && y?.isActive !== false)
+                                          .map((y) => ({
+                                            value: y.yard_name,
+                                            label: `${y.yard_name} (${loc.name} Yard)`,
+                                          }))
+                                      : [];
+                                    return [base, ...yardOpts];
+                                  })}
+                                  onChange={e => handleLineChange(idx, 'container_location', e.target.value)}
+                                  inputPlaceholder="Yard / Port / Plant..."
+                                />
                               </td>
                               <td>
                                 <input

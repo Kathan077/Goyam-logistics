@@ -93,6 +93,7 @@ const factoryAddressSchema = new mongoose.Schema(
   {
     unit_number: { type: String, trim: true, default: '' },
     unit_name: { type: String, trim: true, default: '' },
+    short_name: { type: String, trim: true, maxlength: 60, default: '' },
     area_name: { type: String, trim: true, default: '' },
     area_code: { type: String, trim: true, uppercase: true, default: '' },
     address: { type: String, trim: true, default: '' },
@@ -211,8 +212,8 @@ const customerMasterSchema = new mongoose.Schema(
     },
     customer_category: {
       type: String,
-      enum: ['EXPORTER', 'IMPORTER', 'BOTH', 'CHA_FORWARDER', 'DOMESTIC', 'OTHER'],
-      default: 'BOTH',
+      enum: ['CONSIGNOR_CONSIGNEE', 'BOTH', 'CHA', 'FORWARDER', 'DOMESTIC', 'TRANSPORTER', 'OTHER', 'EXPORTER', 'IMPORTER', 'CHA_FORWARDER'],
+      default: 'CONSIGNOR_CONSIGNEE',
       index: true,
     },
     area_name: {
@@ -514,13 +515,16 @@ export const normalizeCustomerContactsAndReferral = (target) => {
   const rawRoles = target.party_roles && typeof target.party_roles === 'object' ? target.party_roles : {};
   target.party_roles = {
     is_customer: rawRoles.is_customer !== undefined ? Boolean(rawRoles.is_customer) : !Boolean(target.lr_only),
-    is_consignor: Boolean(rawRoles.is_consignor),
-    is_consignee: Boolean(rawRoles.is_consignee),
+    is_consignor: Boolean(rawRoles.is_consignor) || ['CONSIGNOR_CONSIGNEE', 'BOTH'].includes(target.customer_category),
+    is_consignee: Boolean(rawRoles.is_consignee) || ['CONSIGNOR_CONSIGNEE', 'BOTH'].includes(target.customer_category),
     is_billing_party: Boolean(rawRoles.is_billing_party),
-    is_cha_forwarder: Boolean(rawRoles.is_cha_forwarder) || target.customer_category === 'CHA_FORWARDER',
+    is_cha_forwarder:
+      Boolean(rawRoles.is_cha_forwarder) ||
+      ['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(target.customer_category),
     is_vehicle_owner:
       Boolean(rawRoles.is_vehicle_owner) ||
-      ['VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'].includes(target.party_category),
+      ['VEHICLE_OWNER', 'TRANSPORTER', 'BOTH'].includes(target.party_category) ||
+      target.customer_category === 'TRANSPORTER',
   };
 
   if (Array.isArray(target.party_link_rules)) {
@@ -546,6 +550,7 @@ export const normalizeCustomerContactsAndReferral = (target) => {
       .map((fa, idx) => ({
         unit_number: String(fa?.unit_number || '').trim() || `Unit ${idx + 1}`,
         unit_name: String(fa?.unit_name || '').trim(),
+        short_name: String(fa?.short_name || '').trim(),
         area_name: String(fa?.area_name || '').trim(),
         area_code: String(fa?.area_code || '').trim().toUpperCase(),
         address: String(fa?.address || '').trim(),
@@ -555,7 +560,7 @@ export const normalizeCustomerContactsAndReferral = (target) => {
         contact_person: String(fa?.contact_person || '').trim(),
         contact_no: String(fa?.contact_no || '').trim(),
       }))
-      .filter((fa) => fa.unit_name || fa.address || fa.city || fa.pincode || fa.area_name || fa.area_code);
+      .filter((fa) => fa.unit_name || fa.short_name || fa.address || fa.city || fa.pincode || fa.area_name || fa.area_code);
   }
 
   if (Array.isArray(target.documents)) {

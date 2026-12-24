@@ -60,9 +60,9 @@ export const customerMasterSchema = z.object({
     .max(150, 'Customer name cannot exceed 150 characters.'),
   common_name: z.string().trim().optional().default(''),
   customer_category: z
-    .enum(['EXPORTER', 'IMPORTER', 'BOTH', 'CHA_FORWARDER', 'DOMESTIC', 'OTHER'])
+    .enum(['CONSIGNOR_CONSIGNEE', 'BOTH', 'CHA', 'FORWARDER', 'DOMESTIC', 'TRANSPORTER', 'OTHER', 'EXPORTER', 'IMPORTER', 'CHA_FORWARDER'])
     .optional()
-    .default('BOTH'),
+    .default('CONSIGNOR_CONSIGNEE'),
   area_name: z.string().trim().optional().default(''),
   area_code: z.string().trim().toUpperCase().optional().default(''),
   code: z.string().trim().toUpperCase().max(30).optional().default(''),
@@ -77,6 +77,7 @@ export const customerMasterSchema = z.object({
       z.object({
         unit_number: z.string().trim().optional().default(''),
         unit_name: z.string().trim().optional().default(''),
+        short_name: z.string().trim().max(60).optional().default(''),
         area_name: z.string().trim().optional().default(''),
         area_code: z.string().trim().toUpperCase().optional().default(''),
         address: z.string().trim().optional().default(''),
@@ -346,6 +347,19 @@ export const locationMasterSchema = z.object({
   state: z.string().trim().optional().default(''),
   address: z.string().trim().optional().default(''),
   pincode: z.string().trim().optional().default(''),
+  yards: z
+    .array(
+      z.object({
+        yard_name: z.string().trim().min(1, 'Yard name is required.'),
+        yard_code: z.string().trim().toUpperCase().optional().default(''),
+        address: z.string().trim().optional().default(''),
+        contact_person: z.string().trim().optional().default(''),
+        contact_no: z.string().trim().optional().default(''),
+        isActive: z.boolean().optional().default(true),
+      })
+    )
+    .optional()
+    .default([]),
   has_pd_account: z.boolean().optional().default(false),
   pd_opening_balance: z.coerce.number().optional().default(0),
   pd_low_alert_threshold: z.coerce.number().min(0).optional().default(10000),
@@ -438,7 +452,26 @@ export const consignorConsigneeMasterSchema = z.object({
   code: z.string().trim().toUpperCase().optional().default(''),
   linked_customers: z.array(z.string().trim()).optional().default([]),
   customer_id: z.string().trim().optional().nullable().or(z.literal('')),
+  parent_billing_party: z.string().trim().optional().nullable().or(z.literal('')),
   lr_only: z.boolean().optional().default(false),
+  factory_addresses: z
+    .array(
+      z.object({
+        unit_number: z.string().trim().optional().default(''),
+        unit_name: z.string().trim().optional().default(''),
+        short_name: z.string().trim().max(60).optional().default(''),
+        area_name: z.string().trim().optional().default(''),
+        area_code: z.string().trim().toUpperCase().optional().default(''),
+        address: z.string().trim().optional().default(''),
+        city: z.string().trim().optional().default(''),
+        state: z.string().trim().optional().default(''),
+        pincode: z.string().trim().optional().default(''),
+        contact_person: z.string().trim().optional().default(''),
+        contact_no: z.string().trim().optional().default(''),
+      })
+    )
+    .optional()
+    .default([]),
   party_roles: z
     .object({
       is_customer: z.boolean().optional(),

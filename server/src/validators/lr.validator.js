@@ -122,6 +122,7 @@ export const createLRSchema = z
       .max(2, 'An LR cannot hold more than 2 containers.')
       .optional(),
     container_no: z.string().trim().toUpperCase().optional().default(''),
+    container_location: z.string().trim().optional().default(''),
     container_size: z.string().trim().optional(),
     container_type: z.string().trim().optional().default(CONTAINER_TYPES.DRY),
     planned_date: z.coerce.date().optional().nullable(),

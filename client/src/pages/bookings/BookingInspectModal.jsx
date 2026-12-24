@@ -557,7 +557,7 @@ export const BookingInspectModal = ({
                       </span>
                     </div>
                     <div className="dossier-field">
-                      <span className="field-lbl">3. Empty Pickup (After Unload)</span>
+                      <span className="field-lbl">3. Unload Location</span>
                       <span className="field-val font-bold">
                         {booking.empty_start_location || booking.pickup_locations?.[0]?.location || '—'}
                       </span>
@@ -763,6 +763,7 @@ export const BookingInspectModal = ({
                         <th>Size / Type</th>
                         <th>Max Gross</th>
                         <th>Cargo Wt</th>
+                        <th>Location</th>
                         <th>Validity Date</th>
                         <th>Status / LR</th>
                       </tr>
@@ -783,6 +784,7 @@ export const BookingInspectModal = ({
                             <td><strong>{line.container_size || '20 ft'}</strong> ({line.container_type || 'Dry'})</td>
                             <td className="font-mono">{line.max_gross_weight ? `${line.max_gross_weight} MT` : '—'}</td>
                             <td className="font-mono font-bold">{line.cargo_weight ? `${line.cargo_weight} ${line.cargo_weight_unit || 'MT'}` : '—'}</td>
+                            <td>{line.container_location || (containerLines.length === 1 ? booking.container_location : '') || '—'}</td>
                             <td className="font-mono">{vDate}</td>
                             <td>
                               <span

@@ -363,6 +363,7 @@ export const createBooking = async (bookingData, userId) => {
       repositioning_lr: null,
       repositioning_lr_no: '',
       container_validity_date: line.container_validity_date || bookingData.booking_validation_date || null,
+      container_location: String(line.container_location || bookingData.container_location || '').trim(),
       loose_length: line.loose_length !== '' && line.loose_length !== undefined && line.loose_length !== null ? Number(line.loose_length) : null,
       loose_width: line.loose_width !== '' && line.loose_width !== undefined && line.loose_width !== null ? Number(line.loose_width) : null,
       loose_height: line.loose_height !== '' && line.loose_height !== undefined && line.loose_height !== null ? Number(line.loose_height) : null,
@@ -861,6 +862,7 @@ export const updateBooking = async (bookingId, updateData, userRole, userId, use
         repositioning_lr: prevLine?.repositioning_lr || null,
         repositioning_lr_no: prevLine?.repositioning_lr_no || '',
         container_validity_date: line.container_validity_date || booking.booking_validation_date || null,
+        container_location: String(line.container_location ?? prevLine?.container_location ?? updateData.container_location ?? '').trim(),
         loose_length: line.loose_length !== '' && line.loose_length !== undefined && line.loose_length !== null ? Number(line.loose_length) : null,
         loose_width: line.loose_width !== '' && line.loose_width !== undefined && line.loose_width !== null ? Number(line.loose_width) : null,
         loose_height: line.loose_height !== '' && line.loose_height !== undefined && line.loose_height !== null ? Number(line.loose_height) : null,
@@ -949,6 +951,7 @@ export const updateBooking = async (bookingId, updateData, userRole, userId, use
     'payload_capacity',
     'tare_weight',
     'container_no',
+    'container_location',
     'container_size',
     'container_type',
     'seal_no',
@@ -1392,8 +1395,8 @@ export const getBookingById = async (bookingId) => {
       ],
     })
     .populate('billing_party', 'name code city gstin pan_no address state_code')
-    .populate('consignor_id', 'name city state address gstin mobile')
-    .populate('consignee_id', 'name city state address gstin mobile')
+    .populate('consignor_id', 'name city state address gstin mobile factory_addresses billing_party billing_party_name')
+    .populate('consignee_id', 'name city state address gstin mobile factory_addresses billing_party billing_party_name')
     .populate('shipping_line', 'name code')
     .populate('container_lines.vehicle', 'vehicle_number truck_size type ownership_mode owner_company owner_company_name transporter_name owner_customer owner_customer_name assigned_driver assigned_driver_name assigned_driver_mobile')
     .populate('created_by', 'name email role')
@@ -1543,8 +1546,8 @@ export const getBookings = async (filters = {}, pagination = {}) => {
         ],
       })
       .populate('billing_party', 'name code city gstin pan_no address state_code')
-      .populate('consignor_id', 'name city state address gstin mobile')
-      .populate('consignee_id', 'name city state address gstin mobile')
+      .populate('consignor_id', 'name city state address gstin mobile factory_addresses billing_party billing_party_name')
+      .populate('consignee_id', 'name city state address gstin mobile factory_addresses billing_party billing_party_name')
       .populate('shipping_line', 'name code')
       .populate('container_lines.vehicle', 'vehicle_number truck_size type ownership_mode owner_company owner_company_name transporter_name owner_customer owner_customer_name assigned_driver assigned_driver_name assigned_driver_mobile')
       .sort({ [sortField]: sortOrder })

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import {
   X,
   Building2,
@@ -27,6 +27,8 @@ import { consignorService } from '../../services/master.service';
 import ConsignorFormModal from './ConsignorFormModal';
 import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import {
   buildInitialCustomerDocuments,
   getDocExpiryStatus,
@@ -106,7 +108,7 @@ export const CustomerFormModal = ({
     code: '',
     name: '',
     common_name: '',
-    customer_category: 'BOTH',
+    customer_category: 'CONSIGNOR_CONSIGNEE',
     party_category: 'CUSTOMER',
     ledger_group: 'Sundry Debtors',
     area_name: '',
@@ -206,6 +208,7 @@ export const CustomerFormModal = ({
   const [linkedConsignors, setLinkedConsignors] = useState([]);
   const [pendingConsignorIds, setPendingConsignorIds] = useState([]);
   const [showConsignorModal, setShowConsignorModal] = useState(false);
+  const [editingConsignorRecord, setEditingConsignorRecord] = useState(null);
 
   // State for adding a new bill line in "Balance Brief Information"
   const [newBill, setNewBill] = useState({
@@ -217,9 +220,20 @@ export const CustomerFormModal = ({
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState(null);
+  const initSessionKeyRef = useRef('');
 
-  // Reset or pre-fill on open
+  // Reset or pre-fill only when modal opens or edited record changes (prevents typed data disappearing on re-renders)
   useEffect(() => {
+    if (!isOpen) {
+      initSessionKeyRef.current = '';
+      return;
+    }
+    const sessionKey = `${customerToEdit?._id || 'NEW'}::${activeCompany?._id || ''}::${defaultPartyCategory || ''}::${defaultCustomerCategory || ''}`;
+    if (initSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    initSessionKeyRef.current = sessionKey;
+
     if (isOpen) {
       if (customerToEdit) {
         setFormData({
@@ -227,7 +241,7 @@ export const CustomerFormModal = ({
           code: customerToEdit.code || '',
           name: customerToEdit.name || '',
           common_name: customerToEdit.common_name || '',
-          customer_category: customerToEdit.customer_category || 'BOTH',
+          customer_category: customerToEdit.customer_category || 'CONSIGNOR_CONSIGNEE',
           party_category: customerToEdit.party_category || 'CUSTOMER',
           area_name: customerToEdit.area_name || '',
           area_code: customerToEdit.area_code || '',
@@ -240,7 +254,7 @@ export const CustomerFormModal = ({
             is_billing_party: Boolean(customerToEdit.party_roles?.is_billing_party),
             is_cha_forwarder:
               Boolean(customerToEdit.party_roles?.is_cha_forwarder) ||
-              customerToEdit.customer_category === 'CHA_FORWARDER',
+              ['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(customerToEdit.customer_category),
           },
           party_link_rules: Array.isArray(customerToEdit.party_link_rules)
             ? customerToEdit.party_link_rules.map((r) => ({
@@ -352,14 +366,18 @@ export const CustomerFormModal = ({
         const initPhone = prefillOwner?.phone || '';
         const initName = prefillOwner?.name || '';
 
+        const initCat = defaultCustomerCategory || 'CONSIGNOR_CONSIGNEE';
+        const isChaCat = ['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(initCat);
+        const isConsCat = ['CONSIGNOR_CONSIGNEE', 'BOTH'].includes(initCat);
+
         setFormData({
           company: activeCompany?._id || '',
           code: '',
           name: initName,
           common_name: initName,
-          customer_category: defaultCustomerCategory || 'BOTH',
-          party_category: defaultPartyCategory || 'CUSTOMER',
-          ledger_group: ['VEHICLE_OWNER', 'TRANSPORTER'].includes(defaultPartyCategory) ? 'Sundry Creditors' : 'Sundry Debtors',
+          customer_category: initCat,
+          party_category: initCat === 'TRANSPORTER' ? 'TRANSPORTER' : (defaultPartyCategory || 'CUSTOMER'),
+          ledger_group: (initCat === 'TRANSPORTER' || ['VEHICLE_OWNER', 'TRANSPORTER'].includes(defaultPartyCategory)) ? 'Sundry Creditors' : 'Sundry Debtors',
           area_name: '',
           area_code: '',
           address: '',
@@ -371,10 +389,10 @@ export const CustomerFormModal = ({
           pincode: '',
           party_roles: {
             is_customer: true,
-            is_consignor: false,
-            is_consignee: false,
+            is_consignor: isConsCat,
+            is_consignee: isConsCat,
             is_billing_party: false,
-            is_cha_forwarder: defaultCustomerCategory === 'CHA_FORWARDER',
+            is_cha_forwarder: isChaCat,
           },
           party_link_rules: [],
           factory_addresses: [],
@@ -440,6 +458,19 @@ export const CustomerFormModal = ({
       setErrors({});
       setServerError(null);
 
+      // Auto-preview next Customer Code in Add mode
+      if (!customerToEdit && activeCompany?._id) {
+        customerService
+          .getNextCustomerCode({ company: activeCompany._id })
+          .then((res) => {
+            const nextCode = res?.data?.next_code || res?.next_code || '';
+            if (nextCode) {
+              setFormData((prev) => (prev.code ? prev : { ...prev, code: nextCode }));
+            }
+          })
+          .catch(() => {});
+      }
+
       // Load existing customers (for Referred By) & Vehicles (for Owner Fleet Sync)
       customerService
         .getCustomers({ company: activeCompany?._id, limit: 500 })
@@ -500,8 +531,52 @@ export const CustomerFormModal = ({
         }
       }
 
+      // Auto-sync Party Roles, Transporter & CHA/Forwarder ref_type when Type of Company changes
+      if (name === 'customer_category') {
+        const nextRoles = { ...(prev.party_roles || {}) };
+        if (val === 'CHA' || val === 'FORWARDER' || val === 'CHA_FORWARDER') {
+          nextRoles.is_cha_forwarder = true;
+          const mappedRefType = val === 'CHA' ? 'CHA' : val === 'FORWARDER' ? 'Forwarder' : 'CHA / Forwarder';
+          if (!prev.ref_type || ['CHA', 'Forwarder', 'CHA / Forwarder'].includes(prev.ref_type)) {
+            updated.ref_type = mappedRefType;
+          }
+        } else if (val === 'CONSIGNOR_CONSIGNEE' || val === 'BOTH') {
+          nextRoles.is_consignor = true;
+          nextRoles.is_consignee = true;
+        } else if (val === 'TRANSPORTER') {
+          updated.party_category = 'TRANSPORTER';
+          updated.ledger_group = 'Sundry Creditors';
+          nextRoles.is_vehicle_owner = true;
+        }
+        updated.party_roles = nextRoles;
+      }
+
       return updated;
     });
+
+    // Auto-fill Courier City & State when 6-digit Courier Pincode is entered
+    if (name === 'courier_pincode') {
+      const cleanPin = String(val || '').replace(/\D/g, '').slice(0, 6);
+      if (cleanPin.length === 6) {
+        fetch(`https://api.postalpincode.in/pincode/${cleanPin}`)
+          .then((r) => r.json())
+          .then((arr) => {
+            const po = arr?.[0]?.PostOffice?.[0];
+            if (po) {
+              setFormData((prev) =>
+                prev.courier_same_as_gst
+                  ? prev
+                  : {
+                      ...prev,
+                      courier_city: prev.courier_city || po.District || po.Block || '',
+                      courier_state: prev.courier_state || po.State || '',
+                    }
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    }
 
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: null }));
@@ -883,8 +958,16 @@ export const CustomerFormModal = ({
       }
 
       if (createdCustomer?._id && pendingConsignorIds.length > 0) {
+        const isChaParent =
+          ['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(formData.customer_category) ||
+          Boolean(formData.party_roles?.is_cha_forwarder);
         for (const pcId of pendingConsignorIds) {
-          await consignorService.updateConsignor(pcId, { customer_id: createdCustomer._id }).catch(() => {});
+          await consignorService
+            .updateConsignor(pcId, {
+              customer_id: createdCustomer._id,
+              ...(isChaParent ? { parent_billing_party: createdCustomer._id } : {}),
+            })
+            .catch(() => {});
         }
       }
 
@@ -1223,7 +1306,7 @@ export const CustomerFormModal = ({
 
                 <div className="form-grid-row" style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr 1.2fr', gap: '10px' }}>
                   <div className="form-group-field">
-                    <label className="field-label">Customer Code</label>
+                    <label className="field-label"><span>Customer Code <FieldHelp title="Customer Code" text={FIELD_HELP.customer.code} /></span></label>
                     <input
                       type="text"
                       name="code"
@@ -1236,7 +1319,7 @@ export const CustomerFormModal = ({
 
                   <div className="form-group-field">
                     <label className="field-label">
-                      Legal / Company Name <span className="required-star">*</span>
+                      <span>Legal / Company Name <span className="required-star">*</span> <FieldHelp title="Legal Name" text={FIELD_HELP.customer.name} /></span>
                     </label>
                     <input
                       type="text"
@@ -1251,7 +1334,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Common / Trade Name</label>
+                    <label className="field-label"><span>Common / Trade Name <FieldHelp title="Trade Name" text={FIELD_HELP.customer.commonName} /></span></label>
                     <input
                       type="text"
                       name="common_name"
@@ -1265,24 +1348,32 @@ export const CustomerFormModal = ({
 
                 <div className="form-grid-row" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 0.7fr', gap: '10px' }}>
                   <div className="form-group-field">
-                    <label className="field-label">Customer Category (Exim)</label>
+                    <label className="field-label"><span>Customer Category (Exim) <FieldHelp title="Exim Category" text={FIELD_HELP.customer.category} /></span></label>
                     <select
                       name="customer_category"
                       value={formData.customer_category}
                       onChange={handleChange}
                       className="field-input font-bold"
                     >
-                      <option value="EXPORTER">Exporter</option>
-                      <option value="IMPORTER">Importer</option>
-                      <option value="BOTH">Importer &amp; Exporter (Both)</option>
-                      <option value="CHA_FORWARDER">CHA / Forwarder</option>
+                      <option value="CONSIGNOR_CONSIGNEE">Consignor / Consignee</option>
+                      <option value="BOTH">Consignor &amp; Consignee (Both)</option>
+                      <option value="CHA">CHA</option>
+                      <option value="FORWARDER">Forwarder</option>
                       <option value="DOMESTIC">Domestic Cargo Party</option>
+                      <option value="TRANSPORTER">Transporter</option>
                       <option value="OTHER">Other</option>
+                      {['EXPORTER', 'IMPORTER', 'CHA_FORWARDER'].includes(formData.customer_category) && (
+                        <option value={formData.customer_category}>
+                          {formData.customer_category === 'CHA_FORWARDER'
+                            ? 'CHA / Forwarder (Legacy)'
+                            : formData.customer_category}
+                        </option>
+                      )}
                     </select>
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Party / Fleet Role</label>
+                    <label className="field-label"><span>Party / Fleet Role <FieldHelp title="Party Role" text={FIELD_HELP.customer.fleetRole} /></span></label>
                     <select
                       name="party_category"
                       value={formData.party_category}
@@ -1297,7 +1388,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Account / Ledger Group</label>
+                    <label className="field-label"><span>Account / Ledger Group <FieldHelp title="Ledger Group" text={FIELD_HELP.customer.ledgerGroup} /></span></label>
                     <select
                       name="ledger_group"
                       value={formData.ledger_group || 'Sundry Debtors'}
@@ -1312,7 +1403,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Common Area Name</label>
+                    <label className="field-label"><span>Common Area Name <FieldHelp title="Area Name" text={FIELD_HELP.customer.areaName} /></span></label>
                     <input
                       type="text"
                       name="area_name"
@@ -1324,7 +1415,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Area Code</label>
+                    <label className="field-label"><span>Area Code <FieldHelp title="Area Code" text={FIELD_HELP.customer.areaCode} /></span></label>
                     <input
                       type="text"
                       name="area_code"
@@ -1343,7 +1434,7 @@ export const CustomerFormModal = ({
 
                 <div className="form-group-field">
                   <label className="field-label">
-                    GST / Registered Address
+                    <span>GST / Registered Address <FieldHelp title="GST Address" text={FIELD_HELP.customer.gstAddress} /></span>
                     <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600, marginLeft: '6px' }}>
                       (Statutory Tax Invoice / GST Address)
                     </span>
@@ -1466,6 +1557,7 @@ export const CustomerFormModal = ({
                               {
                                 unit_number: `Unit ${nextNum}`,
                                 unit_name: `Plant ${nextNum}`,
+                                short_name: '',
                                 area_name: prev.area_name || '',
                                 area_code: prev.area_code || '',
                                 address: '',
@@ -1514,7 +1606,7 @@ export const CustomerFormModal = ({
                             gap: '6px',
                           }}
                         >
-                          <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.2fr 1fr 0.7fr auto', gap: '6px', alignItems: 'center' }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '0.75fr 1.1fr 1fr 0.9fr 0.65fr auto', gap: '6px', alignItems: 'center' }}>
                             <SelectWithOther
                               className="field-input font-mono font-bold"
                               style={{ background: '#FFFFFF' }}
@@ -1539,6 +1631,19 @@ export const CustomerFormModal = ({
                               onChange={(e) => {
                                 const list = [...formData.factory_addresses];
                                 list[faIdx] = { ...list[faIdx], unit_name: e.target.value };
+                                setFormData((prev) => ({ ...prev, factory_addresses: list }));
+                              }}
+                            />
+                            <input
+                              type="text"
+                              className="field-input font-bold"
+                              style={{ background: '#FFFFFF' }}
+                              placeholder="Company Short Name"
+                              maxLength={60}
+                              value={fa.short_name || ''}
+                              onChange={(e) => {
+                                const list = [...formData.factory_addresses];
+                                list[faIdx] = { ...list[faIdx], short_name: e.target.value };
                                 setFormData((prev) => ({ ...prev, factory_addresses: list }));
                               }}
                             />
@@ -1675,75 +1780,133 @@ export const CustomerFormModal = ({
                   )}
                 </div>
 
-                {/* Multiple Linked Consignors & Consignees for Customer */}
-                <div className="form-group-field">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px' }}>
-                    <label className="field-label" style={{ margin: 0 }}>
-                      Linked Consignors &amp; Consignees ({linkedConsignors.length})
-                      <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
-                        Auto-shown on Booking &amp; LR when Customer selected
-                      </span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setShowConsignorModal(true)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '4px 10px',
-                        borderRadius: '7px',
-                        border: '1px solid #93C5FD',
-                        background: '#EFF6FF',
-                        color: '#1D4ED8',
-                        fontSize: '0.73rem',
-                        fontWeight: 800,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <Plus size={13} />
-                      <span>Add Consignor / Consignee</span>
-                    </button>
-                  </div>
-
-                  {linkedConsignors.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                      {linkedConsignors.map((cc) => (
-                        <div
-                          key={cc._id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '8px',
-                            background: '#F8FAFC',
-                            border: '1px solid #CBD5E1',
-                            borderRadius: '8px',
-                            padding: '6px 10px',
-                            fontSize: '0.76rem',
-                          }}
-                        >
-                          <div>
-                            <strong style={{ color: '#0F172A' }}>{cc.name}</strong>
-                            <span style={{ marginLeft: '6px', fontSize: '0.69rem', fontWeight: 800, color: '#1D4ED8', background: '#DBEAFE', padding: '1px 6px', borderRadius: '999px' }}>
-                              {cc.party_role}
-                            </span>
-                            {(cc.address || cc.city) && (
-                              <div style={{ fontSize: '0.71rem', color: '#475569', marginTop: '2px' }}>
-                                {[cc.address, cc.city, cc.state, cc.pincode].filter(Boolean).join(', ')}
-                                {cc.gstin ? ` • GSTIN: ${cc.gstin}` : ''}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
+                {/* Conditional Consignor / Consignee Sub-Section:
+                    Case A (Direct Customer): Auto-populates self as Consignor/Consignee — sub-section hidden.
+                    Case B (CHA / Forwarder): Shows Sub-Clients / Consignors & Consignees with Factory Units & Parent CHA Billing link. */}
+                {(['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(formData.customer_category) ||
+                  Boolean(formData.party_roles?.is_cha_forwarder)) ? (
+                  <div className="form-group-field">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px' }}>
+                      <label className="field-label" style={{ margin: 0 }}>
+                        Sub-Clients / Linked Consignors &amp; Consignees ({linkedConsignors.length})
+                        <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
+                          CHA/Forwarder sub-clients (LRs auto-bill to {formData.name || 'this CHA/Forwarder'})
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingConsignorRecord(null);
+                          setShowConsignorModal(true);
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '4px 10px',
+                          borderRadius: '7px',
+                          border: '1px solid #93C5FD',
+                          background: '#EFF6FF',
+                          color: '#1D4ED8',
+                          fontSize: '0.73rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Plus size={13} />
+                        <span>Add Consignor / Consignee</span>
+                      </button>
                     </div>
-                  ) : (
-                    <p style={{ margin: 0, fontSize: '0.74rem', color: '#94A3B8', fontStyle: 'italic' }}>
-                      No linked Consignor / Consignee yet. Add multiple dispatch/delivery parties here or via &ldquo;+&rdquo; in Booking/LR.
-                    </p>
-                  )}
-                </div>
+
+                    {linkedConsignors.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {linkedConsignors.map((cc) => (
+                          <div
+                            key={cc._id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              background: '#F8FAFC',
+                              border: '1px solid #CBD5E1',
+                              borderRadius: '8px',
+                              padding: '8px 10px',
+                              fontSize: '0.76rem',
+                            }}
+                          >
+                            <div style={{ flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <strong style={{ color: '#0F172A' }}>{cc.name}</strong>
+                                <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#1D4ED8', background: '#DBEAFE', padding: '1px 6px', borderRadius: '999px' }}>
+                                  {cc.party_role}
+                                </span>
+                                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: '#6D28D9', background: '#F3E8FF', padding: '1px 6px', borderRadius: '999px' }}>
+                                  Billing → {cc.billing_party_name || formData.name || 'Parent CHA'}
+                                </span>
+                              </div>
+                              {(cc.address || cc.city) && (
+                                <div style={{ fontSize: '0.71rem', color: '#475569', marginTop: '2px' }}>
+                                  {[cc.address, cc.city, cc.state, cc.pincode].filter(Boolean).join(', ')}
+                                  {cc.gstin ? ` • GSTIN: ${cc.gstin}` : ''}
+                                </div>
+                              )}
+                              {Array.isArray(cc.factory_addresses) && cc.factory_addresses.length > 0 && (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '5px' }}>
+                                  {cc.factory_addresses.map((fa, fIdx) => (
+                                    <span
+                                      key={fIdx}
+                                      style={{
+                                        fontSize: '0.67rem',
+                                        fontWeight: 700,
+                                        background: '#FFFBEB',
+                                        color: '#92400E',
+                                        border: '1px solid #FDE68A',
+                                        padding: '1px 6px',
+                                        borderRadius: '6px',
+                                      }}
+                                    >
+                                      {fa.unit_number || `Unit ${fIdx + 1}`}: {fa.unit_name || fa.short_name || fa.city || 'Factory'}
+                                      {fa.short_name ? ` (${fa.short_name})` : ''}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingConsignorRecord(cc);
+                                setShowConsignorModal(true);
+                              }}
+                              style={{
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                border: '1px solid #CBD5E1',
+                                background: '#FFFFFF',
+                                color: '#334155',
+                                fontSize: '0.69rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                            >
+                              Edit / Factory
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p style={{ margin: 0, fontSize: '0.74rem', color: '#94A3B8', fontStyle: 'italic' }}>
+                        No sub-clients added under this CHA / Forwarder yet. Click &ldquo;+ Add Consignor / Consignee&rdquo; to register clients and their factory units.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ background: '#ECFDF5', border: '1px solid #A7F3D0', borderRadius: '9px', padding: '8px 11px', fontSize: '0.74rem', color: '#065F46', fontWeight: 600 }}>
+                    <strong>Direct Consignor / Consignee Mode:</strong> This customer&apos;s own company details &amp; factory units will automatically populate as the Consignor / Consignee in Booking &amp; LR.
+                  </div>
+                )}
 
                 {/* 4-Way Operation-Aware Party Link Matrix (Export / Import / Domestic -> Auto-fills All 4 in Booking & LR) */}
                 <div className="form-group-field" style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '10px', padding: '10px' }}>
@@ -2001,11 +2164,22 @@ export const CustomerFormModal = ({
                               (!customerToEdit || c._id !== customerToEdit._id) &&
                               c.name.trim().toLowerCase() === val.trim().toLowerCase()
                           );
+                          const autoRefType =
+                            !prev.ref_type && matched
+                              ? matched.customer_category === 'CHA'
+                                ? 'CHA'
+                                : matched.customer_category === 'FORWARDER'
+                                  ? 'Forwarder'
+                                  : matched.customer_category === 'CHA_FORWARDER' || matched.party_roles?.is_cha_forwarder
+                                    ? 'CHA / Forwarder'
+                                    : prev.ref_type
+                              : prev.ref_type;
                           setFormData((prev) => ({
                             ...prev,
                             ref_company_name: val,
                             referred_by: matched ? matched._id : '',
                             referred_by_name: matched ? matched.name : val.trim(),
+                            ref_type: autoRefType || prev.ref_type,
                             ...(prev.billing_mode === 'REFERRED_PARTY' && matched
                               ? {
                                   billing_party: matched._id,
@@ -2092,7 +2266,7 @@ export const CustomerFormModal = ({
 
                 <div className="form-grid-row form-grid-city-state-code">
                   <div className="form-group-field">
-                    <label className="field-label">City</label>
+                    <label className="field-label"><span>City <FieldHelp title="City" text={FIELD_HELP.customer.city} /></span></label>
                     <input
                       type="text"
                       name="city"
@@ -2104,7 +2278,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">State</label>
+                    <label className="field-label"><span>State <FieldHelp title="State" text={FIELD_HELP.customer.state} /></span></label>
                     <input
                       type="text"
                       name="state"
@@ -2116,7 +2290,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">State Code (2 Digits)</label>
+                    <label className="field-label"><span>State Code (2 Digits) <FieldHelp title="GST State Code" text={FIELD_HELP.customer.stateCode} /></span></label>
                     <input
                       type="text"
                       name="state_code"
@@ -2381,7 +2555,10 @@ export const CustomerFormModal = ({
 
                 <div className="form-grid-row form-grid-tax">
                   <div className="form-group-field">
-                    <label className="field-label">GSTIN (15 Digits)</label>
+                    <label className="field-label">
+                      GSTIN (15 Digits)
+                      <FieldHelp title="GST Identification Number" text="15-character Goods & Services Tax number. PAN and State Code are auto-filled from this." />
+                    </label>
                     <input
                       type="text"
                       name="gstin"
@@ -2395,7 +2572,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">PAN NO (10 Digits)</label>
+                    <label className="field-label"><span>PAN NO (10 Digits) <FieldHelp title="PAN Number" text={FIELD_HELP.customer.pan} /></span></label>
                     <input
                       type="text"
                       name="pan_no"
@@ -2409,7 +2586,10 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">TDS Rate</label>
+                    <label className="field-label">
+                      TDS Rate
+                      <FieldHelp title="Tax Deducted at Source" text="Applicable TDS percentage deducted by this party (e.g. 1% for individual, 2% for company, or Nil)." />
+                    </label>
                     <input
                       type="text"
                       name="tds"
@@ -2596,7 +2776,10 @@ export const CustomerFormModal = ({
 
                 <div className="form-grid-row form-grid-2">
                   <div className="form-group-field">
-                    <label className="field-label">Opening Balance [Cr] (₹)</label>
+                    <label className="field-label">
+                      Opening Balance [Cr] (₹)
+                      <FieldHelp title="Credit Opening Balance" text="Amount already owed TO this customer (advance received or credit note balance)." />
+                    </label>
                     <div className="erp-currency-input-group">
                       <span className="currency-prefix-badge cr">Cr ₹</span>
                       <input
@@ -2613,7 +2796,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Opening Balance [Db] (₹)</label>
+                    <label className="field-label"><span>Opening Balance [Db] (₹) <FieldHelp title="Debit Opening Balance" text={FIELD_HELP.customer.openingDb} /></span></label>
                     <div className="erp-currency-input-group">
                       <span className="currency-prefix-badge db">Db ₹</span>
                       <input
@@ -3228,24 +3411,45 @@ export const CustomerFormModal = ({
         <ConsignorFormModal
           isOpen={showConsignorModal}
           isNested={true}
+          editingRecord={editingConsignorRecord}
           defaultRole="Both"
           defaultCustomerId={customerToEdit?._id || ''}
           defaultCustomerName={formData.name || customerToEdit?.name || ''}
+          parentBillingPartyId={
+            (['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(formData.customer_category) ||
+              Boolean(formData.party_roles?.is_cha_forwarder))
+              ? (customerToEdit?._id || '')
+              : ''
+          }
+          parentBillingPartyName={
+            (['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(formData.customer_category) ||
+              Boolean(formData.party_roles?.is_cha_forwarder))
+              ? (formData.name || customerToEdit?.name || '')
+              : ''
+          }
           customersList={referenceOptions}
-          onClose={() => setShowConsignorModal(false)}
-          onSuccess={(createdCC) => {
-            if (!createdCC?._id) return;
+          onClose={() => {
+            setShowConsignorModal(false);
+            setEditingConsignorRecord(null);
+          }}
+          onSuccess={(savedCC) => {
+            if (!savedCC?._id) return;
             setLinkedConsignors((prev) =>
-              prev.some((x) => x._id === createdCC._id) ? prev : [...prev, createdCC]
+              prev.some((x) => x._id === savedCC._id)
+                ? prev.map((x) => (x._id === savedCC._id ? savedCC : x))
+                : [...prev, savedCC]
             );
             setReferenceOptions((prev) =>
-              prev.some((x) => x._id === createdCC._id) ? prev : [createdCC, ...prev]
+              prev.some((x) => x._id === savedCC._id)
+                ? prev.map((x) => (x._id === savedCC._id ? savedCC : x))
+                : [savedCC, ...prev]
             );
             if (!customerToEdit?._id) {
               setPendingConsignorIds((prev) =>
-                prev.includes(createdCC._id) ? prev : [...prev, createdCC._id]
+                prev.includes(savedCC._id) ? prev : [...prev, savedCC._id]
               );
             }
+            setEditingConsignorRecord(null);
           }}
         />
       )}

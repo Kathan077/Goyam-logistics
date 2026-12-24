@@ -15,6 +15,8 @@ import {
 import driverService from '../../services/driver.service';
 import vehicleService from '../../services/vehicle.service';
 import SelectWithOther from '../../components/common/SelectWithOther';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import YearWiseDocumentsPanel, { formatDocDateInput, buildDocRow } from '../../components/common/YearWiseDocumentsPanel';
 import InlineDocUploadChip from '../../components/common/InlineDocUploadChip';
 import './drivers.css';
@@ -953,7 +955,7 @@ export const DriverFormModal = ({
               <div className="driver-form-grid-3">
                 <div className="driver-field-group">
                   <label className="driver-field-label">
-                    <span>Driving Licence No <span className="req">*</span></span>
+                    <span>Driving Licence No <span className="req">*</span> <FieldHelp title="Driving Licence (DL)" text={FIELD_HELP.driver.licenceNo} /></span>
                   </label>
                   <input
                     type="text"
@@ -967,7 +969,7 @@ export const DriverFormModal = ({
 
                 <div className="driver-field-group">
                   <label className="driver-field-label">
-                    <span>Licence Expiry <span className="req">*</span></span>
+                    <span>Licence Expiry <span className="req">*</span> <FieldHelp title="Licence Expiry" text={FIELD_HELP.driver.licenceExpiry} /></span>
                   </label>
                   <input
                     type="date"
@@ -998,7 +1000,7 @@ export const DriverFormModal = ({
 
                 <div className="driver-field-group">
                   <label className="driver-field-label">
-                    <span>Licence Category</span>
+                    <span>Licence Category <FieldHelp title="Licence Category" text={FIELD_HELP.driver.licenceType} /></span>
                   </label>
                   <SelectWithOther
                     className="driver-select"

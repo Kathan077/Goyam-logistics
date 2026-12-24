@@ -42,6 +42,7 @@ const EMPTY_LOCATION_FORM = {
   state: '',
   address: '',
   pincode: '',
+  yards: [],
   has_pd_account: false,
   pd_opening_balance: '0',
   pd_low_alert_threshold: '10000',
@@ -221,6 +222,7 @@ export const LocationsPage = () => {
       state: loc.state || '',
       address: loc.address || '',
       pincode: loc.pincode || '',
+      yards: Array.isArray(loc.yards) ? loc.yards.map((y) => ({ ...y })) : [],
       has_pd_account: Boolean(loc.has_pd_account),
       pd_opening_balance: String(loc.pd_opening_balance ?? 0),
       pd_low_alert_threshold: String(loc.pd_low_alert_threshold ?? 10000),
@@ -319,6 +321,16 @@ export const LocationsPage = () => {
         state: locationForm.state.trim(),
         address: locationForm.address.trim(),
         pincode: locationForm.pincode.trim(),
+        yards: (Array.isArray(locationForm.yards) ? locationForm.yards : [])
+          .filter((y) => y && String(y.yard_name || '').trim())
+          .map((y) => ({
+            yard_name: String(y.yard_name || '').trim(),
+            yard_code: String(y.yard_code || '').trim().toUpperCase(),
+            address: String(y.address || '').trim(),
+            contact_person: String(y.contact_person || '').trim(),
+            contact_no: String(y.contact_no || '').trim(),
+            isActive: y.isActive !== false,
+          })),
         has_pd_account: Boolean(locationForm.has_pd_account),
         pd_opening_balance: parseFloat(locationForm.pd_opening_balance) || 0,
         pd_low_alert_threshold: parseFloat(locationForm.pd_low_alert_threshold) || 10000,
@@ -1194,6 +1206,119 @@ export const LocationsPage = () => {
                         }
                         placeholder="Terminal gate, highway corridor, landmark..."
                       />
+                    </div>
+                    <div style={{ gridColumn: '1 / -1', background: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '8px', padding: '10px 12px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                        <span style={{ fontWeight: 800, fontSize: '13px', color: '#0F172A' }}>
+                          Yards Under This Location ({(locationForm.yards || []).length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLocationForm((prev) => ({
+                              ...prev,
+                              yards: [
+                                ...(Array.isArray(prev.yards) ? prev.yards : []),
+                                { yard_name: '', yard_code: '', address: '', contact_person: '', contact_no: '', isActive: true },
+                              ],
+                            }))
+                          }
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            border: '1px solid #FDBA74',
+                            background: '#FFF7ED',
+                            color: '#C2410C',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Plus size={13} /> Add Yard
+                        </button>
+                      </div>
+                      {Array.isArray(locationForm.yards) && locationForm.yards.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                          {locationForm.yards.map((y, yIdx) => (
+                            <div
+                              key={`yard-${yIdx}`}
+                              style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.7fr 1.3fr 0.9fr auto', gap: '6px', alignItems: 'center' }}
+                            >
+                              <input
+                                className="ops-input"
+                                type="text"
+                                placeholder="Yard Name *"
+                                value={y.yard_name || ''}
+                                onChange={(e) => {
+                                  const next = [...locationForm.yards];
+                                  next[yIdx] = { ...next[yIdx], yard_name: e.target.value };
+                                  setLocationForm((prev) => ({ ...prev, yards: next }));
+                                }}
+                              />
+                              <input
+                                className="ops-input font-mono"
+                                type="text"
+                                placeholder="Code"
+                                value={y.yard_code || ''}
+                                onChange={(e) => {
+                                  const next = [...locationForm.yards];
+                                  next[yIdx] = { ...next[yIdx], yard_code: e.target.value.toUpperCase() };
+                                  setLocationForm((prev) => ({ ...prev, yards: next }));
+                                }}
+                              />
+                              <input
+                                className="ops-input"
+                                type="text"
+                                placeholder="Yard Address / Gate"
+                                value={y.address || ''}
+                                onChange={(e) => {
+                                  const next = [...locationForm.yards];
+                                  next[yIdx] = { ...next[yIdx], address: e.target.value };
+                                  setLocationForm((prev) => ({ ...prev, yards: next }));
+                                }}
+                              />
+                              <input
+                                className="ops-input"
+                                type="text"
+                                placeholder="Contact / Phone"
+                                value={y.contact_no || ''}
+                                onChange={(e) => {
+                                  const next = [...locationForm.yards];
+                                  next[yIdx] = { ...next[yIdx], contact_no: e.target.value };
+                                  setLocationForm((prev) => ({ ...prev, yards: next }));
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLocationForm((prev) => ({
+                                    ...prev,
+                                    yards: (prev.yards || []).filter((_, i) => i !== yIdx),
+                                  }))
+                                }
+                                style={{
+                                  background: '#FEF2F2',
+                                  border: '1px solid #FECACA',
+                                  color: '#DC2626',
+                                  borderRadius: '6px',
+                                  padding: '6px',
+                                  cursor: 'pointer',
+                                }}
+                                title="Remove Yard"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '12px', color: '#64748B', fontStyle: 'italic' }}>
+                          No yards added under this location yet. Click "+ Add Yard" to add yards for dropdown selection.
+                        </div>
+                      )}
                     </div>
                     <div style={{ gridColumn: '1 / -1', background: '#F0FDF4', border: '1px solid #BBF7D0', borderRadius: '8px', padding: '10px 12px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', alignItems: 'center' }}>
                       <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800, color: '#166534', cursor: 'pointer', fontSize: '13px' }}>

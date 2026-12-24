@@ -44,6 +44,8 @@ import ExpenseHeadQuickModal from '../../components/common/ExpenseHeadQuickModal
 import RouteMovementFields from '../../components/common/RouteMovementFields';
 import RouteEstimatorWidget from '../../components/common/RouteEstimatorWidget';
 import SelectWithOther from '../../components/common/SelectWithOther';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import { validateContainerFormat } from '../../utils/containerValidator';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../bookings/booking.css';
@@ -908,6 +910,7 @@ export const CreateLRModal = ({
       ...prev,
       booking_container_line_id: line._id || '',
       container_no: line.container_size === 'Loose' ? '' : (line.container_no || ''),
+      container_location: line.container_location || prev.container_location || '',
       container_allocation_status: line.container_no || line.container_size === 'Loose' ? 'Allocated' : 'Pending',
       container_size: line.container_size || prev.container_size || '20 ft',
       container_type: line.container_type || prev.container_type || 'Dry',
@@ -1135,6 +1138,7 @@ export const CreateLRModal = ({
             ? 'Loose'
             : (bookingObj.container_size || bookingObj.container_lines?.[0]?.container_size || prev.container_size),
         container_type: bookingObj.container_type || bookingObj.container_lines?.[0]?.container_type || prev.container_type,
+        container_location: bkFirstPending?.container_location || bookingObj.container_location || prev.container_location || '',
         container_category: resolvedCategory,
         container_status: resolvedCategory === 'EX' ? 'Empty' : 'Loaded',
         payload_capacity: bookingObj.payload_capacity || bookingObj.container_lines?.[0]?.payload_capacity || bookingObj.container_lines?.[0]?.max_gross_weight || prev.payload_capacity || '',
@@ -2887,9 +2891,11 @@ export const CreateLRModal = ({
                                     typeof cObj.referred_by === 'object' && cObj.referred_by
                                       ? cObj.referred_by
                                       : customers.find((x) => x._id === cObj.referred_by);
-                                  const useRefBilling = cObj.billing_mode === 'REFERRED_PARTY' && refObj;
-                                  const bpId = useRefBilling ? refObj._id : (cObj.billing_party?._id || cObj.billing_party || cObj._id);
-                                  const bpName = useRefBilling ? refObj.name : (cObj.billing_party_name || cObj.name || '');
+                                  const useRefBilling = cObj.billing_mode === 'REFERRED_PARTY' && (refObj || cObj.ref_company_name || cObj.referred_by_name);
+                                  const bpId = useRefBilling ? (refObj?._id || '') : (cObj.billing_party?._id || cObj.billing_party || cObj._id);
+                                  const bpName = useRefBilling
+                                    ? (refObj?.name || cObj.ref_company_name || cObj.referred_by_name || cObj.billing_party_name || cObj.name || '')
+                                    : (cObj.billing_party_name || cObj.name || '');
                                   const bpGstin = useRefBilling ? (refObj.gstin || '') : (cObj.billing_party_gstin || cObj.gstin || '');
                                   const bpPan = useRefBilling ? (refObj.pan_no || '') : (cObj.billing_party_pan || cObj.pan_no || '');
                                   const bpAddr = useRefBilling ? (refObj.address || '') : (cObj.billing_party_address || cObj.address || '');
@@ -2973,7 +2979,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label">Booking No (Line Ref)</label>
+                    <label className="form-label"><span>Booking No (Line Ref) <FieldHelp title="Booking Reference" text={FIELD_HELP.lr.booking} /></span></label>
                     <span className="lr-tag lr-tag-booking">Booking</span>
                   </div>
                   <input
@@ -3299,7 +3305,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Movement Book Type">Book Type</label>
+                    <label className="form-label" title="Movement Book Type"><span>Book Type <FieldHelp title="Book Type" text={FIELD_HELP.booking.bookType} /></span></label>
                     <span className="lr-tag lr-tag-booking">Booking</span>
                   </div>
                   <SelectWithOther
@@ -3340,7 +3346,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Export / Import / Domestic">Operation Type</label>
+                    <label className="form-label" title="Export / Import / Domestic"><span>Operation Type <FieldHelp title="Operation Type" text={FIELD_HELP.booking.operationType} /></span></label>
                     <span className="lr-tag lr-tag-booking">Booking</span>
                   </div>
                   <select
@@ -3397,7 +3403,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Accounting Financial Year">Fin. Year</label>
+                    <label className="form-label" title="Accounting Financial Year"><span>Fin. Year <FieldHelp title="Financial Year" text={FIELD_HELP.booking.fy} /></span></label>
                   </div>
                   <SelectWithOther
                     className="form-select font-mono font-bold"
@@ -3552,7 +3558,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Container Status">Cont. Status</label>
+                    <label className="form-label" title="Container Status"><span>Cont. Status <FieldHelp title="Container Status" text={FIELD_HELP.lr.containerStatus} /></span></label>
                   </div>
                   <SelectWithOther
                     className="form-select font-bold"
@@ -3631,7 +3637,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Vehicle Registration Number">Truck No <span className="req">*</span></label>
+                    <label className="form-label" title="Vehicle Registration Number"><span>Truck No <span className="req">*</span> <FieldHelp title="Truck Plate No." text={FIELD_HELP.vehicle.regNo} /></span></label>
                     <span className="lr-tag lr-tag-req">Req</span>
                   </div>
                   <input
@@ -3646,7 +3652,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Vehicle Axle / Size Class">Truck Size</label>
+                    <label className="form-label" title="Vehicle Axle / Size Class"><span>Truck Size <FieldHelp title="Truck Size" text={FIELD_HELP.vehicle.truckSize} /></span></label>
                   </div>
                   <SelectWithOther
                     className="form-select font-bold"
@@ -4342,6 +4348,38 @@ export const CreateLRModal = ({
                           );
                           if (matched) {
                             const formattedAddr = [matched.address, matched.city, matched.state, matched.pincode].filter(Boolean).join(', ');
+                            const parentChaObj =
+                              (typeof matched.billing_party === 'object' && matched.billing_party?._id ? matched.billing_party : null) ||
+                              (Array.isArray(matched.linked_customers)
+                                ? matched.linked_customers.find(
+                                    (lc) =>
+                                      typeof lc === 'object' &&
+                                      (['CHA', 'FORWARDER', 'CHA_FORWARDER'].includes(lc.customer_category) || lc.party_roles?.is_cha_forwarder)
+                                  )
+                                : null);
+                            const chaBillingPatch =
+                              parentChaObj
+                                ? {
+                                    billing_mode: 'CUSTOM_BILLING_PARTY',
+                                    billing_party: parentChaObj._id,
+                                    billing_party_name: parentChaObj.name || matched.billing_party_name || '',
+                                    billing_party_gstin: parentChaObj.gstin || matched.billing_party_gstin || '',
+                                    billing_party_pan: parentChaObj.pan_no || matched.billing_party_pan || '',
+                                    billing_party_address: parentChaObj.address || matched.billing_party_address || '',
+                                    billing_party_state_code: parentChaObj.state_code || matched.billing_party_state_code || '',
+                                  }
+                                : matched.billing_mode === 'CUSTOM_BILLING_PARTY' && matched.billing_party_name
+                                  ? {
+                                      billing_mode: 'CUSTOM_BILLING_PARTY',
+                                      billing_party: typeof matched.billing_party === 'string' ? matched.billing_party : (matched.billing_party?._id || ''),
+                                      billing_party_name: matched.billing_party_name || '',
+                                      billing_party_gstin: matched.billing_party_gstin || '',
+                                      billing_party_pan: matched.billing_party_pan || '',
+                                      billing_party_address: matched.billing_party_address || '',
+                                      billing_party_state_code: matched.billing_party_state_code || '',
+                                    }
+                                  : {};
+
                             setFormData((prev) => ({
                               ...prev,
                               [`${prefix}_id`]: matched._id,
@@ -4351,6 +4389,7 @@ export const CreateLRModal = ({
                               [`${prefix}_state`]: matched.state || '',
                               [`${prefix}_gstin`]: matched.gstin || '',
                               [`${prefix}_mobile`]: matched.mobile || '',
+                              ...chaBillingPatch,
                             }));
                           } else {
                             setFormData((prev) => ({
@@ -4362,6 +4401,13 @@ export const CreateLRModal = ({
                         }}
                       >
                         <option value="">-- Select {roleLabel} --</option>
+                        {selectVal &&
+                          !linked.some((c) => c._id === selectVal) &&
+                          !others.some((c) => c._id === selectVal) && (
+                            <option value={selectVal}>
+                              {formData[prefix] || selectVal}
+                            </option>
+                          )}
                         {linked.length > 0 && (
                           <optgroup label="Linked to Customer">
                             {linked.map((c) => (
@@ -4396,11 +4442,21 @@ export const CreateLRModal = ({
                 const bkCustId =
                   typeof selectedBooking?.customer === 'object'
                     ? selectedBooking.customer?._id
-                    : selectedBooking?.customer;
+                    : selectedBooking?.customer || formData.customer;
                 const linkedCust =
                   customers.find((c) => c._id === bkCustId) ||
                   (typeof selectedBooking?.customer === 'object' ? selectedBooking.customer : null);
-                const units = Array.isArray(linkedCust?.factory_addresses) ? linkedCust.factory_addresses : [];
+                const linkedCnor = allUnifiedParties.find((p) => p._id === formData.consignor_id);
+                const linkedCnee = allUnifiedParties.find((p) => p._id === formData.consignee_id);
+                const units = [
+                  ...(Array.isArray(linkedCust?.factory_addresses) ? linkedCust.factory_addresses.map((u) => ({ ...u, _source: linkedCust.name })) : []),
+                  ...(linkedCnor && linkedCnor._id !== linkedCust?._id && Array.isArray(linkedCnor.factory_addresses)
+                    ? linkedCnor.factory_addresses.map((u) => ({ ...u, _source: linkedCnor.name }))
+                    : []),
+                  ...(linkedCnee && linkedCnee._id !== linkedCust?._id && linkedCnee._id !== linkedCnor?._id && Array.isArray(linkedCnee.factory_addresses)
+                    ? linkedCnee.factory_addresses.map((u) => ({ ...u, _source: linkedCnee.name }))
+                    : []),
+                ];
 
                 const handleLRUnitPick = (e) => {
                   const unitNo = e.target.value;

@@ -15,6 +15,8 @@ import {
 import AppLayout from '../../components/layout/AppLayout';
 import { useAuth } from '../../context/AuthContext';
 import settingService from '../../services/setting.service';
+import FieldHelp from '../../components/common/FieldHelp';
+import FIELD_HELP from '../../utils/fieldHelpTexts';
 import '../bookings/booking.css';
 import '../opsModules.css';
 
@@ -271,7 +273,7 @@ export const SystemSettingsPage = () => {
                 style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}
               >
                 <div>
-                  <label className="ops-label">Container Register Retention Days (30–60) *</label>
+                  <label className="ops-label"><span>Container Register Retention Days (30–60) * <FieldHelp title="Retention Window" text={FIELD_HELP.settings.retentionDefault} /></span></label>
                   <input
                     className="ops-input"
                     type="number"
@@ -285,7 +287,7 @@ export const SystemSettingsPage = () => {
                 </div>
 
                 <div>
-                  <label className="ops-label">Booking Sequence Prefix (1–6 chars) *</label>
+                  <label className="ops-label"><span>Booking Sequence Prefix (1–6 chars) * <FieldHelp title="Booking Prefix" text={FIELD_HELP.settings.prefixes} /></span></label>
                   <input
                     className="ops-input"
                     type="text"
@@ -300,7 +302,7 @@ export const SystemSettingsPage = () => {
                 </div>
 
                 <div>
-                  <label className="ops-label">LR Sequence Prefix (1–6 chars) *</label>
+                  <label className="ops-label"><span>LR Sequence Prefix (1–6 chars) * <FieldHelp title="LR Prefix" text={FIELD_HELP.settings.prefixes} /></span></label>
                   <input
                     className="ops-input"
                     type="text"

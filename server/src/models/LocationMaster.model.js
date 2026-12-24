@@ -2,6 +2,21 @@ import mongoose from 'mongoose';
 import { ALL_LOCATION_TYPES, LOCATION_TYPES } from '../constants/statuses.js';
 
 /**
+ * Embedded Yard Sub-schema under a Location (multiple yards per Location/Port/ICD)
+ */
+const locationYardSchema = new mongoose.Schema(
+  {
+    yard_name: { type: String, required: true, trim: true },
+    yard_code: { type: String, trim: true, uppercase: true, default: '' },
+    address: { type: String, trim: true, default: '' },
+    contact_person: { type: String, trim: true, default: '' },
+    contact_no: { type: String, trim: true, default: '' },
+    isActive: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
+
+/**
  * Location Master Schema based on SRS Section 3.3, 4.5 & Section 7
  */
 const locationMasterSchema = new mongoose.Schema(
@@ -42,6 +57,10 @@ const locationMasterSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    yards: {
+      type: [locationYardSchema],
+      default: [],
+    },
     has_pd_account: {
       type: Boolean,
       default: false,
@@ -81,7 +100,7 @@ const locationMasterSchema = new mongoose.Schema(
 locationMasterSchema.index({ name: 1, city: 1 }, { unique: true });
 
 // Text index for autocomplete & search
-locationMasterSchema.index({ name: 'text', city: 'text' });
+locationMasterSchema.index({ name: 'text', city: 'text', 'yards.yard_name': 'text' });
 
 export const LocationMaster = mongoose.model('LocationMaster', locationMasterSchema);
 export default LocationMaster;

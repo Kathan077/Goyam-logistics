@@ -38,7 +38,13 @@ export const getLocations = async (req, res, next) => {
 
     if (req.query.search && req.query.search.trim()) {
       const searchRegex = safeRegex(req.query.search);
-      query.$or = [{ name: searchRegex }, { city: searchRegex }, { state: searchRegex }, { pincode: searchRegex }];
+      query.$or = [
+        { name: searchRegex },
+        { city: searchRegex },
+        { state: searchRegex },
+        { pincode: searchRegex },
+        { 'yards.yard_name': searchRegex },
+      ];
     }
 
     const [locations, total] = await Promise.all([

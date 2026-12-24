@@ -15,6 +15,9 @@ import bookingService from '../../services/booking.service';
 import { useAuth } from '../../context/AuthContext';
 import SelectWithOther from '../../components/common/SelectWithOther';
 import RouteMovementFields from '../../components/common/RouteMovementFields';
+import FieldHelp from '../../components/common/FieldHelp';
+import QuickAddMasterButton from '../../components/common/QuickAddMasterButton';
+import CustomerFormModal from '../masters/CustomerFormModal';
 import { getCurrentFinancialYear, getFinancialYearOptions } from '../../utils/financialYear';
 import '../opsModules.css';
 
@@ -99,6 +102,7 @@ export const InquiryFormModal = ({
   const canManageRates = Boolean(isAdmin || user?.permissions?.admin_controls?.can_manage_quotations);
   const isEditMode = Boolean(editingInquiry?._id);
   const defaultFY = getCurrentFinancialYear();
+  const [isQuickCustomerOpen, setIsQuickCustomerOpen] = useState(false);
 
   const [customers, setCustomers] = useState([]);
   const [nextQuotationPreview, setNextQuotationPreview] = useState('');
@@ -626,7 +630,13 @@ export const InquiryFormModal = ({
               {/* Client & Quotation Meta Row */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '10px', marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed #CBD5E1' }}>
                 <div className="form-field-group" style={{ gridColumn: 'span 2' }}>
-                  <label className="ops-label">Customer Master / Walk-in Client <span className="req">*</span></label>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                    <label className="ops-label" style={{ margin: 0 }}>Customer Master / Walk-in Client <span className="req">*</span></label>
+                    <QuickAddMasterButton
+                      onClick={() => setIsQuickCustomerOpen(true)}
+                      title="Add New Customer to Master"
+                    />
+                  </div>
                   <SelectWithOther
                     className="ops-select font-bold"
                     value={formData.customer}
@@ -664,7 +674,7 @@ export const InquiryFormModal = ({
                 </div>
 
                 <div className="form-field-group" style={{ gridColumn: 'span 2' }}>
-                  <label className="ops-label">Client / Shipper Name <span className="req">*</span></label>
+                  <label className="ops-label"><span>Client / Shipper Name <span className="req">*</span> <FieldHelp title="Client Name" text={FIELD_HELP.inquiry.customer} /></span></label>
                   <input
                     type="text"
                     className="ops-input font-bold"
@@ -686,7 +696,7 @@ export const InquiryFormModal = ({
                 </div>
 
                 <div className="form-field-group">
-                  <label className="ops-label">Quotation Date / FY</label>
+                  <label className="ops-label"><span>Quotation Date / FY <FieldHelp title="Date & Financial Year" text={FIELD_HELP.inquiry.fy} /></span></label>
                   <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '4px' }}>
                     <input
                       type="date"
@@ -711,7 +721,7 @@ export const InquiryFormModal = ({
             {/* 2. Operation (Import/Export) + Gauge (In-Gauge / Out-of-Gauge) + Commodity */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr 0.7fr', gap: '12px', alignItems: 'end', background: '#FFFFFF', border: '1.5px solid #E2E8F0', borderRadius: '12px', padding: '12px' }}>
               <div>
-                <label className="ops-label">Operation (Import / Export / Domestic)</label>
+                <label className="ops-label"><span>Operation (Import / Export / Domestic) <FieldHelp title="Operation Type" text={FIELD_HELP.inquiry.operationType} /></span></label>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
                   {['Export', 'Import', 'Domestic'].map((op) => {
                     const active = formData.operation_type === op;
@@ -1182,6 +1192,26 @@ export const InquiryFormModal = ({
           </div>
         </form>
       </div>
+
+      {isQuickCustomerOpen && (
+        <CustomerFormModal
+          isOpen={isQuickCustomerOpen}
+          onClose={() => setIsQuickCustomerOpen(false)}
+          onSuccess={(created) => {
+            const cust = created?.data || created;
+            if (!cust?._id) return;
+            setCustomers((prev) => [cust, ...prev.filter((c) => c._id !== cust._id)]);
+            setFormData((prev) => ({
+              ...prev,
+              customer: cust._id,
+              customer_name: cust.name || prev.customer_name,
+              customer_mobile: cust.phone || cust.contact_no || prev.customer_mobile,
+              customer_state: cust.state || prev.customer_state,
+            }));
+            setIsQuickCustomerOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 };

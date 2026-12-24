@@ -15,6 +15,10 @@ export const customerService = {
     return api.get('/masters/customers/stats', { params });
   },
 
+  async getNextCustomerCode(params = {}) {
+    return api.get('/masters/customers/next-code', { params });
+  },
+
   /**
    * Fetch single customer by ID with populated recent bookings
    */
