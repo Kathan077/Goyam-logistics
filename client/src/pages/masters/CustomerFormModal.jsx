@@ -1258,7 +1258,7 @@ export const CustomerFormModal = ({
                 {/* 4-Role Checkboxes: Single Master Entry Fulfills Customer / Consignor / Consignee / Billing */}
                 <div style={{ background: '#F8FAFC', border: '1px solid #CBD5E1', borderRadius: '9px', padding: '8px 10px', marginBottom: '10px' }}>
                   <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#475569', marginBottom: '5px', textTransform: 'uppercase' }}>
-                    Active Party Roles (Single Entry Used Everywhere Checked)
+                    Active Party Roles (Single Entry Used Everywhere Checked) <FieldHelp title="Active Party Roles" text={FIELD_HELP.customer.partyRoles} />
                   </div>
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     {[
@@ -1463,7 +1463,7 @@ export const CustomerFormModal = ({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <label className="field-label" style={{ margin: 0, color: '#0369A1' }}>
-                      Courier / Postal Address
+                      <span>Courier / Postal Address <FieldHelp title="Courier / Postal Address" text={FIELD_HELP.customer.courierAddress} /></span>
                       <span style={{ fontSize: '0.66rem', color: '#0284C7', fontWeight: 600, marginLeft: '6px' }}>
                         (For POD &amp; Hard-Copy Bill Dispatch)
                       </span>
@@ -1540,7 +1540,7 @@ export const CustomerFormModal = ({
                 <div className="form-group-field">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px' }}>
                     <label className="field-label" style={{ margin: 0 }}>
-                      Factory / Plant Units ({(formData.factory_addresses || []).length})
+                      <span>Factory / Plant Units ({(formData.factory_addresses || []).length}) <FieldHelp title="Factory / Plant Units" text={FIELD_HELP.customer.factoryUnits} /></span>
                       <span style={{ fontSize: '0.67rem', color: '#64748B', fontWeight: 600 }}>
                         Unit 1, Unit 2, Unit 3... + Area Code (Auto-picks in LR)
                       </span>
@@ -1912,7 +1912,7 @@ export const CustomerFormModal = ({
                 <div className="form-group-field" style={{ background: '#F0F9FF', border: '1px solid #BAE6FD', borderRadius: '10px', padding: '10px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px', gap: '8px', flexWrap: 'wrap' }}>
                     <label className="field-label" style={{ margin: 0, color: '#0369A1' }}>
-                      4-Way Party Link Matrix ({(formData.party_link_rules || []).length})
+                      <span>4-Way Party Link Matrix ({(formData.party_link_rules || []).length}) <FieldHelp title="4-Way Party Link Matrix" text={FIELD_HELP.customer.partyLinkMatrix} /></span>
                       <span style={{ fontSize: '0.67rem', color: '#0284C7', fontWeight: 600, display: 'block' }}>
                         Set Export / Import / Domestic defaults: Customer → Consignor → Consignee → Billing Party
                       </span>
@@ -2104,7 +2104,7 @@ export const CustomerFormModal = ({
                 <div className="form-group-field">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px', gap: '8px', flexWrap: 'wrap' }}>
                     <label className="field-label" style={{ margin: 0 }}>
-                      <span>Referred By / CHA / Forwarder</span>
+                      <span>Referred By / CHA / Forwarder <FieldHelp title="Referred By / CHA / Forwarder" text={FIELD_HELP.customer.referredBy} /></span>
                     </label>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       {formData.ref_company_name && !formData.referred_by && (
@@ -2149,7 +2149,7 @@ export const CustomerFormModal = ({
                   <div className="form-grid-referral-4">
                     <div className="form-group-field">
                       <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
-                        Company Name
+                        <span>Company Name <FieldHelp title="Referring Company" text="Select the CHA, Forwarder, or agent company that referred this customer (or type to auto-register)." /></span>
                       </label>
                       <SelectWithOther
                         name="ref_company_name"
@@ -2164,39 +2164,41 @@ export const CustomerFormModal = ({
                               (!customerToEdit || c._id !== customerToEdit._id) &&
                               c.name.trim().toLowerCase() === val.trim().toLowerCase()
                           );
-                          const autoRefType =
-                            !prev.ref_type && matched
-                              ? matched.customer_category === 'CHA'
-                                ? 'CHA'
-                                : matched.customer_category === 'FORWARDER'
-                                  ? 'Forwarder'
-                                  : matched.customer_category === 'CHA_FORWARDER' || matched.party_roles?.is_cha_forwarder
-                                    ? 'CHA / Forwarder'
-                                    : prev.ref_type
-                              : prev.ref_type;
-                          setFormData((prev) => ({
-                            ...prev,
-                            ref_company_name: val,
-                            referred_by: matched ? matched._id : '',
-                            referred_by_name: matched ? matched.name : val.trim(),
-                            ref_type: autoRefType || prev.ref_type,
-                            ...(prev.billing_mode === 'REFERRED_PARTY' && matched
-                              ? {
-                                  billing_party: matched._id,
-                                  billing_party_name: matched.name || '',
-                                  billing_party_gstin: matched.gstin || '',
-                                  billing_party_pan: matched.pan_no || '',
-                                  billing_party_address: matched.address || '',
-                                  billing_party_city: matched.city || '',
-                                  billing_party_state: matched.state || '',
-                                  billing_party_state_code: matched.state_code || '',
-                                  billing_party_contact_person: matched.contact_person || '',
-                                  billing_party_phone: matched.phone || matched.contact_no || '',
-                                  billing_party_email: matched.email || '',
-                                  billing_party_tds: matched.tds || '',
-                                }
-                              : {}),
-                          }));
+                          setFormData((prev) => {
+                            const autoRefType =
+                              !prev.ref_type && matched
+                                ? matched.customer_category === 'CHA'
+                                  ? 'CHA'
+                                  : matched.customer_category === 'FORWARDER'
+                                    ? 'Forwarder'
+                                    : matched.customer_category === 'CHA_FORWARDER' || matched.party_roles?.is_cha_forwarder
+                                      ? 'CHA / Forwarder'
+                                      : prev.ref_type
+                                : prev.ref_type;
+                            return {
+                              ...prev,
+                              ref_company_name: val,
+                              referred_by: matched ? matched._id : '',
+                              referred_by_name: matched ? matched.name : val.trim(),
+                              ref_type: autoRefType || prev.ref_type,
+                              ...(prev.billing_mode === 'REFERRED_PARTY' && matched
+                                ? {
+                                    billing_party: matched._id,
+                                    billing_party_name: matched.name || '',
+                                    billing_party_gstin: matched.gstin || '',
+                                    billing_party_pan: matched.pan_no || '',
+                                    billing_party_address: matched.address || '',
+                                    billing_party_city: matched.city || '',
+                                    billing_party_state: matched.state || '',
+                                    billing_party_state_code: matched.state_code || '',
+                                    billing_party_contact_person: matched.contact_person || '',
+                                    billing_party_phone: matched.phone || matched.contact_no || '',
+                                    billing_party_email: matched.email || '',
+                                    billing_party_tds: matched.tds || '',
+                                  }
+                                : {}),
+                            };
+                          });
                         }}
                       >
                         <option value="">-- Select Company --</option>
@@ -2212,7 +2214,7 @@ export const CustomerFormModal = ({
 
                     <div className="form-group-field">
                       <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
-                        CHA / Forwarder
+                        <span>CHA / Forwarder <FieldHelp title="Reference Type" text="Role of the referring partner (CHA, Forwarder, Broker/Agent, etc.). Auto-fills when a CHA company is selected." /></span>
                       </label>
                       <SelectWithOther
                         name="ref_type"
@@ -2231,7 +2233,7 @@ export const CustomerFormModal = ({
 
                     <div className="form-group-field">
                       <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
-                        Person
+                        <span>Person <FieldHelp title="Referrer Contact Person" text="Name of the contact person at the referring CHA / Forwarder company." /></span>
                       </label>
                       <input
                         type="text"
@@ -2245,7 +2247,7 @@ export const CustomerFormModal = ({
 
                     <div className="form-group-field">
                       <label className="field-label" style={{ fontSize: '0.66rem', color: '#475569' }}>
-                        Designation
+                        <span>Designation <FieldHelp title="Referrer Designation" text="Job title or role of the referring contact person (e.g. Director, Operations)." /></span>
                       </label>
                       <SelectWithOther
                         name="ref_person_designation"
@@ -2311,7 +2313,7 @@ export const CustomerFormModal = ({
                     <div className="category-header-icon-pill">
                       <Phone size={14} />
                     </div>
-                    <span>2. Contact Communication & Remarks</span>
+                    <span>2. Contact Communication &amp; Remarks <FieldHelp title="Contact Persons & Remarks" text={FIELD_HELP.customer.contactPersons} /></span>
                   </div>
                   <button
                     type="button"
@@ -2389,7 +2391,7 @@ export const CustomerFormModal = ({
 
                 <div className="form-grid-row form-grid-contact-sub" style={{ marginTop: '4px' }}>
                   <div className="form-group-field">
-                    <label className="field-label">Accounts / Billing Email</label>
+                    <label className="field-label"><span>Accounts / Billing Email <FieldHelp title="Accounts / Billing Email" text="Primary email address where invoices, statements, and payment reminders are sent." /></span></label>
                     <input
                       type="email"
                       name="email"
@@ -2402,7 +2404,7 @@ export const CustomerFormModal = ({
                   </div>
 
                   <div className="form-group-field">
-                    <label className="field-label">Remarks / Special Notes</label>
+                    <label className="field-label"><span>Remarks / Special Notes <FieldHelp title="Remarks / Special Notes" text="Internal notes about billing terms, credit days, special handling, or route instructions." /></span></label>
                     <input
                       type="text"
                       name="remarks"
@@ -2422,7 +2424,7 @@ export const CustomerFormModal = ({
                     <div className="category-header-icon-pill" style={{ background: '#FFF7ED', color: '#EA580C' }}>
                       <Truck size={14} />
                     </div>
-                    <span>Owned / Supplied Vehicles ({selectedVehicleIds.length})</span>
+                    <span>Owned / Supplied Vehicles ({selectedVehicleIds.length}) <FieldHelp title="Owned / Supplied Vehicles" text="Attach trucks owned or supplied by this party (syncs both ways with Vehicle Master)." /></span>
                   </div>
                   <span className="category-section-step-pill" style={{ background: '#FFF7ED', color: '#C2410C' }}>
                     Vehicle Master Sync
@@ -2609,7 +2611,7 @@ export const CustomerFormModal = ({
                     <div className="category-header-icon-pill" style={{ background: '#EFF6FF', color: '#1D4ED8' }}>
                       <Building2 size={14} />
                     </div>
-                    <span>Billing Party Configuration (Whom to Bill)</span>
+                    <span>Billing Party Configuration (Whom to Bill) <FieldHelp title="Billing Party Configuration" text={FIELD_HELP.customer.billingConfig} /></span>
                   </div>
                   <span className="category-section-step-pill" style={{ background: '#EFF6FF', color: '#1D4ED8' }}>
                     Direct / Referred / 3rd Party
@@ -2769,7 +2771,7 @@ export const CustomerFormModal = ({
                     <div className="category-header-icon-pill">
                       <FileSpreadsheet size={14} />
                     </div>
-                    <span>4. Financial Balances & Unpaid Bills</span>
+                    <span>4. Financial Balances &amp; Unpaid Bills <FieldHelp title="Financial Balances" text="Track opening Credit/Debit balances and old unpaid bills for this account." /></span>
                   </div>
                   <span className="category-section-step-pill">Ledger & Bills</span>
                 </div>
@@ -2777,8 +2779,7 @@ export const CustomerFormModal = ({
                 <div className="form-grid-row form-grid-2">
                   <div className="form-group-field">
                     <label className="field-label">
-                      Opening Balance [Cr] (₹)
-                      <FieldHelp title="Credit Opening Balance" text="Amount already owed TO this customer (advance received or credit note balance)." />
+                      <span>Opening Balance [Cr] (₹) <FieldHelp title="Credit Opening Balance" text={FIELD_HELP.customer.openingCr} /></span>
                     </label>
                     <div className="erp-currency-input-group">
                       <span className="currency-prefix-badge cr">Cr ₹</span>
@@ -2818,7 +2819,7 @@ export const CustomerFormModal = ({
                   <div className="sub-table-header-title">
                     <div className="flex-align-gap">
                       <FileText size={13} color="#EA580C" />
-                      <span>Balance Brief Information (Unpaid Opening Bills)</span>
+                      <span>Balance Brief Information (Unpaid Opening Bills) <FieldHelp title="Unpaid Opening Bills" text={FIELD_HELP.customer.openingBills} /></span>
                     </div>
                     <span className="bills-count-badge">
                       {formData.opening_balance_bills.length} {formData.opening_balance_bills.length === 1 ? 'Bill' : 'Bills'}
@@ -2946,7 +2947,7 @@ export const CustomerFormModal = ({
                     <div className="category-header-icon-pill">
                       <ShieldCheck size={14} />
                     </div>
-                    <span>5. Compliance Docs &amp; KYC Upload</span>
+                    <span>5. Compliance Docs &amp; KYC Upload <FieldHelp title="Compliance Docs & KYC" text={FIELD_HELP.customer.kycDocs} /></span>
                   </div>
                   <button
                     type="button"
@@ -2974,7 +2975,7 @@ export const CustomerFormModal = ({
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                             <select
                               className="field-input-mini font-mono"
-                              style={{ height: '20px', fontSize: '0.64rem', padding: '0 4px', width: '68px' }}
+                              style={{ height: '22px', fontSize: '0.65rem', padding: '0 4px', width: '78px' }}
                               value={docItem.doc_year || '2026-27'}
                               onChange={(e) => handleDocumentDateChange(docItem.doc_type, 'doc_year', e.target.value)}
                               title="Document Financial Year"

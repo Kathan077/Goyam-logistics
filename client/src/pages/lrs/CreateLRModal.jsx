@@ -2402,7 +2402,7 @@ export const CreateLRModal = ({
                     <Package size={11} />
                     <span>REF</span>
                   </span>
-                  <span>Linked Booking Order</span>
+                  <span>Linked Booking Order <FieldHelp text={FIELD_HELP.lr.booking} /></span>
                   <span className="req">*</span>
                 </div>
 
@@ -2463,7 +2463,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group" style={{ position: 'relative' }}>
                   <div className="lr-field-label-row">
                     <label className="form-label mb-0">
-                      Search &amp; Select Booking <span className="req">*</span>
+                      Search &amp; Select Booking <span className="req">*</span>{' '}
+                      <FieldHelp text={FIELD_HELP.lr.booking} />
                     </label>
                     <span
                       className="lr-tag lr-tag-booking"
@@ -2727,7 +2728,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group" style={{ position: 'relative' }}>
                   <div className="lr-field-label-row">
                     <label className="form-label mb-0">
-                      Customer / Shipper
+                      Customer / Shipper{' '}
+                      <FieldHelp text="Main customer/shipper account for this LR (auto-filled from the selected Booking or picked manually)." />
                     </label>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                       <span className="lr-tag lr-tag-booking">
@@ -3206,7 +3208,7 @@ export const CreateLRModal = ({
                     <Truck size={11} />
                     <span>01</span>
                   </span>
-                  <span>Movement, Fleet &amp; Transit Route</span>
+                  <span>Movement, Fleet &amp; Transit Route <FieldHelp text="Assign the LR number, vehicle, driver, and 4-stage pickup/drop route for this dispatch." /></span>
                 </div>
               </div>
 
@@ -3216,7 +3218,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
                     <label className="form-label" title="LR / Bilty Document Number">
-                      LR No / Bilty #{(editingLR || manualLrOverride) && <span className="req">*</span>}
+                      LR No / Bilty #{(editingLR || manualLrOverride) && <span className="req">*</span>}{' '}
+                      <FieldHelp text={FIELD_HELP.lr.lrNo} />
                     </label>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
                       {!editingLR && !manualLrOverride && (
@@ -3289,7 +3292,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Independent LR Dispatch Serial">LR Entry No</label>
+                    <label className="form-label" title="Independent LR Dispatch Serial">LR Entry No <FieldHelp text="Independent internal LR dispatch serial number generated automatically per company." /></label>
                     <span className="lr-tag lr-tag-auto">Auto</span>
                   </div>
                   <input
@@ -3372,7 +3375,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="LR Category & Trip Stage">LR Category &amp; Stage</label>
+                    <label className="form-label" title="LR Category & Trip Stage">LR Category &amp; Stage <FieldHelp text="Operational LR type (Standard, Shifter, Purchase, Hiring) and trip leg stage (Full Trip, Repositioning, Final)." /></label>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
                     <SelectWithOther
@@ -3422,7 +3425,7 @@ export const CreateLRModal = ({
               <div className="console-grid-8 mt-2">
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Official LR Document Date">LR Date <span className="req">*</span></label>
+                    <label className="form-label" title="Official LR Document Date">LR Date <span className="req">*</span> <FieldHelp text={FIELD_HELP.lr.lrDate} /></label>
                     <span className="lr-tag lr-tag-req">Req</span>
                   </div>
                   <input
@@ -3437,7 +3440,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Actual Physical Loading Date">Loading Date <span className="req">*</span></label>
+                    <label className="form-label" title="Actual Physical Loading Date">Loading Date <span className="req">*</span> <FieldHelp text="Actual date the cargo/container was physically loaded onto the truck." /></label>
                     <span className="lr-tag lr-tag-req">Req</span>
                   </div>
                   <input
@@ -3452,7 +3455,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Vessel Sailing Date">Sailing Date</label>
+                    <label className="form-label" title="Vessel Sailing Date">Sailing Date <FieldHelp text={FIELD_HELP.booking.sailingDate} /></label>
                     <span className="lr-tag lr-tag-opt">Opt</span>
                   </div>
                   <input
@@ -3465,7 +3468,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Booking Entry Reference">Booking Entry #</label>
+                    <label className="form-label" title="Booking Entry Reference">Booking Entry # <FieldHelp text="Internal Booking Entry serial number linked to this LR." /></label>
                     <span className="lr-tag lr-tag-booking">Booking</span>
                   </div>
                   <input
@@ -3480,7 +3483,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="CHA / Forwarder Job Number">Job No</label>
+                    <label className="form-label" title="CHA / Forwarder Job Number">Job No <FieldHelp text="Optional CHA or Forwarder job reference number for tracking." /></label>
                     <span className="lr-tag lr-tag-opt">Opt</span>
                   </div>
                   <input
@@ -3494,7 +3497,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Fleet Ownership / Transporter Name">Transporter / Fleet</label>
+                    <label className="form-label" title="Fleet Ownership / Transporter Name">Transporter / Fleet <FieldHelp text={FIELD_HELP.vehicle.vehicleType} /></label>
                     <span
                       className="lr-tag"
                       style={{
@@ -3530,7 +3533,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Branch Issuing Cash & Expenses">Cash Office</label>
+                    <label className="form-label" title="Branch Issuing Cash & Expenses">Cash Office <FieldHelp text="Branch office cashbook issuing driver advance and trip petty expenses." /></label>
                     <span className="lr-tag lr-tag-req">Branch</span>
                   </div>
                   <select
@@ -3586,7 +3589,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
                     <label className="form-label" title="Pick Vehicle from Master">
-                      Select Truck ({Math.max(masterCounts.vehicles || 0, vehicles.length)})
+                      Select Truck ({Math.max(masterCounts.vehicles || 0, vehicles.length)}){' '}
+                      <FieldHelp text={FIELD_HELP.lr.vehicle} />
                     </label>
                     <button
                       type="button"
@@ -3668,7 +3672,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
                     <label className="form-label" title="Pick Driver from Master">
-                      Pick Driver ({Math.max(masterCounts.drivers || 0, drivers.length)})
+                      Pick Driver ({Math.max(masterCounts.drivers || 0, drivers.length)}){' '}
+                      <FieldHelp text={FIELD_HELP.lr.driver} />
                     </label>
                     <button
                       type="button"
@@ -3715,7 +3720,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Primary Driver Full Name">Primary Driver Name</label>
+                    <label className="form-label" title="Primary Driver Full Name">Primary Driver Name <FieldHelp text={FIELD_HELP.driver.name} /></label>
                   </div>
                   <input
                     type="text"
@@ -3728,7 +3733,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Primary Driver Contact Number">Driver Mobile</label>
+                    <label className="form-label" title="Primary Driver Contact Number">Driver Mobile <FieldHelp text={FIELD_HELP.driver.mobile} /></label>
                   </div>
                   <input
                     type="tel"
@@ -3744,7 +3749,7 @@ export const CreateLRModal = ({
               <div className="console-grid-5 mt-2">
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Primary Driver Driving Licence No.">Driver Licence No</label>
+                    <label className="form-label" title="Primary Driver Driving Licence No.">Driver Licence No <FieldHelp text={FIELD_HELP.driver.licenceNo} /></label>
                   </div>
                   <input
                     type="text"
@@ -3757,7 +3762,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="2nd Driver / Pilot Name (Long-Haul)">2nd Driver / Pilot</label>
+                    <label className="form-label" title="2nd Driver / Pilot Name (Long-Haul)">2nd Driver / Pilot <FieldHelp text="Optional co-driver or pilot name for long-haul trips." /></label>
                     <span className="lr-tag lr-tag-opt">Opt</span>
                   </div>
                   <input
@@ -3771,7 +3776,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="2nd Driver / Pilot Contact">2nd Driver Mobile</label>
+                    <label className="form-label" title="2nd Driver / Pilot Contact">2nd Driver Mobile <FieldHelp text="Optional mobile number of the co-driver / pilot." /></label>
                     <span className="lr-tag lr-tag-opt">Opt</span>
                   </div>
                   <input
@@ -3785,7 +3790,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Shipping Line Physical Seal">Line Seal No</label>
+                    <label className="form-label" title="Shipping Line Physical Seal">Line Seal No <FieldHelp text={FIELD_HELP.booking.sealNo} /></label>
                   </div>
                   <input
                     type="text"
@@ -3801,7 +3806,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label" title="Electronic Customs Seal">Customs E-Seal</label>
+                    <label className="form-label" title="Electronic Customs Seal">Customs E-Seal <FieldHelp text={FIELD_HELP.booking.eSeal} /></label>
                   </div>
                   <input
                     type="text"
@@ -3869,7 +3874,7 @@ export const CreateLRModal = ({
               <div className="console-grid-8 mt-2">
                 <div className="form-field-group span-4">
                   <div className="lr-field-label-row">
-                    <label className="form-label">Destination Terminal / Yard</label>
+                    <label className="form-label">Destination Terminal / Yard <FieldHelp text="Final drop terminal, CFS, or ICD yard for the container." /></label>
                   </div>
                   <input
                     type="text"
@@ -3882,7 +3887,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group span-2">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                    <label className="form-label mb-0">Port of Loading (POL) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span></label>
+                    <label className="form-label mb-0">Port of Loading (POL) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span> <FieldHelp text="Sea port or ICD where export cargo is loaded onto the vessel." /></label>
                     <button
                       type="button"
                       className="btn-customer-new-badge"
@@ -3909,7 +3914,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group span-2">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                    <label className="form-label mb-0">Port of Discharge (POD) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span></label>
+                    <label className="form-label mb-0">Port of Discharge (POD) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span> <FieldHelp text="Destination sea port or ICD where cargo is discharged." /></label>
                     <button
                       type="button"
                       className="btn-customer-new-badge"
@@ -3952,13 +3957,13 @@ export const CreateLRModal = ({
                     <Boxes size={11} />
                     <span>02</span>
                   </span>
-                  <span>Container Specifications, Customs &amp; Cargo Specs</span>
+                  <span>Container Specifications, Customs &amp; Cargo Specs <FieldHelp text="Container number, size/type, weights, customs SB/BE details, and Consignor/Consignee/Billing Party." /></span>
                 </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px', alignItems: 'start' }}>
                 <div className="form-field-group" style={{ minWidth: 0 }}>
-                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Alloc. Status</label>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Alloc. Status <FieldHelp text="Allocated = container number confirmed; Pending = container number awaited." /></label>
                   <select
                     className="form-select font-bold"
                     value={formData.container_allocation_status}
@@ -3977,7 +3982,8 @@ export const CreateLRModal = ({
                       <>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
                           <label className="form-label mb-0" style={{ whiteSpace: 'nowrap' }}>
-                            Container No {isLooseInput || formData.container_allocation_status === 'Pending' ? '' : <span className="req">*</span>}
+                            Container No {isLooseInput || formData.container_allocation_status === 'Pending' ? '' : <span className="req">*</span>}{' '}
+                            <FieldHelp text={FIELD_HELP.booking.containerNo} />
                           </label>
                           {isLooseInput ? (
                             <span style={{ fontSize: '0.62rem', color: '#0369A1', fontWeight: 800, whiteSpace: 'nowrap' }}>Loose / LCL</span>
@@ -4034,7 +4040,7 @@ export const CreateLRModal = ({
                 </div>
 
                 <div className="form-field-group" style={{ minWidth: 0 }}>
-                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Category (EX / IMP)</label>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Category (EX / IMP) <FieldHelp text="EX = Empty container movement; IMP = Loaded container movement." /></label>
                   <select
                     className="form-select font-bold"
                     value={formData.container_category}
@@ -4054,7 +4060,7 @@ export const CreateLRModal = ({
                 </div>
 
                 <div className="form-field-group" style={{ minWidth: 0 }}>
-                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Container Size &amp; Type</label>
+                  <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Container Size &amp; Type <FieldHelp text="Container length (20 FT, 40 FT, 40 HC, Loose) and equipment type (Dry, Reefer, etc.)." /></label>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
                     <SelectWithOther
                       className="form-select font-bold"
@@ -4083,7 +4089,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group" style={{ minWidth: 0 }}>
                   <div className="lr-field-label-row">
-                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Payload Cap. (MT)</label>
+                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Payload Cap. (MT) <FieldHelp text="Maximum cargo weight capacity of the container in Metric Tons." /></label>
                   </div>
                   <input
                     type="number"
@@ -4099,7 +4105,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group" style={{ minWidth: 0 }}>
                   <div className="lr-field-label-row">
-                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Tare Weight (MT)</label>
+                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Tare Weight (MT) <FieldHelp text="Empty weight of the container itself in Metric Tons." /></label>
                   </div>
                   <input
                     type="number"
@@ -4115,7 +4121,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group" style={{ minWidth: 0 }}>
                   <div className="lr-field-label-row">
-                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Pallets &amp; Actual Wt (MT)</label>
+                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Pallets &amp; Actual Wt (MT) <FieldHelp text="Number of pallets and actual loaded cargo weight in Metric Tons." /></label>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr', gap: '6px' }}>
                     <input
@@ -4141,7 +4147,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group" style={{ minWidth: 0 }}>
                   <div className="lr-field-label-row">
-                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Chargeable Wt (MT)</label>
+                    <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Chargeable Wt (MT) <FieldHelp text="Billable weight in Metric Tons used for freight calculation." /></label>
                   </div>
                   <input
                     type="number"
@@ -4230,7 +4236,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group span-2">
                   <div className="lr-field-label-row">
                     <label className="form-label mb-0">
-                      {formData.operation_type === 'Import' ? 'BE No (Bill of Entry)' : 'SB No (Shipping Bill)'}
+                      {formData.operation_type === 'Import' ? 'BE No (Bill of Entry)' : 'SB No (Shipping Bill)'}{' '}
+                      <FieldHelp text={FIELD_HELP.booking.sbBeNo} />
                     </label>
                     <span
                       className="lr-tag font-mono"
@@ -4257,7 +4264,8 @@ export const CreateLRModal = ({
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
                     <label className="form-label">
-                      {formData.operation_type === 'Import' ? 'BE Date' : 'SB Date'}
+                      {formData.operation_type === 'Import' ? 'BE Date' : 'SB Date'}{' '}
+                      <FieldHelp text={FIELD_HELP.booking.sbBeDate} />
                     </label>
                   </div>
                   <input
@@ -4270,7 +4278,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label">Value (₹)</label>
+                    <label className="form-label">Value (₹) <FieldHelp text={FIELD_HELP.booking.declaredValue} /></label>
                   </div>
                   <input
                     type="number"
@@ -4283,7 +4291,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group span-4">
                   <div className="lr-field-label-row">
-                    <label className="form-label">Particulars (Commodity / Goods Description)</label>
+                    <label className="form-label">Particulars (Commodity / Goods Description) <FieldHelp text={FIELD_HELP.booking.commodity} /></label>
                   </div>
                   <input
                     type="text"
@@ -4321,7 +4329,8 @@ export const CreateLRModal = ({
                     <div className="form-field-group" key={`lr-${prefix}`}>
                       <div className="lr-field-label-row">
                         <label className="form-label mb-0">
-                          {roleLabel} ({prefix === 'consignor' ? 'Shipper / Dispatch From' : 'Receiver / Deliver To'})
+                          {roleLabel} ({prefix === 'consignor' ? 'Shipper / Dispatch From' : 'Receiver / Deliver To'}){' '}
+                          <FieldHelp text={prefix === 'consignor' ? FIELD_HELP.lr.consignor : FIELD_HELP.lr.consignee} />
                         </label>
                         <button
                           type="button"
@@ -4517,7 +4526,7 @@ export const CreateLRModal = ({
                     <div className="form-field-group span-3">
                       <div className="lr-field-label-row">
                         <label className="form-label" style={{ color: '#166534' }}>
-                          Factory Unit ({units.length} Registered)
+                          Factory Unit ({units.length} Registered) <FieldHelp text="Pick a registered factory unit to auto-fill its full address and area code into the route." />
                         </label>
                       </div>
                       {units.length > 0 ? (
@@ -4553,7 +4562,7 @@ export const CreateLRModal = ({
 
                     <div className="form-field-group span-2">
                       <div className="lr-field-label-row">
-                        <label className="form-label">Billing Mode</label>
+                        <label className="form-label">Billing Mode <FieldHelp text={FIELD_HELP.booking.billingMode} /></label>
                         <span className="lr-tag lr-tag-booking">Invoice</span>
                       </div>
                       <select
@@ -4603,7 +4612,7 @@ export const CreateLRModal = ({
 
                     <div className="form-field-group span-3">
                       <div className="lr-field-label-row">
-                        <label className="form-label mb-0">Bill-To Party &amp; GSTIN / PAN</label>
+                        <label className="form-label mb-0">Bill-To Party &amp; GSTIN / PAN <FieldHelp text={FIELD_HELP.booking.billParty} /></label>
                         <button
                           type="button"
                           onClick={() => {
@@ -4689,7 +4698,8 @@ export const CreateLRModal = ({
                     <span>
                       {isMarketVehicle
                         ? 'Market Vehicle Hire, Fuel Slips & Incidental Deductions'
-                        : `${formData.vehicle_ownership_snapshot === 'CONTRACT_OWN' ? 'Contract Own Fleet' : 'Own Fleet'} — Advance, Fuel Pump & Trip Expenses (No Per-Trip Purchase Freight)`}
+                        : `${formData.vehicle_ownership_snapshot === 'CONTRACT_OWN' ? 'Contract Own Fleet' : 'Own Fleet'} — Advance, Fuel Pump & Trip Expenses (No Per-Trip Purchase Freight)`}{' '}
+                      <FieldHelp text="Track driver advance, fuel pump slips, and incidental trip expenses (detention, loading, handling, border, weighment)." />
                     </span>
                   </div>
 
@@ -4713,7 +4723,7 @@ export const CreateLRModal = ({
                   <div className="form-field-group">
                     <div className="lr-field-label-row">
                       <label className="form-label" style={{ color: '#9A3412' }}>
-                        Agreed Market Hire (₹) <span className="req">*</span>
+                        Agreed Market Hire (₹) <span className="req">*</span> <FieldHelp text="Total freight rate agreed with the market truck owner/transporter in ₹." />
                       </label>
                       <span className="lr-tag lr-tag-req">Req</span>
                     </div>
@@ -4730,7 +4740,7 @@ export const CreateLRModal = ({
                 ) : (
                   <div className="form-field-group">
                     <div className="lr-field-label-row">
-                      <label className="form-label">Own / Contract Fleet Mode</label>
+                      <label className="form-label">Own / Contract Fleet Mode <FieldHelp text="Own Fleet records actual trip expenses only; Contract Own uses fixed monthly hire." /></label>
                       <span className="lr-tag lr-tag-auto">Auto</span>
                     </div>
                     <div
@@ -4754,7 +4764,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label mb-0">Driver Advance (₹) • Mode &amp; Office</label>
+                    <label className="form-label mb-0">Driver Advance (₹) • Mode &amp; Office <FieldHelp text={FIELD_HELP.lr.advance} /></label>
                     {isMarketVehicle && (
                       <button
                         type="button"
@@ -4810,7 +4820,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label">Fuel (Ltr)</label>
+                    <label className="form-label">Fuel (Ltr) <FieldHelp text="Total diesel litres auto-summed from all Fuel Pump entries below." /></label>
                     <span className="lr-tag lr-tag-auto">Calc</span>
                   </div>
                   <input
@@ -4823,7 +4833,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label">Fuel Total (₹)</label>
+                    <label className="form-label">Fuel Total (₹) <FieldHelp text={FIELD_HELP.lr.diesel} /></label>
                     <span className="lr-tag lr-tag-auto">Calc</span>
                   </div>
                   <input
@@ -4837,7 +4847,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group">
                   <div className="lr-field-label-row">
-                    <label className="form-label">{isMarketVehicle ? 'Owner Net Balance (₹)' : 'Total Trip Cost (₹)'}</label>
+                    <label className="form-label">{isMarketVehicle ? 'Owner Net Balance (₹)' : 'Total Trip Cost (₹)'} <FieldHelp text={FIELD_HELP.lr.balance} /></label>
                     <span className="lr-tag lr-tag-auto">Calc</span>
                   </div>
                   <input
@@ -4901,7 +4911,8 @@ export const CreateLRModal = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
                   <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#334155', textTransform: 'uppercase' }}>
-                    Fuel Pump Entries ({(formData.fuel_entries || []).length} Slips • {calculatedDieselLtr} Ltr • ₹{calculatedDiesel.toLocaleString('en-IN')})
+                    Fuel Pump Entries ({(formData.fuel_entries || []).length} Slips • {calculatedDieselLtr} Ltr • ₹{calculatedDiesel.toLocaleString('en-IN')}){' '}
+                    <FieldHelp text="Log one or more diesel/cash fuel pump slips for this trip." />
                   </span>
                   <button
                     type="button"
@@ -4916,14 +4927,14 @@ export const CreateLRModal = ({
                 <table className="pro-containers-table">
                   <thead>
                     <tr>
-                      <th style={{ width: '21%' }}>Fuel Pump (+ Quick Add)</th>
-                      <th style={{ width: '11%' }}>Mode</th>
-                      <th style={{ width: '12%' }}>Slip No</th>
-                      <th style={{ width: '9%' }}>Litres</th>
-                      <th style={{ width: '9%' }}>Rate</th>
-                      <th style={{ width: '13%' }}>Total ₹ (Diesel+Cash)</th>
-                      <th style={{ width: '11%' }}>Pay / Office</th>
-                      <th style={{ width: '10%' }}>Paid By</th>
+                      <th style={{ width: '21%' }}>Fuel Pump (+ Quick Add) <FieldHelp text="Select fuel pump from master or type a pump name." /></th>
+                      <th style={{ width: '11%' }}>Mode <FieldHelp text="Ltr × Rate calculates total automatically; Combined ₹ allows entering a single lump-sum slip." /></th>
+                      <th style={{ width: '12%' }}>Slip No <FieldHelp text="Physical fuel slip or voucher reference number." /></th>
+                      <th style={{ width: '9%' }}>Litres <FieldHelp text="Diesel quantity filled in litres." /></th>
+                      <th style={{ width: '9%' }}>Rate <FieldHelp text="Diesel price per litre in ₹." /></th>
+                      <th style={{ width: '13%' }}>Total ₹ (Diesel+Cash) <FieldHelp text="Total slip amount (auto-calculated or combined diesel + driver cash)." /></th>
+                      <th style={{ width: '11%' }}>Pay / Office <FieldHelp text="Payment mode (Pump Account, Office Cash, Online) and paying branch office." /></th>
+                      <th style={{ width: '10%' }}>Paid By <FieldHelp text="Who paid for this fuel slip (Company, Market Owner, or Driver)." /></th>
                       <th style={{ width: '4%' }} className="text-center">Del</th>
                     </tr>
                   </thead>
@@ -5118,7 +5129,7 @@ export const CreateLRModal = ({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px', marginTop: '10px' }}>
                 <div className="form-field-group" style={{ background: '#FAFAFA', padding: '6px 8px', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px' }}>
-                    <label className="form-label mb-0">Detention (Days × Rate = ₹)</label>
+                    <label className="form-label mb-0">Detention (Days × Rate = ₹) <FieldHelp text={FIELD_HELP.lr.detention} /></label>
                     {isMarketVehicle && (
                       <button type="button" onClick={() => toggleExpensePaidBy('detention_charge')} style={{ fontSize: '0.58rem', fontWeight: 800, border: '1px solid #CBD5E1', borderRadius: '4px', padding: '0 4px', cursor: 'pointer', background: (formData.expense_paid_by?.detention_charge || 'Company') === 'Company' ? '#FEF3C7' : '#F1F5F9' }}>
                         {(formData.expense_paid_by?.detention_charge || 'Company') === 'Company' ? 'Co.' : 'Own'}
@@ -5170,7 +5181,7 @@ export const CreateLRModal = ({
 
                 <div className="form-field-group" style={{ background: '#FAFAFA', padding: '6px 8px', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px' }}>
-                    <label className="form-label mb-0">Load/Unload (₹) &amp; Yard PD</label>
+                    <label className="form-label mb-0">Load/Unload (₹) &amp; Yard PD <FieldHelp text={FIELD_HELP.lr.loadUnload} /></label>
                     {isMarketVehicle && (
                       <button type="button" onClick={() => toggleExpensePaidBy('loading_charge')} style={{ fontSize: '0.58rem', fontWeight: 800, border: '1px solid #CBD5E1', borderRadius: '4px', padding: '0 4px', cursor: 'pointer', background: (formData.expense_paid_by?.loading_charge || 'Company') === 'Company' ? '#FEF3C7' : '#F1F5F9' }}>
                         {(formData.expense_paid_by?.loading_charge || 'Company') === 'Company' ? 'Co.' : 'Own'}
@@ -5211,18 +5222,18 @@ export const CreateLRModal = ({
                 </div>
 
                 {[
-                  ['handling_charge', 'Handling (₹)'],
-                  ['kb_amount', 'KB Amt / Border (₹)'],
-                  ['weighment_charge', 'Weighment / Kanta (₹)'],
-                  ['washing_charge', 'Washing (₹)'],
-                  ['repair_charge', 'Repair Chg (₹)'],
-                  ['extra_charge', 'Extra Misc (₹)'],
-                ].map(([key, label]) => {
+                  ['handling_charge', 'Handling (₹)', 'Container or cargo handling charges at port/yard.'],
+                  ['kb_amount', 'KB Amt / Border (₹)', 'Border checkpost, RTO, or KB entry charges.'],
+                  ['weighment_charge', 'Weighment / Kanta (₹)', 'Dharamkanta / weighbridge slip charges.'],
+                  ['washing_charge', 'Washing (₹)', 'Container interior/exterior washing charges.'],
+                  ['repair_charge', 'Repair Chg (₹)', 'Container or vehicle minor repair charges.'],
+                  ['extra_charge', 'Extra Misc (₹)', 'Any other miscellaneous trip expenses.'],
+                ].map(([key, label, helpText]) => {
                   const pMode = formData.expense_payment_modes?.[key] || 'Cash';
                   return (
                     <div key={key} className="form-field-group" style={{ background: '#FAFAFA', padding: '6px 8px', borderRadius: '6px', border: '1px solid #E2E8F0' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px' }}>
-                        <label className="form-label mb-0">{label}</label>
+                        <label className="form-label mb-0">{label} <FieldHelp text={helpText} /></label>
                         {isMarketVehicle && (
                           <button type="button" onClick={() => toggleExpensePaidBy(key)} style={{ fontSize: '0.58rem', fontWeight: 800, border: '1px solid #CBD5E1', borderRadius: '4px', padding: '0 4px', cursor: 'pointer', background: (formData.expense_paid_by?.[key] || 'Company') === 'Company' ? '#FEF3C7' : '#F1F5F9' }}>
                             {(formData.expense_paid_by?.[key] || 'Company') === 'Company' ? 'Co.' : 'Own'}
@@ -5271,7 +5282,7 @@ export const CreateLRModal = ({
                       <Receipt size={11} />
                       <span>04</span>
                     </span>
-                    <span>Dynamic Trip / Yard Charges &amp; Bill Party</span>
+                    <span>Dynamic Trip / Yard Charges &amp; Bill Party <FieldHelp text="Add custom trip/yard charges and preview the customer sales quotation rate vs. trip cost." /></span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <button
@@ -5300,7 +5311,7 @@ export const CreateLRModal = ({
                 <div className="console-grid-2 mb-2">
                   <div className="form-field-group">
                     <div className="lr-field-label-row">
-                      <label className="form-label">Synced Bill-To Party (Edit in Sec. 02)</label>
+                      <label className="form-label">Synced Bill-To Party (Edit in Sec. 02) <FieldHelp text="Automatically synced from Section 02 Billing Mode & Bill-To Party." /></label>
                       <span className="lr-tag lr-tag-booking">Sec. 02</span>
                     </div>
                     <input
@@ -5315,7 +5326,7 @@ export const CreateLRModal = ({
 
                   <div className="form-field-group">
                     <div className="lr-field-label-row">
-                      <label className="form-label">Company A/c (Ledger)</label>
+                      <label className="form-label">Company A/c (Ledger) <FieldHelp text={FIELD_HELP.booking.companyAccount} /></label>
                     </div>
                     <input
                       type="text"
@@ -5331,13 +5342,13 @@ export const CreateLRModal = ({
                   <table className="console-charges-table">
                     <thead>
                       <tr>
-                        <th style={{ width: '24%' }}>Charge Head (+ Master)</th>
-                        <th style={{ width: '13%' }}>Category</th>
-                        <th style={{ width: '17%' }}>Yard / Location</th>
-                        <th style={{ width: '11%' }}>Amount (₹)</th>
-                        <th style={{ width: '13%' }}>Mode (Cash/PD)</th>
-                        <th style={{ width: '12%' }}>Office</th>
-                        <th style={{ width: '6%' }}>PaidBy</th>
+                        <th style={{ width: '24%' }}>Charge Head (+ Master) <FieldHelp text="Select an expense head from Master or type a custom charge name." /></th>
+                        <th style={{ width: '13%' }}>Category <FieldHelp text="Expense category (e.g. Port / Handling, Yard, Transit)." /></th>
+                        <th style={{ width: '17%' }}>Yard / Location <FieldHelp text="Select the yard/terminal if paid via Yard PD Account." /></th>
+                        <th style={{ width: '11%' }}>Amount (₹) <FieldHelp text="Charge amount in ₹." /></th>
+                        <th style={{ width: '13%' }}>Mode (Cash/PD) <FieldHelp text="Payment mode: Cash, Yard PD Account, or Online / Bank." /></th>
+                        <th style={{ width: '12%' }}>Office <FieldHelp text="Branch office bearing this expense." /></th>
+                        <th style={{ width: '6%' }}>PaidBy <FieldHelp text="Co. = Company expense; Own = Market Owner deduction." /></th>
                         <th style={{ width: '4%' }} className="text-center">Del</th>
                       </tr>
                     </thead>
@@ -5493,7 +5504,7 @@ export const CreateLRModal = ({
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr 1.2fr', gap: '6px' }}>
                       <div>
-                        <label className="form-sub-label">Quotation Ref</label>
+                        <label className="form-sub-label">Quotation Ref <FieldHelp text="Linked Customer Inquiry / Quotation number if matched." /></label>
                         <input
                           type="text"
                           className="form-input font-mono font-bold"
@@ -5506,7 +5517,7 @@ export const CreateLRModal = ({
                         />
                       </div>
                       <div>
-                        <label className="form-sub-label">Agreed Freight (₹)</label>
+                        <label className="form-sub-label">Agreed Freight (₹) <FieldHelp text="Customer sales freight rate agreed in the quotation or overridden manually." /></label>
                         <input
                           type="number"
                           className="form-input font-mono font-bold"
@@ -5530,7 +5541,7 @@ export const CreateLRModal = ({
                         />
                       </div>
                       <div>
-                        <label className="form-sub-label">Billable Add-Ons (₹)</label>
+                        <label className="form-sub-label">Billable Add-Ons (₹) <FieldHelp text="Extra charges billable to the customer (detention, LOLO, etc.)." /></label>
                         <input
                           type="number"
                           className="form-input font-mono"
@@ -5554,7 +5565,7 @@ export const CreateLRModal = ({
                         />
                       </div>
                       <div>
-                        <label className="form-sub-label">Total Sales Billable</label>
+                        <label className="form-sub-label">Total Sales Billable <FieldHelp text="Total customer invoiceable amount (Agreed Freight + Billable Add-Ons)." /></label>
                         <input
                           type="number"
                           className="form-input font-mono font-bold"
@@ -5564,7 +5575,7 @@ export const CreateLRModal = ({
                         />
                       </div>
                       <div>
-                        <label className="form-sub-label">Rate Source</label>
+                        <label className="form-sub-label">Rate Source <FieldHelp text="Shows whether the sales rate came from Quotation Auto or Manual Override." /></label>
                         <div className="form-input font-bold" style={{ background: '#FFFFFF', fontSize: '0.72rem' }}>
                           {formData.sales_billing?.rate_source || 'None'}
                         </div>
@@ -5732,13 +5743,13 @@ export const CreateLRModal = ({
                     <ShieldCheck size={11} />
                     <span>06</span>
                   </span>
-                  <span>LR Status Stage{editingLR?._id ? ', Revision Note' : ''} &amp; Trip Remarks</span>
+                  <span>LR Status Stage{editingLR?._id ? ', Revision Note' : ''} &amp; Trip Remarks <FieldHelp text="Set the current trip lifecycle stage and add en-route instructions or driver remarks." /></span>
                 </div>
               </div>
 
               <div className={editingLR?._id ? 'console-grid-4' : 'console-grid-3'}>
                 <div className="form-field-group">
-                  <label className="form-label">LR Status Stage</label>
+                  <label className="form-label">LR Status Stage <FieldHelp text="Current dispatch stage: Created → Loaded → In Transit → Delivered → Closed (POD)." /></label>
                   <select
                     className="form-select font-bold"
                     value={formData.status}
@@ -5769,7 +5780,7 @@ export const CreateLRModal = ({
                 )}
 
                 <div className="form-field-group span-2">
-                  <label className="form-label">LR / Trip Remarks</label>
+                  <label className="form-label">LR / Trip Remarks <FieldHelp text="En-route instructions, fuel vouchers, driver remarks, or transit notes." /></label>
                   <input
                     type="text"
                     className="form-input"

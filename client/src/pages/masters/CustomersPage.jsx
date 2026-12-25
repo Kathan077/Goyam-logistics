@@ -602,10 +602,18 @@ export const CustomersPage = () => {
                                         borderColor: '#CBD5E1',
                                       }}
                                     >
-                                      {c.customer_category === 'BOTH'
-                                        ? 'EXP / IMP'
+                                      {c.customer_category === 'CONSIGNOR_CONSIGNEE'
+                                        ? 'Cnor / Cnee'
+                                        : c.customer_category === 'BOTH'
+                                        ? 'Cnor & Cnee'
                                         : c.customer_category === 'CHA_FORWARDER'
                                         ? 'CHA / Fwd'
+                                        : c.customer_category === 'FORWARDER'
+                                        ? 'Forwarder'
+                                        : c.customer_category === 'DOMESTIC'
+                                        ? 'Domestic'
+                                        : c.customer_category === 'TRANSPORTER'
+                                        ? 'Transporter'
                                         : c.customer_category}
                                     </span>
                                   )}

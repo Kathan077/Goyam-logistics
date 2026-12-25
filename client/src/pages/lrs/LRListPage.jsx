@@ -37,6 +37,7 @@ import PODUploadModal from './PODUploadModal';
 import CreateLRModal from './CreateLRModal';
 import LRInspectModal from './LRInspectModal';
 import { getFinancialYearOptions } from '../../utils/financialYear';
+import FieldHelp from '../../components/common/FieldHelp';
 import './lr.css';
 
 const STATUS_FILTERS = [
@@ -221,7 +222,10 @@ export const LRListPage = () => {
               <FileText size={24} />
             </div>
             <div>
-              <h1 className="lr-page-title">Lorry Receipts &amp; Trip Dispatch (LR)</h1>
+              <h1 className="lr-page-title">
+                Lorry Receipts &amp; Trip Dispatch (LR){' '}
+                <FieldHelp text="An LR (Lorry Receipt) is the official trip manifest and consignment note issued when a truck is dispatched." />
+              </h1>
               <p className="lr-page-subtitle">
                 Operational trip manifests, container billing, high-speed PDF copies &amp; POD fulfillment
               </p>
@@ -265,7 +269,7 @@ export const LRListPage = () => {
         <div className="lr-kpi-grid">
           <div className="lr-kpi-card kpi-total">
             <div className="kpi-top">
-              <span className="kpi-title">Total Active LRs</span>
+              <span className="kpi-title">Total Active LRs <FieldHelp text="Total number of Lorry Receipts (trip manifests) matching your current view." /></span>
               <div className="kpi-icon-pill">
                 <FileText size={15} />
               </div>
@@ -279,7 +283,7 @@ export const LRListPage = () => {
 
           <div className="lr-kpi-card kpi-transit">
             <div className="kpi-top">
-              <span className="kpi-title">In Transit (Dispatched)</span>
+              <span className="kpi-title">In Transit (Dispatched) <FieldHelp text="Trucks currently dispatched on the highway and not yet marked Delivered." /></span>
               <div className="kpi-icon-pill">
                 <Truck size={15} />
               </div>
@@ -293,7 +297,7 @@ export const LRListPage = () => {
 
           <div className="lr-kpi-card kpi-pod">
             <div className="kpi-top">
-              <span className="kpi-title">Delivered (Awaiting POD)</span>
+              <span className="kpi-title">Delivered (Awaiting POD) <FieldHelp text="Cargo delivered at destination, waiting for signed Proof of Delivery (POD) upload." /></span>
               <div className="kpi-icon-pill">
                 <Clock size={15} />
               </div>
@@ -307,7 +311,7 @@ export const LRListPage = () => {
 
           <div className="lr-kpi-card kpi-closed">
             <div className="kpi-top">
-              <span className="kpi-title">Closed &amp; Settled</span>
+              <span className="kpi-title">Closed &amp; Settled <FieldHelp text="Completed trips with signed POD uploaded and freight charges finalized." /></span>
               <div className="kpi-icon-pill">
                 <CheckCircle2 size={15} />
               </div>
@@ -408,6 +412,7 @@ export const LRListPage = () => {
                 <option value="Purchase LR">Purchase LR</option>
                 <option value="Hiring LR">Hiring LR</option>
               </select>
+              <FieldHelp text="Filter LRs by Financial Year, Operation Type (SB = Export, BE = Import, DOM = Domestic), Container Allocation, Category (EX = Empty, IMP = Loaded), and LR Type (Standard, Shifter, Purchase, Hiring)." />
             </div>
           </div>
 
@@ -426,6 +431,7 @@ export const LRListPage = () => {
                   {f.label}
                 </button>
               ))}
+              <FieldHelp text="Filter LRs by trip lifecycle stage: Created → Loaded → In Transit → Delivered → Closed (POD) or Cancelled." />
             </div>
 
             {(selectedStatus !== 'ALL' ||
@@ -480,14 +486,14 @@ export const LRListPage = () => {
             <table className="lr-data-table">
               <thead>
                 <tr>
-                  <th className="lr-col-code">LR &amp; Booking</th>
-                  <th className="lr-col-customer">Customer &amp; Commercial</th>
-                  <th className="lr-col-vehicle">Vehicle &amp; Driver</th>
-                  <th className="lr-col-container">Container &amp; Cargo</th>
-                  <th className="lr-col-route">Route &amp; Schedule</th>
-                  <th className="lr-col-freight">Freight &amp; Advances</th>
-                  <th className="lr-col-status text-center">Stage &amp; Audit</th>
-                  <th className="lr-col-actions text-center">Actions &amp; PDF</th>
+                  <th className="lr-col-code">LR &amp; Booking <FieldHelp text="Unique LR serial number, revision tag, and linked Booking reference." /></th>
+                  <th className="lr-col-customer">Customer &amp; Commercial <FieldHelp text="Account customer, Consignor (pickup), Consignee (delivery), and Billing Party." /></th>
+                  <th className="lr-col-vehicle">Vehicle &amp; Driver <FieldHelp text="Assigned truck plate, trailer size, and driver contact details." /></th>
+                  <th className="lr-col-container">Container &amp; Cargo <FieldHelp text="Container number, size/type, seal number, and cargo weight." /></th>
+                  <th className="lr-col-route">Route &amp; Schedule <FieldHelp text="4-stage pickup/drop route, dispatch date, and transit status." /></th>
+                  <th className="lr-col-freight">Freight &amp; Advances <FieldHelp text="Agreed truck freight, driver advance, diesel expense, and net balance." /></th>
+                  <th className="lr-col-status text-center">Stage &amp; Audit <FieldHelp text="Current trip lifecycle stage (Created → Loaded → In Transit → Delivered → Closed)." /></th>
+                  <th className="lr-col-actions text-center">Actions &amp; PDF <FieldHelp text="Inspect LR dossier, update trip stage, upload POD, edit, or download Company/Driver PDF." /></th>
                 </tr>
               </thead>
               <tbody>

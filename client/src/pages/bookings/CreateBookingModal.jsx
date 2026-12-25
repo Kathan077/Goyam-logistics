@@ -1410,7 +1410,7 @@ export const CreateBookingModal = ({
                       <FileText size={11} />
                       <span>01</span>
                     </span>
-                    <span className="title-text">Document Reference &amp; Entry Dates</span>
+                    <span className="title-text">Document Reference &amp; Entry Dates <FieldHelp title="Document Reference & Entry Dates" text="Core booking serials, shipping line reference, and key dates for this order." /></span>
                   </div>
                 </div>
 
@@ -1504,7 +1504,7 @@ export const CreateBookingModal = ({
 
                   <div className="pro-field-group">
                     <label className="pro-label">
-                      Entry No <span style={{ color: '#059669', fontWeight: 700, fontSize: '0.68rem', marginLeft: '4px' }}>AUTO</span>
+                      <span>Entry No <span style={{ color: '#059669', fontWeight: 700, fontSize: '0.68rem', marginLeft: '4px' }}>AUTO</span> <FieldHelp title="Entry Serial No." text="Internal sequential entry number (leave blank for automatic numbering)." /></span>
                     </label>
                     <input
                       type="text"
@@ -1517,7 +1517,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Entry Date <span className="req">*</span></label>
+                    <label className="pro-label"><span>Entry Date <span className="req">*</span> <FieldHelp title="Entry Date" text="System date when this booking record is logged." /></span></label>
                     <input
                       type="date"
                       className="pro-input font-bold booking-field-manual-req"
@@ -1529,7 +1529,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Job No <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.68rem' }}>(Optional)</span></label>
+                    <label className="pro-label"><span>Job No <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.68rem' }}>(Optional)</span> <FieldHelp title="Job Number" text="Optional internal or CHA / Forwarder job reference number." /></span></label>
                     <input
                       type="text"
                       className="pro-input font-mono text-uppercase booking-field-optional"
@@ -1542,7 +1542,7 @@ export const CreateBookingModal = ({
 
                   <div className="pro-field-group">
                     <label className="pro-label">
-                      Booking No (Line Ref) {!(formData.operation_type === 'Domestic' || String(formData.book_type || '').toLowerCase().includes('domestic')) ? <span className="req">*</span> : <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional)</span>}
+                      <span>Booking No (Line Ref) {!(formData.operation_type === 'Domestic' || String(formData.book_type || '').toLowerCase().includes('domestic')) ? <span className="req">*</span> : <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional)</span>} <FieldHelp title="Line Booking / SO #" text={FIELD_HELP.booking.lineBookingRef} /></span>
                     </label>
                     <input
                       type="text"
@@ -1555,7 +1555,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Liner Booking Date <span className="req">*</span></label>
+                    <label className="pro-label"><span>Liner Booking Date <span className="req">*</span> <FieldHelp title="Liner Booking Date" text={FIELD_HELP.booking.bookingDate} /></span></label>
                     <input
                       type="date"
                       className="pro-input font-bold booking-field-manual-req"
@@ -1567,7 +1567,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Booking Validity Date <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional)</span></label>
+                    <label className="pro-label"><span>Booking Validity Date <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional)</span> <FieldHelp title="Booking Validity" text="Last date until which empty container pickup under this liner booking is valid." /></span></label>
                     <input
                       type="date"
                       className="pro-input font-bold booking-field-optional"
@@ -1578,7 +1578,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Mail Received Date &amp; Time <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional)</span></label>
+                    <label className="pro-label"><span>Mail Received Date &amp; Time <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional)</span> <FieldHelp title="Mail Received Time" text="Date and time the booking email was received from the customer or CHA." /></span></label>
                     <input
                       type="datetime-local"
                       className="pro-input font-mono booking-field-optional"
@@ -1597,7 +1597,7 @@ export const CreateBookingModal = ({
                       <MapPin size={11} />
                       <span>ROUTE</span>
                     </span>
-                    <span className="title-text">Container Movement Route — Empty Location &amp; Loaded Drop (Auto-fills in LR)</span>
+                    <span className="title-text">Container Movement Route — Empty Location &amp; Loaded Drop (Auto-fills in LR) <FieldHelp title="4-Stage Route" text="Define the 4 container movement stages here; they automatically carry over when dispatching LRs." /></span>
                   </div>
                 </div>
                 <RouteMovementFields
@@ -1620,7 +1620,7 @@ export const CreateBookingModal = ({
                   </div>
                   <div className="pro-field-group">
                     <div className="customer-field-header">
-                      <label className="pro-label mb-0">Port of Loading (POL) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span></label>
+                      <label className="pro-label mb-0"><span>Port of Loading (POL) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span> <FieldHelp title="Port of Loading (POL)" text="Origin sea port or ICD where cargo/container is loaded onto the vessel." /></span></label>
                       <button
                         type="button"
                         className="btn-customer-new-badge"
@@ -1646,7 +1646,7 @@ export const CreateBookingModal = ({
                   </div>
                   <div className="pro-field-group">
                     <div className="customer-field-header">
-                      <label className="pro-label mb-0">Port of Discharge (POD) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span></label>
+                      <label className="pro-label mb-0"><span>Port of Discharge (POD) <span style={{ color: '#64748B', fontWeight: 700 }}>({portOptions.length})</span> <FieldHelp title="Port of Discharge (POD)" text="Destination sea port or ICD where cargo/container is unloaded from the vessel." /></span></label>
                       <button
                         type="button"
                         className="btn-customer-new-badge"
@@ -1703,6 +1703,7 @@ export const CreateBookingModal = ({
                         {!(formData.operation_type === 'Domestic' || String(formData.book_type || '').toLowerCase().includes('domestic'))
                           ? <span className="req">*</span>
                           : <span style={{ color: '#64748B', fontWeight: 600, fontSize: '0.66rem' }}>(Optional for Domestic)</span>}
+                        {' '}<FieldHelp text={FIELD_HELP.booking.shippingLine} />
                       </label>
                       <button
                         type="button"
@@ -1743,7 +1744,7 @@ export const CreateBookingModal = ({
                     </div>
 
                     <div className="pro-field-group">
-                      <label className="pro-label">E-Seal / Customs Seal Number</label>
+                      <label className="pro-label">E-Seal / Customs Seal Number <FieldHelp text={FIELD_HELP.booking.eSeal} /></label>
                       <input
                         type="text"
                         className="pro-input font-mono font-bold text-uppercase"
@@ -1768,7 +1769,7 @@ export const CreateBookingModal = ({
                     </div>
 
                     <div className="pro-field-group">
-                      <label className="pro-label">Voyage No</label>
+                      <label className="pro-label">Voyage No <FieldHelp text={FIELD_HELP.booking.voyageNo} /></label>
                       <input
                         type="text"
                         className="pro-input font-mono"
@@ -1833,6 +1834,7 @@ export const CreateBookingModal = ({
                         >
                           {masterCounts.customers || customers.length} Total
                         </span>
+                        {' '}<FieldHelp text={FIELD_HELP.booking.customer} />
                       </label>
                       <button
                         type="button"
@@ -2197,9 +2199,9 @@ export const CreateBookingModal = ({
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '3px' }}>
                             <label className="pro-label mb-0">
                               {prefix === 'consignor' ? (
-                                <>Consignor (Shipper) <span className="req">*</span></>
+                                <>Consignor (Shipper) <span className="req">*</span> <FieldHelp text={FIELD_HELP.booking.consignor} /></>
                               ) : (
-                                'Consignee (Receiver)'
+                                <>Consignee (Receiver) <FieldHelp text={FIELD_HELP.booking.consignee} /></>
                               )}
                             </label>
                             <button
@@ -2256,7 +2258,7 @@ export const CreateBookingModal = ({
 
                   <div className="console-grid-2 mt-1">
                     <div className="pro-field-group">
-                      <label className="pro-label">Billing Mode</label>
+                      <label className="pro-label">Billing Mode <FieldHelp text={FIELD_HELP.booking.billingMode} /></label>
                       <select
                         className="pro-select font-bold"
                         value={formData.billing_mode || 'DIRECT'}
@@ -2301,7 +2303,7 @@ export const CreateBookingModal = ({
                     </div>
 
                     <div className="pro-field-group">
-                      <label className="pro-label">Bill Party (Invoice To)</label>
+                      <label className="pro-label">Bill Party (Invoice To) <FieldHelp text={FIELD_HELP.booking.billParty} /></label>
                       <input
                         type="text"
                         className="pro-input font-bold"
@@ -2347,7 +2349,7 @@ export const CreateBookingModal = ({
 
                   <div className="console-grid-3 mt-1">
                     <div className="pro-field-group">
-                      <label className="pro-label">Billing GSTIN</label>
+                      <label className="pro-label">Billing GSTIN <FieldHelp text={FIELD_HELP.customer.gstin} /></label>
                       <input
                         type="text"
                         maxLength={15}
@@ -2358,7 +2360,7 @@ export const CreateBookingModal = ({
                       />
                     </div>
                     <div className="pro-field-group">
-                      <label className="pro-label">Billing PAN</label>
+                      <label className="pro-label">Billing PAN <FieldHelp text={FIELD_HELP.customer.pan} /></label>
                       <input
                         type="text"
                         maxLength={10}
@@ -2369,7 +2371,7 @@ export const CreateBookingModal = ({
                       />
                     </div>
                     <div className="pro-field-group">
-                      <label className="pro-label">Company A/c (Ledger)</label>
+                      <label className="pro-label">Company A/c (Ledger) <FieldHelp text={FIELD_HELP.booking.companyAccount} /></label>
                       <input
                         type="text"
                         className="pro-input"
@@ -2381,7 +2383,7 @@ export const CreateBookingModal = ({
                   </div>
                   {(formData.billing_party_address || formData.billing_mode !== 'DIRECT') && (
                     <div className="pro-field-group mt-1">
-                      <label className="pro-label">Billing Address</label>
+                      <label className="pro-label">Billing Address <FieldHelp text={FIELD_HELP.customer.gstAddress} /></label>
                       <input
                         type="text"
                         className="pro-input"
@@ -2396,7 +2398,8 @@ export const CreateBookingModal = ({
                     <div className="pro-field-group">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '2px' }}>
                         <label className="pro-label mb-0">
-                          {formData.operation_type === 'Import' ? 'BE No (Bill of Entry)' : 'SB No (Shipping Bill)'}
+                          {formData.operation_type === 'Import' ? 'BE No (Bill of Entry)' : 'SB No (Shipping Bill)'}{' '}
+                          <FieldHelp text={FIELD_HELP.booking.sbBeNo} />
                         </label>
                         <span
                           className="font-mono"
@@ -2426,7 +2429,8 @@ export const CreateBookingModal = ({
 
                     <div className="pro-field-group">
                       <label className="pro-label">
-                        {formData.operation_type === 'Import' ? 'BE Date' : 'SB Date'}
+                        {formData.operation_type === 'Import' ? 'BE Date' : 'SB Date'}{' '}
+                        <FieldHelp text={FIELD_HELP.booking.sbBeDate} />
                       </label>
                       <input
                         type="date"
@@ -2437,7 +2441,7 @@ export const CreateBookingModal = ({
                     </div>
 
                     <div className="pro-field-group">
-                      <label className="pro-label">Declared Value (₹)</label>
+                      <label className="pro-label">Declared Value (₹) <FieldHelp text={FIELD_HELP.booking.declaredValue} /></label>
                       <input
                         type="number"
                         className="pro-input font-mono"
@@ -2464,7 +2468,7 @@ export const CreateBookingModal = ({
 
                 <div className="console-grid-2">
                   <div className="pro-field-group">
-                    <label className="pro-label">Commodity / Particulars <span className="req">*</span></label>
+                    <label className="pro-label">Commodity / Particulars <span className="req">*</span> <FieldHelp text={FIELD_HELP.booking.commodity} /></label>
                     <input
                       type="text"
                       className="pro-input font-bold"
@@ -2476,7 +2480,7 @@ export const CreateBookingModal = ({
                   </div>
 
                   <div className="pro-field-group">
-                    <label className="pro-label">Special Remarks / Handling Notes</label>
+                    <label className="pro-label">Special Remarks / Handling Notes <FieldHelp text={FIELD_HELP.booking.remarks} /></label>
                     <input
                       type="text"
                       className="pro-input"
@@ -2497,7 +2501,8 @@ export const CreateBookingModal = ({
                       <span>05</span>
                     </span>
                     <span className="title-text">
-                      Containers / Cargo Breakdown ({totalContainersCount} {totalContainersCount === 1 ? 'Unit' : 'Units'} • {totalCargoWeightMt} MT Cargo)
+                      Containers / Cargo Breakdown ({totalContainersCount} {totalContainersCount === 1 ? 'Unit' : 'Units'} • {totalCargoWeightMt} MT Cargo){' '}
+                      <FieldHelp text="Add one row per physical container or loose cargo unit. Totals update automatically." />
                     </span>
                   </div>
 
@@ -2525,17 +2530,17 @@ export const CreateBookingModal = ({
                     <thead>
                       <tr>
                         <th style={{ width: '34px' }} className="text-center">#</th>
-                        <th style={{ width: '13%' }}>Container No (4A+7D)</th>
-                        <th style={{ width: '11%' }}>Vehicle No ({masterCounts.vehicles || vehicles.length})</th>
-                        <th style={{ width: '9%' }}>Cat. (EX/IMP)</th>
-                        <th style={{ width: '10%' }}>Size</th>
-                        <th style={{ width: '9%' }}>Type</th>
-                        <th style={{ width: '12%' }}>Payload / Tare (MT)</th>
-                        <th style={{ width: '8%' }}>Max Gross (MT)</th>
-                        <th style={{ width: '13%' }}>Cargo Wt &amp; Unit</th>
-                        <th style={{ width: '10%' }} className="text-center">Alloc. Status</th>
+                        <th style={{ width: '13%' }}>Container No (4A+7D) <FieldHelp text={FIELD_HELP.booking.containerNo} /></th>
+                        <th style={{ width: '11%' }}>Vehicle No ({masterCounts.vehicles || vehicles.length}) <FieldHelp text="Pre-assign a truck from Vehicle Master (or type a walk-in truck number) for this container." /></th>
+                        <th style={{ width: '9%' }}>Cat. (EX/IMP) <FieldHelp text="Container movement category: EX (Empty) or IMP (Loaded)." /></th>
+                        <th style={{ width: '10%' }}>Size <FieldHelp text="Container length (20 ft, 40 ft, 40 ft HC, or Loose Cargo)." /></th>
+                        <th style={{ width: '9%' }}>Type <FieldHelp text="Container equipment type (Dry/GP, Reefer, High Cube, Open Top, etc.)." /></th>
+                        <th style={{ width: '12%' }}>Payload / Tare (MT) <FieldHelp text="Payload = max cargo weight capacity; Tare = empty weight of the container in Metric Tons." /></th>
+                        <th style={{ width: '8%' }}>Max Gross (MT) <FieldHelp text="Maximum permitted combined weight (Payload + Tare) in Metric Tons." /></th>
+                        <th style={{ width: '13%' }}>Cargo Wt &amp; Unit <FieldHelp text="Actual cargo weight loaded in this container and its unit (MT, KG, etc.)." /></th>
+                        <th style={{ width: '10%' }} className="text-center">Alloc. Status <FieldHelp text="Shows whether this container is Pending dispatch or Allocated to an LR." /></th>
                         <th style={{ width: '12%' }}>Container Location <FieldHelp title="Container Location" text="Current physical location/yard/port of this container." /></th>
-                        <th style={{ width: '10%' }}>Validity Date</th>
+                        <th style={{ width: '10%' }}>Validity Date <FieldHelp text="Container free-time / booking validity expiry date." /></th>
                         <th style={{ width: '36px' }} className="text-center">Del</th>
                       </tr>
                     </thead>

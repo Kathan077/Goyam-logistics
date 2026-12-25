@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MapPin, RefreshCw } from 'lucide-react';
 import lrService from '../../services/lr.service';
+import FieldHelp from './FieldHelp';
 
 /**
  * Shared Google Maps / OSRM Multi-Segment Route, Shortest Path & Toll Estimator
@@ -126,7 +127,7 @@ export const RouteEstimatorWidget = ({
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
         <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1E3A8A', display: 'flex', alignItems: 'center', gap: '6px' }}>
           <MapPin size={14} />
-          <span>Route Distance, Shortest Path &amp; Toll Estimator (Google Maps)</span>
+          <span>Route Distance, Shortest Path &amp; Toll Estimator (Google Maps) <FieldHelp title="Route & Toll Estimator" text="Automatically calculates shortest road distance (KM) and highway toll charges across all 4 stages." /></span>
         </div>
         <button
           type="button"
@@ -153,7 +154,7 @@ export const RouteEstimatorWidget = ({
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '8px', alignItems: 'end' }}>
         <div className="form-field-group">
-          <label className={labelClass}>Intermediate Stops (Comma-separated, Optional)</label>
+          <label className={labelClass}><span>Intermediate Stops (Comma-separated, Optional) <FieldHelp title="Intermediate Stops" text="Optional towns/highways to pass through (e.g. Changodar, Bagodara) for accurate distance." /></span></label>
           <input
             type="text"
             className={inputClass}
@@ -163,7 +164,7 @@ export const RouteEstimatorWidget = ({
           />
         </div>
         <div className="form-field-group">
-          <label className={labelClass}>Total Route KM</label>
+          <label className={labelClass}><span>Total Route KM <FieldHelp title="Total Route KM" text="Total estimated road distance in kilometres (auto-filled or entered manually)." /></span></label>
           <input
             type="number"
             step="0.1"
@@ -175,7 +176,7 @@ export const RouteEstimatorWidget = ({
           />
         </div>
         <div className="form-field-group">
-          <label className={labelClass}>Est. Toll Charges (₹)</label>
+          <label className={labelClass}><span>Est. Toll Charges (₹) <FieldHelp title="Estimated Toll" text="Estimated FASTag / highway toll expense for this route in ₹." /></span></label>
           <input
             type="number"
             step="1"

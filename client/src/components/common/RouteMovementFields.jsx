@@ -400,6 +400,10 @@ export const RouteMovementFields = ({
         <div>
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#0369A1', marginBottom: '3px' }}>
             {isImport ? '3. Unload Location' : '1. Empty Start / Dispatch Location'}
+            <FieldHelp
+              title={isImport ? 'Unload Location' : 'Empty Start Location'}
+              text={isImport ? 'Factory/warehouse where the loaded import container is unloaded.' : 'Starting point where the empty truck begins its trip.'}
+            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
             <SelectWithOther
@@ -423,6 +427,10 @@ export const RouteMovementFields = ({
         <div>
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#0369A1', marginBottom: '3px' }}>
             {isImport ? '4. Empty Container Drop / Yard Return' : '2. Empty Container Pickup Location'}
+            <FieldHelp
+              title={isImport ? 'Empty Yard Return' : 'Empty Container Pickup'}
+              text={isImport ? 'Empty depot/yard where the empty container is returned after unloading.' : 'Yard/depot where the empty container is picked up for stuffing.'}
+            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
             <SelectWithOther
@@ -493,6 +501,10 @@ export const RouteMovementFields = ({
         <label className={labelClass} style={{ margin: 0, color: '#C2410C', fontWeight: 800, fontSize: '0.73rem' }}>
           <MapPin size={12} style={{ display: 'inline', marginRight: '4px' }} />
           {isImport ? 'LOADED DROP (STAGE 1 & 2 — PORT TO FACTORY)' : 'LOADED DROP (STAGE 3 & 4)'} <span className="req">*</span>
+          <FieldHelp
+            title="Loaded Container Stages"
+            text={isImport ? 'Stages 1 & 2: Port/ICD where loaded container is picked up and factory where it is delivered.' : 'Stages 3 & 4: Factory where cargo is stuffed and final Port/ICD gate-in drop.'}
+          />
         </label>
         <button
           type="button"
@@ -519,6 +531,10 @@ export const RouteMovementFields = ({
         <div>
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#C2410C', marginBottom: '3px' }}>
             {isImport ? '1. Loaded Container Pickup (Port / ICD)' : '3. Loaded Pickup Location (Stuffing / Factory)'}
+            <FieldHelp
+              title={isImport ? 'Loaded Port Pickup' : 'Stuffing / Factory Pickup'}
+              text={isImport ? 'Port/ICD terminal where the loaded import container is picked up.' : 'Factory/plant where the empty container is stuffed with export cargo.'}
+            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
             <SelectWithOther
@@ -542,6 +558,10 @@ export const RouteMovementFields = ({
         <div>
           <div style={{ fontSize: '0.67rem', fontWeight: 800, color: '#C2410C', marginBottom: '3px' }}>
             {isImport ? '2. Loaded Drop / Unload Location (Factory)' : '4. Loaded Container Drop Location (Final Port / ICD)'}
+            <FieldHelp
+              title={isImport ? 'Factory Delivery' : 'Final Port / ICD Drop'}
+              text={isImport ? 'Customer factory/warehouse where the loaded container is delivered.' : 'Final sea port or ICD terminal where the loaded container is gated in.'}
+            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: '6px' }}>
             <SelectWithOther
@@ -640,7 +660,7 @@ export const RouteMovementFields = ({
               style={{ margin: 0, color: '#3730A3', fontWeight: 850, fontSize: '0.73rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
             >
               <Route size={14} color="#4F46E5" />
-              <span>Quick Pick 4-Stage Route from Route Master (Auto-fills all 4 stages)</span>
+              <span>Quick Pick 4-Stage Route from Route Master (Auto-fills all 4 stages) <FieldHelp title="Route Master Preset" text="Select a pre-saved 4-stage route to auto-fill all 4 stops, landmarks, distance, and toll charges." /></span>
             </label>
             {presetMsg && (
               <span style={{ fontSize: '0.72rem', fontWeight: 750, color: '#047857', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
