@@ -6422,6 +6422,10 @@
     font-size: 0.79rem !important;
     padding: 3px 8.5px !important;
   }
+  .pro-select {
+    padding-right: 28px !important;
+    text-overflow: ellipsis !important;
+  }
   .pro-label {
     font-size: 0.66rem !important;
   }

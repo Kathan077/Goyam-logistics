@@ -200,9 +200,9 @@ export const ExpenseHeadQuickModal = ({
               </div>
             </div>
 
-            <div className="console-grid-3">
+            <div className="console-grid-3" style={{ gridTemplateColumns: '1.25fr 0.75fr 1fr', alignItems: 'end' }}>
               <div className="form-field-group">
-                <label className="form-label">Default Payment Mode</label>
+                <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Default Pay Mode</label>
                 <select
                   className="form-select font-bold"
                   value={formData.default_payment_mode}
@@ -214,7 +214,7 @@ export const ExpenseHeadQuickModal = ({
                 </select>
               </div>
               <div className="form-field-group">
-                <label className="form-label">Short Code</label>
+                <label className="form-label" style={{ whiteSpace: 'nowrap' }}>Short Code</label>
                 <input
                   type="text"
                   className="form-input font-mono text-uppercase"
@@ -224,13 +224,13 @@ export const ExpenseHeadQuickModal = ({
                 />
               </div>
               <div className="form-field-group" style={{ justifyContent: 'flex-end' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700, paddingBottom: '6px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 700, height: '38px', margin: 0 }}>
                   <input
                     type="checkbox"
                     checked={formData.requires_yard}
                     onChange={e => setFormData({ ...formData, requires_yard: e.target.checked })}
                   />
-                  <span>Requires Yard / CFS Name</span>
+                  <span>Requires Yard / CFS</span>
                 </label>
               </div>
             </div>

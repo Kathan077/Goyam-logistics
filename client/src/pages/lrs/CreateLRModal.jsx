@@ -855,6 +855,39 @@ export const CreateLRModal = ({
     calculatedDynamicChargesTotal,
   ]);
 
+  const overlappingChargeHints = useMemo(() => {
+    const fixedRules = [
+      ['detention_charge', 'Detention (Sec. 03)', /detention|halt|waiting/i],
+      ['loading_charge', 'Load/Unload (Sec. 03)', /load|unload/i],
+      ['handling_charge', 'Handling (Sec. 03)', /\bhandling\b/i],
+      ['kb_amount', 'KB Amt / Border (Sec. 03)', /\bkb\b|border|checkpost/i],
+      ['weighment_charge', 'Weighment / Kanta (Sec. 03)', /weigh|kanta/i],
+      ['washing_charge', 'Washing (Sec. 03)', /wash/i],
+      ['repair_charge', 'Repair Chg (Sec. 03)', /repair|maint|tyre|puncture/i],
+    ];
+    const hits = [];
+    for (const row of formData.charges_breakdown || []) {
+      const amt = parseFloat(row.amount) || 0;
+      const nm = String(row.charge_type || '').trim();
+      if (amt <= 0 || !nm) continue;
+      for (const [k, label, rx] of fixedRules) {
+        if ((parseFloat(formData[k]) || 0) > 0 && rx.test(nm)) {
+          hits.push(`"${nm}" (₹${amt}) & ${label}`);
+        }
+      }
+    }
+    return hits;
+  }, [
+    formData.charges_breakdown,
+    formData.detention_charge,
+    formData.loading_charge,
+    formData.handling_charge,
+    formData.kb_amount,
+    formData.weighment_charge,
+    formData.washing_charge,
+    formData.repair_charge,
+  ]);
+
   // Total Actual Company Trip Cost (Own = Advance + Fuel + Surcharges + Toll + ChargesBreakdown; Market = Agreed Hire)
   const calculatedActualTripCost = useMemo(() => {
     const toll = parseFloat(formData.toll_expense) || 0;
@@ -5203,7 +5236,7 @@ export const CreateLRModal = ({
                       <option value="">-- Pick Yard / Loc --</option>
                       {locations.map(l => (
                         <option key={l._id} value={l._id}>
-                          {l.name} {l.pd_account_enabled ? `(PD ₹${Number(l.pd_balance || 0).toLocaleString('en-IN')})` : ''}
+                          {l.name} {l.has_pd_account ? `(PD ₹${Number(l.pd_current_balance || 0).toLocaleString('en-IN')})` : ''}
                         </option>
                       ))}
                     </select>
@@ -5282,7 +5315,7 @@ export const CreateLRModal = ({
                       <Receipt size={11} />
                       <span>04</span>
                     </span>
-                    <span>Dynamic Trip / Yard Charges &amp; Bill Party <FieldHelp text="Add custom trip/yard charges and preview the customer sales quotation rate vs. trip cost." /></span>
+                    <span>Additional / Custom Yard &amp; Port Charges &amp; Bill Party <FieldHelp text="Sec 03 covers the 8 fixed charges (Detention, L/U, Handling, KB, Kanta, Washing, Repair). Use Sec 04 only for extra heads like LOLO, Gate Pass, Escort, Survey, or multiple yard slips." /></span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <button
@@ -5307,6 +5340,21 @@ export const CreateLRModal = ({
                     </button>
                   </div>
                 </div>
+
+                <div style={{ fontSize: '0.70rem', color: '#475569', background: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: '6px', padding: '5px 9px', marginBottom: '8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                  <span>
+                    <strong>Note:</strong> Sec. 03 handles the 8 standard charges (Detention, L/U, Handling, KB, Kanta, Washing, Repair, Extra). Add only <strong>extra / LOLO / Gate Pass / multi-yard</strong> rows here so totals don&apos;t double-count.
+                  </span>
+                </div>
+
+                {overlappingChargeHints.length > 0 && (
+                  <div style={{ fontSize: '0.72rem', color: '#92400E', background: '#FEF3C7', border: '1px solid #F59E0B', borderRadius: '6px', padding: '6px 10px', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 700 }}>
+                    <AlertCircle size={14} color="#D97706" />
+                    <span>
+                      Possible double entry detected ({overlappingChargeHints.join('; ')}). Keep the amount in either Section 03 OR Section 04 — both are summed into Total Expense.
+                    </span>
+                  </div>
+                )}
 
                 <div className="console-grid-2 mb-2">
                   <div className="form-field-group">
@@ -5420,7 +5468,7 @@ export const CreateLRModal = ({
                               <option value="">-- None / General --</option>
                               {locations.map(l => (
                                 <option key={l._id} value={l._id}>
-                                  {l.name} {l.pd_account_enabled ? `(PD ₹${Number(l.pd_balance || 0).toLocaleString('en-IN')})` : ''}
+                                  {l.name} {l.has_pd_account ? `(PD ₹${Number(l.pd_current_balance || 0).toLocaleString('en-IN')})` : ''}
                                 </option>
                               ))}
                             </select>
